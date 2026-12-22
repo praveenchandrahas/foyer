@@ -13,6 +13,27 @@ PROPS = ["path", "time-pos", "duration", "pause", "media-title", "current-tracks
          "chapters", "current-tracks/sub"]
 
 
+DESKTOP_VARS = ("WAYLAND_DISPLAY", "DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "DBUS_SESSION_BUS_ADDRESS",
+                "XAUTHORITY", "PULSE_SERVER", "PIPEWIRE_REMOTE")
+
+
+def session_env():
+    """The environment for the player. When Foyer runs as a systemd user service it may have started before the desktop
+    did, without the variables that let a window and sound reach the screen; the user manager has them by now."""
+    env = dict(os.environ)
+    if env.get("WAYLAND_DISPLAY") or env.get("DISPLAY"):
+        return env
+    try:
+        out = subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return env
+    for line in out.splitlines():
+        k, _, v = line.partition("=")
+        if k in DESKTOP_VARS and v:
+            env.setdefault(k, v)
+    return env
+
+
 class Player:
     def __init__(self, cfg, store, lookup):
         self.cfg, self.store, self.lookup = cfg, store, lookup     # lookup(path) -> {"id", "release", "title", ...} or None
@@ -86,7 +107,7 @@ class Player:
             self.expect = {"path": path, "info": info, "at": time.time()}
         logf = open(self.log, "ab")
         logf.write(f"\n--- {time.strftime('%F %T')} {' '.join(cmd)}\n".encode())
-        env = dict(os.environ)
+        env = session_env()
         subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, env=env, start_new_session=True,
                          cwd=os.path.expanduser("~"))
         logf.close()

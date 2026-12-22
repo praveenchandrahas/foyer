@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Foyer: a light catalogue for the theatre's film library, in the browser.
 
-  foyer serve      run the catalogue (http://127.0.0.1:8686/)
   foyer open       start it if it is not running, then open it in the browser
+  foyer start      start the server (restart, stop and logs work the same way)
+  foyer status     is it running, and what is it doing
+  foyer service    keep it running: start at login, restart if it stops (`foyer service off` undoes it)
+  foyer serve      run the server in this terminal
   foyer scan       scan the library once and print what was found
-  foyer status     what the running catalogue is doing
 """
 import json
 import os
@@ -30,10 +32,67 @@ def up(cfg):
         return None
 
 
+UNIT = "foyer.service"
+UNIT_PATH = os.path.expanduser("~/.config/systemd/user/" + UNIT)
+
+
+def systemctl(*args, quiet=False):
+    return subprocess.run(["systemctl", "--user", *args], capture_output=quiet).returncode
+
+
+def service_installed():
+    return os.path.exists(UNIT_PATH)
+
+
+def start_detached(cfg):
+    log = open(os.path.join(cfg["cache_dir"], "foyer.log"), "ab")
+    subprocess.Popen([sys.executable, os.path.realpath(__file__), "serve"], stdout=log, stderr=subprocess.STDOUT,
+                     stdin=subprocess.DEVNULL, start_new_session=True)
+
+
+def wait_up(cfg, secs=15):
+    for _ in range(int(secs * 4)):
+        if up(cfg):
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def install_service():
+    me = os.path.realpath(__file__)
+    os.makedirs(os.path.dirname(UNIT_PATH), exist_ok=True)
+    with open(UNIT_PATH, "w") as f:
+        f.write(f"""[Unit]
+Description=Foyer, the film library catalogue (http://127.0.0.1:8686/)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart={sys.executable} {me} serve
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+""")
+    # a copy started by hand would hold the port; the service takes over from it
+    systemctl("daemon-reload")
+    return systemctl("enable", "--now", UNIT)
+
+
+def wait_down(cfg, secs=10):
+    for _ in range(int(secs * 4)):
+        if not up(cfg):
+            return False
+        time.sleep(0.25)
+    return True
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else "open"
     cfg = config.load()
-    if cmd in ("serve", "open", "scan") and not cfg["library"]:
+    if cmd in ("serve", "open", "scan", "start", "restart", "service") and not cfg["library"]:
         print(f"Foyer doesn't know where your films are. Set `library = /path/to/films` under [foyer] in {config.CONFIG}\n"
               "(foyer.ini.example lists every setting).", file=sys.stderr)
         return 2
@@ -50,13 +109,8 @@ def main(argv):
         server.serve(cat)
     elif cmd == "open":
         if not up(cfg):
-            log = open(os.path.join(cfg["cache_dir"], "foyer.log"), "ab")
-            subprocess.Popen([sys.executable, os.path.realpath(__file__), "serve"], stdout=log, stderr=subprocess.STDOUT,
-                             stdin=subprocess.DEVNULL, start_new_session=True)
-            for _ in range(40):
-                time.sleep(0.25)
-                if up(cfg):
-                    break
+            systemctl("start", UNIT) if service_installed() else start_detached(cfg)
+            wait_up(cfg, 10)
         subprocess.Popen(["xdg-open", url(cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     elif cmd == "scan":
         from foyer_lib import scan
@@ -66,9 +120,51 @@ def main(argv):
         for i in cat["items"]:
             kinds[i["kind"]] = kinds.get(i["kind"], 0) + 1
         print(f"{sum(kinds.values())} titles in {time.time() - t:.1f}s: " + ", ".join(f"{v} {k}" for k, v in sorted(kinds.items())))
+    elif cmd in ("start", "restart", "stop"):
+        if service_installed():
+            systemctl(cmd, UNIT)
+        elif cmd == "stop" or (cmd == "restart" and up(cfg)):
+            subprocess.run(["pkill", "-f", os.path.realpath(__file__) + " serve"])
+            time.sleep(1)
+        if not service_installed() and cmd in ("start", "restart") and not up(cfg):
+            start_detached(cfg)
+        if cmd == "stop":
+            print("Foyer stopped" if not wait_down(cfg) else "Foyer is still running")
+        elif wait_up(cfg, 20):
+            print(f"Foyer is running: {url(cfg)}")
+        else:
+            print("Foyer didn't come up. See what went wrong with: foyer logs", file=sys.stderr)
+            return 1
+    elif cmd == "logs":
+        if service_installed():
+            os.execvp("journalctl", ["journalctl", "--user", "-u", UNIT, "-n", "60", "--no-pager"])
+        os.execvp("tail", ["tail", "-n", "60", os.path.join(cfg["cache_dir"], "foyer.log")])
+    elif cmd == "service":
+        if len(argv) > 2 and argv[2] in ("off", "remove", "uninstall"):
+            systemctl("disable", "--now", UNIT, quiet=True)
+            if service_installed():
+                os.remove(UNIT_PATH)
+            systemctl("daemon-reload")
+            print("Foyer no longer starts by itself")
+            return 0
+        if up(cfg) and not service_installed():
+            subprocess.run(["pkill", "-f", os.path.realpath(__file__) + " serve"])
+            time.sleep(1)
+        rc = install_service()
+        print(f"Foyer now starts at login and restarts if it stops: {url(cfg)}" if rc == 0 and wait_up(cfg, 20)
+              else "Couldn't set up the service. See: foyer logs")
     elif cmd == "status":
         s = up(cfg)
-        print(json.dumps(s, indent=1) if s else "Foyer is not running")
+        svc = ""
+        if service_installed():
+            svc = " (service: " + subprocess.run(["systemctl", "--user", "is-active", UNIT], capture_output=True,
+                                                 text=True).stdout.strip() + ")"
+        if not s:
+            print("Foyer is not running" + svc + ". Start it with: foyer start")
+            return 1
+        print(f"Foyer is running{svc}: {url(cfg)}")
+        if "--json" in argv:
+            print(json.dumps(s, indent=1))
     else:
         print(__doc__)
         return 2
