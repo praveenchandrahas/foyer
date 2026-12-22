@@ -1,5 +1,8 @@
 # Foyer
 
+[![ci](https://github.com/praveenchandrahas/foyer/actions/workflows/ci.yml/badge.svg)](https://github.com/praveenchandrahas/foyer/actions/workflows/ci.yml)
+*The badge means: the unit tests pass on Python 3.10 and 3.12, and the catalogue scans, serves and saves on a made-up demo library on a clean Ubuntu. It does not cover a real library, TMDB or playback.*
+
 A light, local catalogue for a home theatre's film library, in the browser. Large posters, film details, search, Continue Watching, My List, series with seasons and episodes, demo reels, and one-click playback in mpv. It's built for a library where one film often comes in several releases, and it picks the right one to play.
 
 It's one Python process using only the standard library (about 50 MB of memory), plus one HTML page, one stylesheet and one script, with no framework, build step, CDN or web fonts. It doesn't touch your files: it only reads them.

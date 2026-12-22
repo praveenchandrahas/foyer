@@ -1,0 +1,38 @@
+# CI: unit tests on the supported Python versions, the JavaScript parses, and an end-to-end smoke test on the
+# made-up demo library (scan, serve, pages, API, the write guard). Green means the catalogue works on a clean
+# Ubuntu with fictional files; it says nothing about a real library, TMDB or playback in a real player.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Compile
+        run: python -m py_compile foyer foyer_lib/*.py tools/*.py tests/*.py
+      - name: Unit tests
+        run: bash tests/run.sh
+      - name: JavaScript parses
+        run: node --check web/app.js && node --check web/sw.js
+      - name: Demo fonts and Pillow
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q fonts-dejavu-core fonts-roboto-unhinted fonts-ibm-plex fonts-liberation
+          python -m pip install -q pillow
+      - name: Smoke test on the demo library
+        run: bash tests/smoke.sh
