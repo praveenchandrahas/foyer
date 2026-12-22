@@ -1,10 +1,14 @@
-"""Find a copy of a film that isn't in the library, and add it to your Real-Debrid account.
+"""Films and episodes that aren't in the library, played from the Stremio addons you use.
 
-Foyer has no list of sources. It asks the Stremio addons named in foyer.ini (`sources`), by the film's IMDb id, with the
-open addon protocol (GET <addon>/stream/movie/<imdb id>.json), and shows what they answer. Adding one gives its hash to
-Real-Debrid; once it is ready there it appears on the mount like everything else, and a rescan puts it in the library.
+Foyer has no list of sources. It asks your addons by IMDb id, with the open addon protocol (GET <addon>/stream/<kind>/<id>.json),
+and plays the link one of them answers with. With an addon set up for a debrid account, that link is the file on the account:
+it plays at once, and the file joins the library when the mount shows it.
+
+Links and addon addresses can hold account keys. They stay in this process (and in streams.json, readable only by you, for what
+you played): the page gets a made-up key per copy, and the player gets an address on Foyer itself, relayed as in webdav.py.
 """
 import concurrent.futures
+import hashlib
 import json
 import os
 import re
@@ -14,278 +18,235 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import names
+from . import names, stremio, webdav
 
-RD_API = "https://api.real-debrid.com/rest/1.0"
 UA = "Foyer/0.1"
-HASH = re.compile(r"[0-9a-f]{40}")
-VIDEO = (".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".webm", ".wmv", ".iso")
-UNITS = {"MB": 1e6, "MIB": 2 ** 20, "GB": 1e9, "GIB": 2 ** 30, "TB": 1e12, "TIB": 2 ** 40}
-READY_WAIT_S = 8                    # a copy Real-Debrid already holds is ready within seconds of being added
-MOUNT_WAIT_S = 600
-DEAD = ("error", "magnet_error", "virus", "dead")
+UNITS = {"M": 2 ** 20, "G": 2 ** 30, "T": 2 ** 40}          # addons write GB and mean GiB
+KEEP_PLAYED = 30
+LAND_WAIT_S, LAND_EVERY_S = 900, 15
 
 
 class SourceError(Exception):
-    """Something the page should show. Never holds an addon's address or the token: either can be a secret."""
+    """Something the page should show. Never holds a link or an addon's address."""
 
 
-# ---------------------------------------------------------------- asking the addons
 def addon_bases(text):
+    """[(name, address)] from the `sources` setting."""
     out = []
     for u in re.split(r"[;\s]+", text or ""):
         u = re.sub(r"^stremio://", "https://", u.strip())
-        u = re.sub(r"/manifest\.json$", "", u).rstrip("/")
         if re.match(r"https?://[^/]+", u):
-            out.append(u)
+            out.append((urllib.parse.urlsplit(u).hostname, u))
     return out
 
 
 def parse_stream(s, addon=""):
-    """One addon answer as {hash, name, size, seeds, chips, res, file, idx, addon}, or None when it isn't a torrent."""
-    if not isinstance(s, dict):
-        return None
-    h = str(s.get("infoHash") or "").lower()
-    if not HASH.fullmatch(h):
+    """One addon answer that has a link, as {url, name, size, seeds, chips, res, ready, addon}; None for anything else."""
+    if not isinstance(s, dict) or not re.match(r"https?://[^/]+/", str(s.get("url") or "")):
         return None
     hints = s.get("behaviorHints") if isinstance(s.get("behaviorHints"), dict) else {}
-    text = "\n".join(str(s.get(k) or "") for k in ("name", "title", "description"))
+    tag = str(s.get("name") or "")
+    text = "\n".join([tag] + [str(s.get(k) or "") for k in ("title", "description")])
     lines = [x.strip() for x in str(s.get("title") or s.get("description") or "").splitlines() if x.strip()]
     file = os.path.basename(str(hints.get("filename") or ""))
-    name = lines[0] if lines else (file or str(s.get("name") or "Unnamed"))
     size = hints.get("videoSize")
-    if not isinstance(size, (int, float)):
-        m = re.search(r"(\d+(?:[.,]\d+)?)\s*([MGT]i?B)\b", text, re.I)
+    if not isinstance(size, (int, float)) or size <= 0:
+        m = re.search(r"(\d+(?:[.,]\d+)?)\s*([MGT])i?B\b", text, re.I)
         size = float(m.group(1).replace(",", ".")) * UNITS[m.group(2).upper()] if m else 0
     seeds = re.search(r"(?:👤|seed(?:er)?s?\s*:?)\s*(\d+)", text, re.I)
-    chips = names.chips_of(re.sub(r"[._]+", " ", f"{name} {file}")) or names.chips_of(text)
-    idx = s.get("fileIdx")
-    return {"hash": h, "name": name[:240], "file": file[:240], "idx": idx if isinstance(idx, int) else None, "size": int(size),
-            "seeds": int(seeds.group(1)) if seeds else None, "chips": chips, "res": names.res_rank(chips), "addon": addon}
+    top = lines[0] if lines else ""
+    chips = max((names.chips_of(re.sub(r"[._]+", " ", x)) for x in (file, top)), key=len) or names.chips_of(text)
+    ready = False if re.search(r"download|⬇|⏳|uncached", tag, re.I) else True if re.search(r"\+\]|⚡", text) else None
+    return {"url": s["url"], "name": (file or top or tag or "Unnamed")[:240], "size": int(size), "seeds": int(seeds.group(1)) if seeds else None,
+            "chips": chips, "res": names.res_rank(chips), "ready": ready, "addon": addon}
 
 
-def ask(base, imdb):
-    host = urllib.parse.urlsplit(base).hostname or "addon"
+def ask(name, address, kind, vid):
+    base = re.sub(r"/manifest\.json$", "", address).rstrip("/")
     try:
-        rq = urllib.request.Request(f"{base}/stream/movie/{imdb}.json", headers={"User-Agent": UA, "Accept": "application/json"})
-        with urllib.request.urlopen(rq, timeout=15) as r:
-            streams = json.loads(r.read(5_000_000).decode("utf-8", "replace")).get("streams") or []
+        rq = urllib.request.Request(f"{base}/stream/{kind}/{vid}.json", headers={"User-Agent": UA, "Accept": "application/json"})
+        with urllib.request.urlopen(rq, timeout=20) as r:
+            streams = json.loads(r.read(8_000_000).decode("utf-8", "replace")).get("streams") or []
     except urllib.error.HTTPError as e:
         e.close()
-        raise SourceError(f"{host}: HTTP {e.code}") from None
+        raise SourceError(f"{name}: HTTP {e.code}") from None
     except (OSError, ValueError, AttributeError) as e:
-        raise SourceError(f"{host}: no usable answer ({type(e).__name__})") from None
-    return [x for x in (parse_stream(s, host) for s in streams) if x]
+        raise SourceError(f"{name}: no usable answer ({type(e).__name__})") from None
+    return [x for x in (parse_stream(s, name) for s in streams) if x]
 
 
-def search(bases, imdb):
-    """(copies, errors): the addons' answers together, one per hash, best picture first and then largest."""
-    if not re.fullmatch(r"tt\d{5,10}", imdb or ""):
-        raise SourceError("TMDB has no IMDb id for this film, so the addons can't be asked")
-    found, errors = {}, []
+def search(bases, kind, vid):
+    """(copies, errors): the addons' answers together, the same file once; ready first, then best picture, then largest."""
+    found, errors = [], []
     with concurrent.futures.ThreadPoolExecutor(max(1, len(bases))) as ex:
-        for f in [ex.submit(ask, b, imdb) for b in bases]:
+        for f in [ex.submit(ask, n, u, kind, vid) for n, u in bases]:
             try:
-                for x in f.result():
-                    found.setdefault(x["hash"], x)
+                got = f.result()
             except SourceError as e:
                 errors.append(str(e))
-    out = sorted(found.values(), key=lambda x: (-x["res"], "REMUX" not in x["chips"], -x["size"]))
-    return out[:100], errors
+                continue
+            for x in got:
+                same = next((y for y in found if y["name"].lower() == x["name"].lower() and abs(y["size"] - x["size"]) <= 0.02 * max(y["size"], x["size"])), None)
+                if not same:
+                    found.append(x)
+                elif x["ready"] and not same["ready"]:
+                    found[found.index(same)] = x
+    found.sort(key=lambda x: (x["ready"] is False, -x["res"], "REMUX" not in x["chips"], -x["size"]))
+    return found[:120], errors
 
 
-# ---------------------------------------------------------------- Real-Debrid
-class RealDebrid:
-    def __init__(self, token, base=RD_API):
-        self.token, self.base = token, base
-        self.lock, self.last = threading.Lock(), 0.0
+class Direct(webdav.WebDav):
+    """The relay's reader for links: a "path" is a copy's key."""
 
-    def call(self, method, path, data=None):
-        body = urllib.parse.urlencode(data).encode() if data is not None else None
-        for attempt in range(4):
-            with self.lock:                                  # the API allows 250 requests a minute
-                time.sleep(max(0.0, 0.26 - (time.monotonic() - self.last)))
-                self.last = time.monotonic()
-            rq = urllib.request.Request(self.base + path, data=body, method=method,
-                                        headers={"Authorization": "Bearer " + self.token, "User-Agent": UA})
-            try:
-                with urllib.request.urlopen(rq, timeout=30) as r:
-                    raw = r.read()
-                return json.loads(raw) if raw else None
-            except urllib.error.HTTPError as e:
-                with e:
-                    raw = e.read()
-                if e.code == 429 and attempt < 3:
-                    time.sleep(2 * (attempt + 1))
-                    continue
-                try:
-                    why = str(json.loads(raw).get("error") or "")
-                except (ValueError, AttributeError):
-                    why = ""
-                if e.code == 401:
-                    raise SourceError("Real-Debrid refused the token") from None
-                raise SourceError(f"Real-Debrid: {why.replace('_', ' ') or f'HTTP {e.code}'}") from None
-            except (OSError, ValueError) as e:
-                # only a read is safe to repeat: an add that got no answer may still have been done
-                if method == "GET" and attempt < 3:
-                    time.sleep(1 + attempt)
-                    continue
-                raise SourceError(f"Real-Debrid didn't answer ({type(e).__name__})") from None
-        raise SourceError("Real-Debrid is asking for fewer requests; try again in a minute")
+    def __init__(self, url_of, timeout=40):
+        self.url_of, self.timeout = url_of, timeout
+        self.origin = self.auth = None
+        self.links, self.lock = {}, threading.Lock()
 
-    def torrents(self):
-        out, page = [], 1
-        while page < 50:
-            got = self.call("GET", f"/torrents?limit=1000&page={page}") or []
-            out += got
-            if len(got) < 1000:
-                break
-            page += 1
-        return out
+    def covers(self, key):
+        return bool(self.url_of(key))
 
-    def info(self, tid):
-        return self.call("GET", f"/torrents/info/{urllib.parse.quote(tid, safe='')}") or {}
+    def _address(self, key):
+        return self.url_of(key)
 
 
-def pick_file(files, name="", idx=None):
-    """The id of the film in a torrent: the file the addon named, else the one at its index, else the largest video."""
-    vids = [f for f in files if str(f.get("path") or "").lower().endswith(VIDEO)]
-    if not vids:
-        return None
-    for f in vids:
-        if name and os.path.basename(f["path"]) == name:
-            return f["id"]
-    if idx is not None and 0 <= idx < len(files) and files[idx] in vids:
-        return files[idx]["id"]
-    return max(vids, key=lambda f: f.get("bytes") or 0)["id"]
-
-
-class Adder:
-    """Adds chosen copies and follows each until it is in the library. jobs: hash -> {state, name, progress, id, error}
-    with state adding, downloading, mounting, done, not_ready or failed."""
-
-    def __init__(self, cat, bases, rd):
-        self.cat, self.bases, self.rd = cat, bases, rd
-        self.jobs, self.lock = {}, threading.Lock()
-
-    def _set(self, h, **k):
-        with self.lock:
-            self.jobs.setdefault(h, {}).update(k)
-            return dict(self.jobs[h])
-
-    def status(self):
-        with self.lock:
-            return {h: dict(j) for h, j in self.jobs.items()}
-
-    def copies(self, imdb):
-        out, errors = search(self.bases, imdb)
+class Online:
+    def __init__(self, cat):
+        self.cat, self.cfg = cat, cat.cfg
+        self.copies, self.lock = {}, threading.Lock()        # key -> copy, for this run of Foyer
+        self.saved = os.path.join(self.cfg["cache_dir"], "streams.json")
+        self.played = {}                                     # key -> copy, kept so a film goes on after Foyer restarts
         try:
-            mine = {str(t.get("hash") or "").lower() for t in self.rd.torrents()}
-        except SourceError as e:
-            mine = set()
-            errors.append(str(e))
-        return {"copies": [{**x, "mine": x["hash"] in mine} for x in out], "errors": errors}
+            with open(self.saved) as f:
+                self.played = json.load(f)
+        except (OSError, ValueError):
+            pass
+        self.direct = Direct(lambda k: (self.get(k) or {}).get("url"))
+        self.known = []
 
-    def add(self, h, name="", file="", idx=None, wait=False):
-        """Add a copy. When Real-Debrid doesn't have it ready it is taken off the account again, unless `wait`."""
-        h = (h or "").lower()
-        if not HASH.fullmatch(h):
-            raise SourceError("not a torrent hash")
+    def get(self, key):
+        return self.copies.get(key) or self.played.get(key)
+
+    def on(self):
+        return bool(self.cfg.get("sources") or self.cfg.get("sources_from")) and self.cat.tmdb.ok()
+
+    def bases(self):
+        got = addon_bases(self.cfg.get("sources"))
+        if self.cfg.get("sources_from"):
+            only = [x.strip().lower() for x in (self.cfg.get("sources_only") or "").split(";") if x.strip()]
+            here = [(n, u) for n, u in stremio.addons(self.cfg["sources_from"])
+                    if re.match(r"https?://", u) and (not only or any(n.lower().startswith(o) for o in only))]
+            self.known = here or self.known                  # Chrome may be rewriting its files this moment
+            got += self.known
+        if not got:
+            raise SourceError("none of your addons were found; check sources_from and sources_only in foyer.ini")
+        return got
+
+    # ------------------------------------------------------------ finding
+    def find(self, q):
+        """TMDB's films that aren't in the library, and series (one you have may lack episodes)."""
+        have = {(t["kind"] == "show", (t.get("meta") or {}).get("tmdb_id")): t["id"] for t in list(self.cat.titles.values())
+                if t["kind"] in ("film", "concert", "show") and t.get("meta")}
+        films = [{**c, "kind": "movie"} for c in self.cat.tmdb.find(q, None, "movie") if (False, c["id"]) not in have]
+        shows = [{**c, "kind": "tv", "have": (True, c["id"]) in have} for c in self.cat.tmdb.find(q, None, "tv")]
+        return films + shows
+
+    def seasons(self, tmdb):
+        d = self.cat.tmdb.get(f"/tv/{int(tmdb)}") or {}
+        return [{"n": s["season_number"], "name": s.get("name") or f"Season {s['season_number']}"}
+                for s in sorted(d.get("seasons") or [], key=lambda s: (s["season_number"] == 0, s["season_number"])) if s.get("episode_count")]
+
+    def episodes(self, tmdb, season):
+        d = self.cat.tmdb.get(f"/tv/{int(tmdb)}/season/{int(season)}") or {}
+        return [{"n": e["episode_number"], "name": e.get("name") or "", "air": e.get("air_date") or ""} for e in d.get("episodes") or []]
+
+    def look(self, kind, tmdb, title, season=None, episode=None):
+        """The copies of one film or episode, without their links."""
+        if kind not in ("movie", "tv"):
+            raise SourceError("films and series only")
+        d = self.cat.tmdb.get(f"/{kind}/{int(tmdb)}", append_to_response="external_ids") or {}
+        imdb = (d.get("external_ids") or {}).get("imdb_id") or ""
+        if not re.fullmatch(r"tt\d{5,10}", imdb):
+            raise SourceError("TMDB has no IMDb id for this one, so your addons can't be asked")
+        vid, label = imdb, str(d.get("title") or d.get("name") or title or "")
+        if kind == "tv":
+            vid = f"{imdb}:{int(season)}:{int(episode)}"
+            label += f" · S{int(season):02d}E{int(episode):02d}"
+        got, errors = search(self.bases(), "movie" if kind == "movie" else "series", vid)
+        out = []
         with self.lock:
-            if self.jobs.get(h, {}).get("state") in ("adding", "downloading", "mounting"):
-                return dict(self.jobs[h])
-            self.jobs[h] = {"state": "adding", "name": name[:240], "progress": 0, "id": None, "error": None}
-        new = None                                           # the torrent this call added: the only one it may remove
-        try:
-            old = next((t for t in self.rd.torrents() if str(t.get("hash") or "").lower() == h), None)
-            if old:
-                tid = old["id"]
-            else:
-                tid = new = self.rd.call("POST", "/torrents/addMagnet", {"magnet": f"magnet:?xt=urn:btih:{h}"})["id"]
-            end, chosen = time.time() + READY_WAIT_S, False
-            while True:
-                i = self.rd.info(tid)
-                st = i.get("status")
-                if st == "waiting_files_selection" and not chosen:
-                    fid = pick_file(i.get("files") or [], file, idx)
-                    if fid is None:
-                        raise SourceError("there is no video file in this one")
-                    self.rd.call("POST", f"/torrents/selectFiles/{tid}", {"files": str(fid)})
-                    chosen = True
-                    continue
-                if st == "downloaded" or st in DEAD or time.time() > end:
-                    break
-                time.sleep(0.7)
-            if st in DEAD:
-                raise SourceError(f"Real-Debrid can't use this one ({st.replace('_', ' ')})")
-            if st != "downloaded" and not wait and not old:
-                self.rd.call("DELETE", f"/torrents/delete/{new}")
-                return self._set(h, state="not_ready")
-            job = self._set(h, state="mounting" if st == "downloaded" else "downloading", progress=i.get("progress") or 0)
-            threading.Thread(target=self._follow, args=(h, tid, file, idx, chosen), daemon=True).start()
-            return job
-        except (SourceError, KeyError, TypeError) as e:
-            msg = str(e) if isinstance(e, SourceError) else "Real-Debrid's answer made no sense"
-            if new:
-                try:
-                    self.rd.call("DELETE", f"/torrents/delete/{new}")
-                except SourceError:
-                    msg += "; it may still be listed on your account"
-            return self._set(h, state="failed", error=msg)
+            if len(self.copies) > 5000:
+                self.copies.clear()
+            for x in got:
+                key = hashlib.sha1(x["url"].encode()).hexdigest()[:12]
+                self.copies[key] = {**x, "vid": vid, "title": label, "lang": d.get("original_language"),
+                                    "poster": d.get("poster_path"), "backdrop": d.get("backdrop_path")}
+                out.append({**{k: v for k, v in x.items() if k != "url"}, "key": key})
+        return {"copies": out, "errors": errors, "resume": (self.position(vid) or {}).get("pos") or 0}
 
-    def _follow(self, h, tid, file, idx, chosen):
-        try:
-            misses = 0
-            while True:
-                try:
-                    i, misses = self.rd.info(tid), 0
-                except SourceError:
-                    misses += 1
-                    if misses > 10:
-                        raise
-                    time.sleep(30)
-                    continue
-                st = i.get("status")
-                if st == "downloaded":
-                    break
-                if st in DEAD:
-                    raise SourceError(f"Real-Debrid gave up on it ({st.replace('_', ' ')})")
-                if st == "waiting_files_selection" and not chosen:
-                    fid = pick_file(i.get("files") or [], file, idx)
-                    if fid is None:
-                        raise SourceError("there is no video file in this one")
-                    self.rd.call("POST", f"/torrents/selectFiles/{tid}", {"files": str(fid)})
-                    chosen = True
-                self._set(h, state="downloading", progress=i.get("progress") or 0)
-                time.sleep(15)
-            self._set(h, state="mounting", progress=100)
-            self._set(h, state="done", id=self._wait_mount(i))
-        except SourceError as e:
-            self._set(h, state="failed", error=str(e))
-        except Exception as e:                               # a job must end with something to show
-            print("foyer: adding failed:", repr(e), flush=True)
-            self._set(h, state="failed", error="something went wrong; see Foyer's log")
+    # ------------------------------------------------------------ playing
+    @staticmethod
+    def path(c):
+        """What the watch history calls it. Its last part is the file's name, by which the library copy takes the position over."""
+        return f"stream:/{c['vid']}/{c['name']}"
 
-    def _wait_mount(self, info):
-        """The title's id once the new folder is on the mount and scanned."""
-        lib = self.cat.cfg["library"].rstrip("/")
-        tops = {str(info.get(k) or "").strip("/") for k in ("filename", "original_filename")} - {""}
-        tops |= {os.path.splitext(t)[0] for t in tops}
-        end = time.time() + MOUNT_WAIT_S
-        while time.time() < end:
-            for t in tops:
-                if "/" not in t and os.path.exists(os.path.join(lib, t)):
+    def position(self, vid):
+        hs = [h for p, h in self.cat.store.history().items() if p.startswith(f"stream:/{vid}/")]
+        return max(hs, key=lambda h: h.get("updated") or 0, default=None)
+
+    def open(self, key, play=True):
+        """Ask for the file, which also puts it on the debrid account, and start it unless `play` is false."""
+        c = self.get(key)
+        if not c:
+            raise SourceError("this list is out of date; open the title again")
+        try:
+            size = self.direct.link(key)[1]
+        except webdav.Unavailable as e:
+            raise SourceError(f"{c['addon']} didn't give the file ({e}); try another copy") from None
+        # an addon answers with a short notice clip when the account doesn't have the file
+        if size < (min(c["size"] * 0.5, 200e6) if c["size"] else 30e6):
+            with self.direct.lock:
+                self.direct.links.pop(key, None)
+            raise SourceError("this copy isn't ready on your debrid account. The addon may have started fetching it: try again later, or pick another copy")
+        with self.lock:
+            self.played.pop(key, None)
+            self.played[key] = c
+            self.played = dict(list(self.played.items())[-KEEP_PLAYED:])
+            os.makedirs(os.path.dirname(self.saved), exist_ok=True)
+            with open(os.open(self.saved + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+                json.dump(self.played, f)
+            os.replace(self.saved + ".tmp", self.saved)
+        if play:
+            args = ["--force-window=yes", webdav.RECONNECT]
+            h = self.position(c["vid"]) or {}
+            if h.get("pos") and not h.get("watched"):
+                args.append(f"--start={int(h['pos'])}")
+            if c.get("lang") and c["lang"] != "en":
+                args.append("--slang=eng,en")
+            args.append(f"--force-media-title={c['title']}")
+            url = f"http://127.0.0.1:{self.cfg['port']}/stream/{key}/{urllib.parse.quote(c['name'], safe='')}"
+            self.cat.player.launch(args + [url], self.path(c), self.info(c))
+        threading.Thread(target=self._land, args=(c["name"],), daemon=True).start()
+        return {"title": c["title"], "playing": play}
+
+    @staticmethod
+    def info(c):
+        return {"title": c["title"], "poster": c.get("poster"), "backdrop": c.get("backdrop"), "kind": "stream"}
+
+    def by_path(self, path):
+        return next((self.info(c) for c in list(self.played.values()) if self.path(c) == path), None)
+
+    def _land(self, name):
+        """Rescan when something new shows up on the mount, until the file is in the library."""
+        try:
+            before, end = set(os.listdir(self.cfg["library"])), time.time() + LAND_WAIT_S
+            while time.time() < end:
+                if any(os.path.basename(p) == name for p in list(self.cat.by_path)):
+                    return
+                time.sleep(LAND_EVERY_S)
+                now = set(os.listdir(self.cfg["library"]))
+                if now - before:
+                    before = now
                     self.cat.rescan()
-                    at = os.path.join(lib, t)
-                    hit = next((v["id"] for p, v in list(self.cat.by_path.items()) if p == at or p.startswith(at + "/")), None)
-                    if hit:
-                        return hit
-            time.sleep(5)
-        raise SourceError("it is on Real-Debrid, but hasn't appeared on the mount yet; try Rescan later")
-
-
-def from_config(cat):
-    """The Adder, or None unless both an addon and a token are set."""
-    bases = addon_bases(cat.cfg.get("sources"))
-    token = (os.environ.get("RD_API_TOKEN") or cat.cfg.get("rd_token") or "").strip()
-    return Adder(cat, bases, RealDebrid(token)) if bases and token else None
+        except OSError as e:
+            print("foyer: waiting for the new file on the mount:", e, flush=True)

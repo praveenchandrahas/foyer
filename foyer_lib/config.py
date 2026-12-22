@@ -21,9 +21,10 @@ DEFAULTS = {
     # Optional backup for files the mount can't read: the WebDAV address of the library folder (https://user:password@host/folder/).
     "webdav_url": "",
     "webdav_from": "",                   # or a seekthumbs config holding it as [seekthumbs] read_url_base
-    # Optional: find films you don't have. Both are needed: Stremio addon addresses (separated by ;) and your Real-Debrid API token.
-    "sources": "",
-    "rd_token": "",                      # or set RD_API_TOKEN
+    # Optional: play what you don't have from Stremio addons (see sources.py)
+    "sources": "",                       # their addresses, separated by ;
+    "sources_from": "",                  # or the Chrome profile Stremio's web app runs in: its installed addons are used
+    "sources_only": "",                  # of those, only the ones whose names start with these (separated by ;)
     "tmdb_key": "",
     "tmdb_key_from": "",                 # or an ini file holding it as [shelf] tmdb_key (mpv-shelf / seekthumbs)
     "region": "US",                      # for age certificates; falls back to US

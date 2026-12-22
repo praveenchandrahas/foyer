@@ -95,14 +95,15 @@ A scene is a named moment inside a full film or an episode, for example "the san
   **What it sends to Google:** the film's title, year, runtime, genres, synopsis and chapter names, and for each scene 8 to 20 small frames from your copy (seekthumbs thumbnails, or 320-pixel-wide grabs). Nothing is sent without a key. The free tier's limits stop it for a while when they're reached (it waits and retries). Times from either source can be off by a little; press `M` at the right moment to correct one.
 - **with the contact-sheet tool:** `python3 -m foyer_lib.scenefind sheet FILE START END STEP out.jpg` grabs frames across a time window into one labelled image, which makes a scene quick to place by eye.
 
-## Films you don't have
+## Films and series you don't have
 
-Optional, off until you set both `sources` and `rd_token` in `foyer.ini`. Search then also lists films from TMDB that aren't in your library. Pick one, and Foyer asks the Stremio addons you named which copies they know; **Add** puts one on your Real-Debrid account, and it joins the library once it appears on the mount.
+Optional, off until you set `sources` or `sources_from` in `foyer.ini`. Search then also lists films from TMDB that aren't in your library, and series. Pick a film or an episode, and Foyer asks your Stremio addons which copies they know. **Play** starts one straight from the addon's link; **Add** only asks for it. With an addon set up for a debrid account either one puts the file on the account, and it joins the library, with your position, once the mount shows it.
 
-- **Foyer comes with no addons and recommends none.** Use ones you're allowed to use where you live, for films you're allowed to get.
-- Real-Debrid no longer says in advance what it has ready, so Foyer finds out by adding the copy. If it isn't ready within a few seconds it is taken off again, unless you choose *Download anyway*. Foyer only ever removes what it has just added itself.
-- **What is sent:** your search words to TMDB, the film's IMDb id to your addons, and the chosen copy's hash to Real-Debrid.
-- Films only, and only addon answers that are torrents (not direct links).
+- **Foyer comes with no addons and recommends none.** Use ones you're allowed to use where you live, for things you're allowed to watch.
+- `sources_from` reads the addons installed in Stremio's web app from its Chrome profile, each time you search. Nothing in the profile is changed.
+- Addon addresses and links can hold account keys. They are never sent to the page or the player, which gets an address on Foyer itself. Links of what you played are kept in `streams.json` in the cache folder, readable only by you, so a film goes on after Foyer restarts.
+- **What is sent:** your search words to TMDB, and the IMDb id (with season and episode) to your addons.
+- Only answers with a link are used, not bare torrents.
 
 ## Your data
 

@@ -599,52 +599,63 @@ function vSearch(r) {
   findNew(words.join(" "));
 }
 
-// ---- films you don't have: TMDB finds them, your addons know copies, Real-Debrid fetches one
+// ---- what you don't have: TMDB finds it, your addons know copies, Foyer relays the one you pick
 let findT, findSeq = 0;
 const FOUND = new Map();
 function findNew(q) {
   clearTimeout(findT); const seq = ++findSeq;
   if (!S.labels.find || q.length < 2) return;
-  const show = (list) => { const box = $("#findnew"); if (!box || seq !== findSeq) return;
-    box.innerHTML = list.length ? `<h2 class="group-title">Not in your library · ${list.length}</h2><div class="grid">${list.map((c) => `<div class="card" data-find="${c.id}" tabindex="0">
-      <div class="art">${ph({ t: c.title, y: c.year })}${imgTag(img(c.poster), c.title)}</div><div class="cap"><div class="t">${esc(c.title)}</div><div class="s">${esc(c.year || "")}</div></div></div>`).join("")}</div>` : ""; };
+  const card = (c) => `<div class="card" data-find="${c.kind}-${c.id}" tabindex="0"><div class="art">${ph({ t: c.title, y: c.year })}${imgTag(img(c.poster), c.title)}</div>
+      <div class="cap"><div class="t">${esc(c.title)}</div><div class="s">${[c.year, c.have ? "some in your library" : ""].filter(Boolean).join(" · ")}</div></div></div>`;
+  const row = (name, l) => l.length ? `<h2 class="group-title">${name} · ${l.length}</h2><div class="grid">${l.map(card).join("")}</div>` : "";
+  const show = (l) => { const box = $("#findnew"); if (box && seq === findSeq)
+    box.innerHTML = row("Films not in your library", l.filter((c) => c.kind === "movie")) + row("Series online", l.filter((c) => c.kind === "tv")); };
   if (FOUND.has(q)) { show(FOUND.get(q)); return; }
   findT = setTimeout(async () => {
-    try { const l = await api(`/api/find?q=${encodeURIComponent(q)}`); l.forEach((c) => FOUND.set(c.id, c)); FOUND.set(q, l); show(l); } catch {}
+    try { const l = await api(`/api/find?q=${encodeURIComponent(q)}`); l.forEach((c) => FOUND.set(`${c.kind}-${c.id}`, c)); FOUND.set(q, l); show(l); } catch {}
   }, 450);
 }
-async function copiesModal(tmdb) {
-  const c = FOUND.get(tmdb); if (!c) return;
+async function onlineModal(key) {
+  const c = FOUND.get(key); if (!c) return;
   openModal(`<h3>${esc(c.title)}${c.year ? ` <span style="color:var(--dim)">(${c.year})</span>` : ""}</h3><p>${esc(c.overview)}</p>
-    <div id="copies" data-for="${tmdb}"><p>Asking your addons…</p></div><div style="margin-top:16px"><button class="btn small ghost" id="cpclose">Close</button></div>`);
-  $("#cpclose").onclick = closeModal;
-  const box = $("#copies");
-  let r; try { r = await api(`/api/copies?tmdb=${tmdb}`); } catch (e) { box.innerHTML = `<p>${esc(e.message)}</p>`; return; }
-  const errs = r.errors.map((e) => `<p>${esc(e)}</p>`).join("");
-  box.innerHTML = errs + (r.copies.length ? r.copies.map((x, i) => `<div class="copy"><div class="cp-main"><div class="cp-name">${esc(x.name)}</div>
-      <div class="cp-sub">${x.chips.slice(0, 7).map((b) => `<span class="badge">${esc(b)}</span>`).join("")}<span>${[x.size ? fmtSize(x.size) : "", x.seeds != null ? `${x.seeds} seeders` : "", x.addon].filter(Boolean).map(esc).join(" · ")}</span></div>
-      <div class="cp-state" id="cps-${x.hash}"></div></div><button class="btn small" data-i="${i}">${x.mine ? "On your account" : "Add"}</button></div>`).join("")
-    : errs ? "" : `<p>Your addons don't know a copy of this film.</p>`);
-  box.onclick = (e) => { const b = e.target.closest("button[data-i]"); if (b) addCopy(r.copies[+b.dataset.i], b, b.dataset.wait === "1"); };
+    <div id="on-seasons"></div><div id="on-list"></div><div style="margin-top:16px"><button class="btn small ghost" id="onclose">Close</button></div>`);
+  $("#onclose").onclick = closeModal;
+  const list = $("#on-list"), tabs = $("#on-seasons");
+  let seq = 0;                                             // an answer to an earlier click must not replace a later one
+  const load = async (msg, url, draw) => { const n = ++seq; list.innerHTML = `<p>${msg}</p>`;
+    try { const r = await api(url); if (n === seq) draw(r); } catch (e) { if (n === seq) list.innerHTML = `<p>${esc(e.message)}</p>`; } };
+  if (c.kind === "movie") { load("Asking your addons…", `/api/copies?kind=movie&tmdb=${c.id}`, (r) => drawCopies(list, r)); return; }
+  const season = (n) => load("Loading episodes…", `/api/find-episodes?tmdb=${c.id}&s=${n}`, (eps) => {
+    list.innerHTML = eps.map((e) => `<button class="on-ep" data-e="${e.n}"><b>${e.n}</b><span>${esc(e.name)}</span><i>${esc(e.air)}</i></button>`).join("") || "<p>TMDB lists no episodes.</p>";
+    list.onclick = (ev) => { const b = ev.target.closest("[data-e]"); if (!b) return; list.onclick = null;
+      load(`Asking your addons for season ${n}, episode ${+b.dataset.e}…`, `/api/copies?kind=tv&tmdb=${c.id}&s=${n}&e=${b.dataset.e}`,
+        (r) => drawCopies(list, r, `Season ${n}, episode ${+b.dataset.e}`)); };
+  });
+  load("Loading seasons…", `/api/find-seasons?tmdb=${c.id}`, (ss) => {
+    if (!ss.length) { list.innerHTML = "<p>TMDB lists no seasons.</p>"; return; }
+    tabs.innerHTML = `<div class="seasons-tabs">${ss.map((s) => `<button class="chip" data-n="${s.n}">${esc(s.name)}</button>`).join("")}</div>`;
+    tabs.onclick = (e) => { const b = e.target.closest("[data-n]"); if (!b) return;
+      tabs.querySelectorAll(".chip").forEach((x) => x.classList.toggle("on", x === b)); season(+b.dataset.n); };
+    tabs.querySelector(".chip").click();
+  });
 }
-async function addCopy(x, btn, wait) {
-  const say = (t) => { const el = $(`#cps-${x.hash}`); if (el) el.textContent = t; };
-  btn.disabled = true; say("Adding to Real-Debrid…");
-  let j; try { j = await api("/api/add", { hash: x.hash, name: x.name, file: x.file, idx: x.idx, wait }); } catch (e) { j = { state: "failed", error: e.message }; }
-  let lost = 0;
-  for (;;) {
-    if (j.state === "not_ready") { say("Real-Debrid doesn't have this one ready, so it was taken off again."); btn.disabled = false; btn.dataset.wait = "1"; btn.textContent = "Download anyway"; return; }
-    if (j.state === "failed") { say(j.error || "It didn't work."); toast("Couldn't add it: " + (j.error || "unknown error")); btn.disabled = false; return; }
-    if (j.state === "done") {
-      await loadLibrary().catch(() => {}); S.detailCache.clear(); FOUND.clear(); toast(`Added: ${x.name}`);
-      if (btn.isConnected) { say("In your library."); btn.disabled = false; btn.textContent = "Open"; btn.onclick = (e) => { e.stopPropagation(); closeModal(); location.hash = `#/t/${j.id}`; }; }
-      return;
-    }
-    say(j.state === "downloading" ? `Real-Debrid is downloading it: ${Math.round(j.progress || 0)} %. You can close this; Foyer keeps following it.` : "Ready on Real-Debrid; waiting for it to appear on the mount…");
-    await new Promise((ok) => setTimeout(ok, 3000));
-    try { j = (await api("/api/adding"))[x.hash] || { state: "failed", error: "Foyer restarted; look for it after a rescan" }; lost = 0; }
-    catch (e) { if (++lost > 20) j = { state: "failed", error: "Foyer isn't answering" }; }
-  }
+function drawCopies(box, r, head) {
+  box.innerHTML = (head ? `<h4>${esc(head)}</h4>` : "") + (r.resume ? `<p>Play continues from ${fmtTime(r.resume)}.</p>` : "") + r.errors.map((e) => `<p>${esc(e)}</p>`).join("") +
+    (r.copies.length ? r.copies.map((x) => `<div class="copy"><div class="cp-main"><div class="cp-name">${esc(x.name)}</div>
+      <div class="cp-sub">${x.chips.slice(0, 7).map((b) => `<span class="badge">${esc(b)}</span>`).join("")}<span>${[x.size ? fmtSize(x.size) : "", x.seeds ? `${x.seeds} seeders` : "", x.addon, x.ready === false ? "not ready yet" : ""].filter(Boolean).map(esc).join(" · ")}</span></div>
+      <div class="cp-state"></div></div><button class="btn small ghost" data-copy="${x.key}">Add</button><button class="btn small gold" data-copy="${x.key}" data-go="1">Play</button></div>`).join("")
+    : r.errors.length ? "" : `<p>Your addons don't know a copy.</p>`);
+  box.onclick = async (e) => {
+    const b = e.target.closest("[data-copy]"); if (!b) return;
+    const row = b.closest(".copy"), say = row.querySelector(".cp-state"), all = box.querySelectorAll("[data-copy]"), go = !!b.dataset.go;
+    all.forEach((x) => x.disabled = true); say.textContent = "Getting the file…";
+    try {
+      const j = await api("/api/stream", { key: b.dataset.copy, play: go });
+      say.textContent = go ? "Playing. It joins your library when the mount shows it." : "Asked for. It joins your library when the mount shows it.";
+      if (go) { toast(`Starting ${j.title}…`); for (const ms of [2500, 8000, 20000]) setTimeout(pollNow, ms); }
+    } catch (err) { say.textContent = err.message; }
+    all.forEach((x) => x.disabled = false);
+  };
 }
 
 // ---- a title
@@ -942,14 +953,14 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.toggle !== undefined) { t.closest(".ver").classList.toggle("open"); return; }
   if (t.dataset.ins) { const q = $("#q"); q.value = (q.value.trim() + " " + t.dataset.ins).trim(); q.focus(); onSearch(); return; }
   if (t.classList.contains("rail-btn")) { const rail = t.parentElement.querySelector(".rail"); rail.scrollBy({ left: (t.classList.contains("r") ? 1 : -1) * rail.clientWidth * 0.85, behavior: "smooth" }); return; }
-  if (t.dataset.find) { copiesModal(+t.dataset.find); return; }
+  if (t.dataset.find) { onlineModal(t.dataset.find); return; }
   if (t.matches(".card[data-id]")) { location.hash = `#/t/${t.dataset.id}`; }
 });
 document.addEventListener("change", (e) => { const s = e.target.closest("[data-sel]"); if (s) setQuery({ [s.dataset.sel]: s.value }); });
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && document.activeElement !== $("#q") && !e.target.matches("input,textarea,select")) { e.preventDefault(); $("#q").focus(); }
   else if (e.key === "Escape") { if (!$("#modal").hidden) closeModal(); else if (document.activeElement === $("#q")) { $("#q").blur(); } else history.back(); }
-  else if (e.key === "Enter" && e.target.matches(".card[data-find]")) copiesModal(+e.target.dataset.find);
+  else if (e.key === "Enter" && e.target.matches(".card[data-find]")) onlineModal(e.target.dataset.find);
   else if (e.key === "Enter" && e.target.matches(".card[data-id]")) location.hash = `#/t/${e.target.dataset.id}`;
   else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && $("#hero") && S.heroStep && !e.target.matches("input,textarea,select,.card")
            && $("#hero").getBoundingClientRect().bottom > innerHeight * 0.4) { e.preventDefault(); S.heroStep(e.key === "ArrowLeft" ? -1 : 1); S.heroAuto?.(); }

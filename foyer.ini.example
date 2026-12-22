@@ -33,10 +33,12 @@ seekthumbs_library =
 # gemini_key_from =
 # gemini_model = gemini-flash-lite-latest
 # scenebook =
-# Find films you don't have: Stremio addons to ask (their manifest addresses, separated by ;) and your Real-Debrid API token
-# (https://real-debrid.com/apitoken). Foyer comes with no addons; use ones you're allowed to use where you live.
+# Play films and episodes you don't have, from Stremio addons. Foyer comes with none; use ones you're allowed to use where you live.
+# Either their manifest addresses, separated by ; or the Chrome profile Stremio's web app runs in, to use what is installed there.
 # sources = https://addon.example.com/manifest.json
-# rd_token =
+# sources_from = ~/.config/google-chrome/Default
+# Of those, only the addons whose names start with:
+# sources_only = One Addon; Another Addon
 # Backup for films the mount can't read: the WebDAV address of the same folder, or a seekthumbs config that holds it.
 # webdav_url = https://user:password@dav.example.com/folder/
 # webdav_from = ~/.config/seekthumbs/config.ini

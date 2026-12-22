@@ -74,7 +74,7 @@ class Catalog:
         self.player.on_mark = self._mark_from_player
         self.player.relayed = self.relayed_path
         self.dav = webdav.from_config(cfg)
-        self.adder = sources.from_config(self)
+        self.online = sources.Online(self)
         self._chapters = {}
         self._disc_durs = {}
         self.bd3d = None
@@ -297,15 +297,6 @@ class Catalog:
         self.assemble()
         return True
 
-    def find_new(self, q):
-        """TMDB's films for these words, without the ones already here."""
-        have = {(t.get("meta") or {}).get("tmdb_id") for t in self.titles.values() if t["kind"] in ("film", "concert")}
-        return [c for c in self.tmdb.find(q, None, "movie") if c["id"] not in have]
-
-    def find_copies(self, tmdb_id):
-        ids = self.tmdb.get(f"/movie/{int(tmdb_id)}/external_ids") or {}
-        return self.adder.copies(ids.get("imdb_id"))
-
     # ------------------------------------------------------------ assembling
     def _assembler(self):
         while True:
@@ -327,6 +318,7 @@ class Catalog:
                     if p:
                         probes[r["id"]] = p
             hist = self.store.history()
+            streamed = {os.path.basename(p): h for p, h in hist.items() if p.startswith("stream:/")}   # watched before it was on the mount
             pins = self.store.s["pins"]
             prefs = {k: self.cfg[k] for k in ("prefer_original_audio", "prefer_imax", "display")}
             titles = {}
@@ -384,7 +376,7 @@ class Catalog:
                 elif t["kind"] in ("clip",):
                     t["fid"] = film_by_key.get((t["key"], t.get("year")))
                 for r in self._all_releases(t):
-                    h = hist.get(r["path"])
+                    h = hist.get(r["path"]) or streamed.get(os.path.basename(r["path"]))
                     if h:
                         r["hist"] = h
                     info = {"id": t["id"], "release": r["id"], "kind": t["kind"], "disc": bool(r.get("disc")),
@@ -402,7 +394,7 @@ class Catalog:
             self.by_path = by_path
             index = {"items": [self.summary(t, hist) for t in titles.values()],
                      "settings": self.store.s["settings"], "scenes": self.scene_list(),
-                     "labels": {"intros": self.cfg["intros_title"], "find": bool(self.adder and self.tmdb.ok())}}
+                     "labels": {"intros": self.cfg["intros_title"], "find": self.online.on()}}
             # title pages are cached against the version too, so it covers everything they are made from
             state = {k: v for k, v in self.store.s.items() if k != "scene_attempts"}
             seen = json.dumps([index, titles, probes, state], separators=(",", ":"), default=str)
@@ -547,7 +539,7 @@ class Catalog:
                     yield r
 
     def lookup_path(self, path):
-        return self.by_path.get(path)
+        return self.by_path.get(path) or self.online.by_path(path)
 
     # ------------------------------------------------------------ what the browser gets
     def quality(self, t):
@@ -863,7 +855,7 @@ class Catalog:
             elif not r.get("disc"):
                 per_file.append(f"--start={int(h['pos'])}")
         if source != r["path"]:                    # if Foyer restarts mid-film, the player waits and reconnects
-            per_file.append("--stream-lavf-o=reconnect=1,reconnect_on_network_error=1,reconnect_streamed=1,reconnect_delay_max=30")
+            per_file.append(webdav.RECONNECT)
         intro_path = None
         pick = self.store.s["settings"].get("intro") or ""
         resuming = start == "resume" and h.get("pos") and not h.get("watched")
@@ -882,7 +874,11 @@ class Catalog:
 
     def relayed_path(self, url):
         m = re.match(rf"http://127\.0\.0\.1:{self.cfg['port']}/dav/([0-9a-f]{{12}})/", url)
-        return self.release_path(m.group(1)) if m else None
+        if m:
+            return self.release_path(m.group(1))
+        m = re.match(rf"http://127\.0\.0\.1:{self.cfg['port']}/stream/([0-9a-f]{{12}})/", url)
+        c = m and self.online.get(m.group(1))
+        return self.online.path(c) if c else None
 
     def release_path(self, rid):
         return next((p for p, i in self.by_path.items() if i["release"] == rid), None)

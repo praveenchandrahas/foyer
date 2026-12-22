@@ -18,6 +18,9 @@ LINK_WAITS = (0.5, 1, 2, 4)                  # the provider resets connections i
 RETRY_WAITS = (0.3, 1, 2, 4, 8, 15)          # between attempts that bring nothing; any progress starts them over
 
 
+RECONNECT = "--stream-lavf-o=reconnect=1,reconnect_on_network_error=1,reconnect_streamed=1,reconnect_delay_max=30"
+
+
 class Unavailable(OSError):
     """The WebDAV side doesn't give this file. The message never holds the address (it may carry a login or a signed link)."""
 
@@ -82,11 +85,14 @@ class WebDav:
                 time.sleep(wait)
         return self._resolve(path)
 
-    def _resolve(self, path):
+    def _address(self, path):
         scheme, host, port = self.origin
-        url = f"{scheme}://{host}{f':{port}' if port else ''}{self.root}{urllib.parse.quote(os.path.relpath(path, self.library))}"
+        return f"{scheme}://{host}{f':{port}' if port else ''}{self.root}{urllib.parse.quote(os.path.relpath(path, self.library))}"
+
+    def _resolve(self, path):
+        url = self._address(path)
         try:
-            for _ in range(4):
+            for _ in range(6):
                 c, r = self._open(url, "bytes=0-0")
                 try:
                     if r.status in REDIRECTS and r.getheader("Location"):

@@ -59,14 +59,14 @@ def make_handler(cat):
             self.send_bytes(200, body, ctype or mimetypes.guess_type(path)[0] or "application/octet-stream",
                             {"Cache-Control": cache})
 
-        def relay(self, path):
-            """A library file over WebDAV, for the player (see webdav.py)."""
-            if not path or not cat.dav:
+        def relay(self, src, path, name):
+            """A file from `src` (the WebDAV side, or an addon's link), for the player (see webdav.py)."""
+            if not path or not src:
                 return self.send_json({"error": "not found"}, 404)
             try:
-                size = cat.dav.link(path)[1]
+                size = src.link(path)[1]
             except webdav.Unavailable as e:
-                return self.send_json({"error": f"WebDAV: {e}"}, 502)
+                return self.send_json({"error": f"no stream: {e}"}, 502)
             m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
             start, end = 0, size - 1
             if m and m.group(1):
@@ -76,7 +76,7 @@ def make_handler(cat):
             if start > end:
                 return self.send_bytes(416, b"", extra={"Content-Range": f"bytes */{size}"})
             self.send_response(206 if m else 200)
-            self.send_header("Content-Type", mimetypes.guess_type(path)[0] or "application/octet-stream")
+            self.send_header("Content-Type", mimetypes.guess_type(name)[0] or "application/octet-stream")
             self.send_header("Content-Length", str(end - start + 1))
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Cache-Control", "no-store")
@@ -85,12 +85,12 @@ def make_handler(cat):
             self.end_headers()
             if self.command == "HEAD":
                 return
-            data = cat.dav.read(path, start, end)
+            data = src.read(path, start, end)
             try:
                 for b in data:
                     self.wfile.write(b)
             except webdav.Unavailable as e:          # the headers are out: end the connection, and the player asks again
-                print(f"foyer: WebDAV stopped giving {os.path.basename(path)}: {e}", flush=True)
+                print(f"foyer: the stream of {name} stopped: {e}", flush=True)
                 self.close_connection = True
             except OSError:                          # the player closed it (a seek, or the end)
                 self.close_connection = True
@@ -152,24 +152,33 @@ def make_handler(cat):
                     y = q.get("year")
                     return self.send_json(cat.tmdb.find(q.get("q", ""), int(y) if (y or "").isdigit() else None,
                                                         "tv" if q.get("kind") == "tv" else "movie"))
-                if p in ("/api/find", "/api/copies", "/api/adding"):
-                    if not cat.adder or not cat.tmdb.ok():
-                        return self.send_json({"error": "set sources, rd_token and a TMDB key in foyer.ini first"}, 400)
-                    if p == "/api/find":
-                        return self.send_json(cat.find_new(q["q"]) if q.get("q", "").strip() else [])
-                    if p == "/api/copies":
-                        try:
-                            return self.send_json(cat.find_copies(q.get("tmdb") or 0))
-                        except (sources.SourceError, ValueError) as e:
-                            return self.send_json({"error": str(e)}, 502)
-                    return self.send_json(cat.adder.status())
+                if p in ("/api/find", "/api/find-seasons", "/api/find-episodes", "/api/copies"):
+                    if not cat.online.on():
+                        return self.send_json({"error": "set sources or sources_from, and a TMDB key, in foyer.ini first"}, 400)
+                    try:
+                        if p == "/api/find":
+                            return self.send_json(cat.online.find(q["q"]) if q.get("q", "").strip() else [])
+                        if p == "/api/find-seasons":
+                            return self.send_json(cat.online.seasons(q["tmdb"]))
+                        if p == "/api/find-episodes":
+                            return self.send_json(cat.online.episodes(q["tmdb"], q["s"]))
+                        return self.send_json(cat.online.look(q.get("kind"), q["tmdb"], q.get("title"), q.get("s"), q.get("e")))
+                    except (sources.SourceError, tmdb.Offline, PermissionError) as e:
+                        return self.send_json({"error": str(e)}, 502)
+                    except (KeyError, ValueError, TypeError):
+                        return self.send_json({"error": "bad request"}, 400)
                 m = re.fullmatch(r"/img/(w185|w300|w342|w500|w780|w1280|original)(/[A-Za-z0-9_\-]+\.(?:jpg|png|svg|webp))", p)
                 if m:
                     f = tmdb.image(cfg["cache_dir"], m.group(1), m.group(2))
                     return self.send_file(f) if f else self.send_json({"error": "no image"}, 404)
                 m = re.fullmatch(r"/dav/([0-9a-f]{12})/[^/]+", p)
                 if m:
-                    return self.relay(cat.release_path(m.group(1)))
+                    path = cat.release_path(m.group(1))
+                    return self.relay(cat.dav, path, os.path.basename(path or ""))
+                m = re.fullmatch(r"/stream/([0-9a-f]{12})/[^/]+", p)
+                if m:
+                    c = cat.online.get(m.group(1))
+                    return self.relay(cat.online.direct, m.group(1) if c else None, c["name"] if c else "")
                 m = re.fullmatch(r"/api/chapters/([0-9a-f]{12})", p)
                 if m:
                     return self.send_json(cat.chapters(m.group(1)))
@@ -236,14 +245,11 @@ def make_handler(cat):
                         cat.store.edit_scene(b["id"], sid, b.get("name"), b.get("pos"), delete=(a == "delete"))
                     cat.assemble()
                     return self.send_json({"ok": True, "sid": sid})
-                if p == "/api/add":
-                    if not cat.adder:
-                        return self.send_json({"error": "not set up"}, 400)
+                if p == "/api/stream":
                     try:
-                        return self.send_json(cat.adder.add(b["hash"], str(b.get("name") or ""), str(b.get("file") or ""), b.get("idx"),
-                                                            b.get("wait") is True))
+                        return self.send_json(cat.online.open(str(b["key"]), b.get("play") is not False))
                     except sources.SourceError as e:
-                        return self.send_json({"error": str(e)}, 400)
+                        return self.send_json({"error": str(e)}, 502)
                 if p == "/api/rescan":
                     threading.Thread(target=cat.rescan, daemon=True).start()
                     return self.send_json({"ok": True})
