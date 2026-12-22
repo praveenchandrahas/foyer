@@ -152,10 +152,16 @@ def make_handler(cat):
                     y = q.get("year")
                     return self.send_json(cat.tmdb.find(q.get("q", ""), int(y) if (y or "").isdigit() else None,
                                                         "tv" if q.get("kind") == "tv" else "movie"))
-                if p in ("/api/find", "/api/find-seasons", "/api/find-episodes", "/api/copies"):
+                if p in ("/api/find", "/api/find-seasons", "/api/find-episodes", "/api/copies", "/api/browse", "/api/browse-list", "/api/genres"):
                     if not cat.online.on():
                         return self.send_json({"error": "set sources or sources_from, and a TMDB key, in foyer.ini first"}, 400)
                     try:
+                        if p == "/api/browse":
+                            return self.send_json(cat.browse.lists())
+                        if p == "/api/browse-list":
+                            return self.send_json(cat.browse.page(q["l"], q.get("page") or 1, q.get("g")))
+                        if p == "/api/genres":
+                            return self.send_json(cat.browse.genres(q.get("kind")))
                         if p == "/api/find":
                             return self.send_json(cat.online.find(q["q"]) if q.get("q", "").strip() else [])
                         if p == "/api/find-seasons":

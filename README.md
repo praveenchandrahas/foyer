@@ -56,6 +56,7 @@ These work without the service too. For `foyer` to work outside the folder, link
 | **Home** | A rotating hero, Continue Watching, Next Up for series, My List, Recently Added, your scenes, reference picks, and shelves such as genre groups, director spotlights, IMAX expanded, native Atmos and DTS:X, 3D, unwatched and highly rated, and under 100 minutes |
 | **Films** | A grid with filters for shelf, decade, picture (4K, Dolby Vision, HDR, IMAX, 3D, remux), sound (native Atmos, DTS:X, DTS-HD MA, TrueHD), language, rating and watched; sorting; three poster sizes; collections and directors |
 | **Series** | Seasons and episodes with stills, Next Up, mark an episode or a season watched |
+| **Discover** | Trending, new, popular and top-rated films and series from TMDB, with genres; shown when addons are set (see [below](#films-and-series-you-dont-have)) |
 | **Showcase** | Demo reels by format and brand, movie scenes grouped by film, reference picks, test and calibration signals, music and concerts |
 | **3D** | Films with a 3D version (one card, with a "Play in 3D" button) and 3D demos |
 | **Intros** | Your own short films, which can play before a feature: none, a chosen one, or a different one each time |

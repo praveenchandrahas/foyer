@@ -13,7 +13,7 @@ import threading
 import time
 import urllib.parse
 
-from . import autoscene, fingerprint, names, probe, rank, scan, seekpack, sources, store, tmdb, webdav
+from . import autoscene, browse, fingerprint, names, probe, rank, scan, seekpack, sources, store, tmdb, webdav
 from .player import Player
 
 INDIAN = {"te", "hi", "ta", "ml", "kn", "bn", "mr", "pa", "gu"}
@@ -75,6 +75,7 @@ class Catalog:
         self.player.relayed = self.relayed_path
         self.dav = webdav.from_config(cfg)
         self.online = sources.Online(self)
+        self.browse = browse.Browse(self)
         self._chapters = {}
         self._disc_durs = {}
         self.bd3d = None

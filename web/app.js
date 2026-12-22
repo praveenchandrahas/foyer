@@ -28,6 +28,7 @@ async function api(path, body) {
 async function loadLibrary() {
   const j = await api("/api/library");
   S.items = j.items; S.version = j.version; S.settings = j.settings || {}; S.labels = j.labels || {};
+  $("#nav-discover").hidden = !S.labels.find;
   S.byId = new Map(S.items.map((s) => [s.id, s]));
   S.scenes = (j.scenes || []).filter((x) => S.byId.has(x.tid));
   S.scenesBy = new Map();
@@ -271,7 +272,7 @@ async function render(keepScroll = false) {
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.r === top || (top === "home" && a.dataset.r === "home")));
   clearInterval(S.heroTimer);
   const y = window.scrollY;
-  const pages = { home: vHome, films: vFilms, series: vSeries, showcase: vShowcase, "3d": v3D, intros: vIntros, list: vList, search: vSearch,
+  const pages = { home: vHome, films: vFilms, series: vSeries, showcase: vShowcase, "3d": v3D, intros: vIntros, list: vList, search: vSearch, discover: vDiscover,
                   t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes };
   const fn = pages[top] || vHome;
   await fn(r);
@@ -602,12 +603,56 @@ function vSearch(r) {
 // ---- what you don't have: TMDB finds it, your addons know copies, Foyer relays the one you pick
 let findT, findSeq = 0;
 const FOUND = new Map();
+const today = () => new Date().toLocaleDateString("en-CA");
+// a film you have opens its own page; a series opens the episode list, since some may be missing here
+function onlineCard(c) {
+  const mine = c.have && c.kind === "movie";
+  const sub = [c.date > today() ? `out ${c.date}` : c.year, c.rating ? `★ ${c.rating}` : "", c.have && !mine ? "some in your library" : ""];
+  return `<div class="card" ${mine ? `data-id="${esc(c.have)}"` : `data-find="${c.kind}-${c.id}"`} tabindex="0"><div class="art">${ph({ t: c.title, y: c.year })}${imgTag(img(c.poster), c.title)}${
+    mine ? `<div class="tags"><span class="badge">In your library</span></div>` : ""}</div>
+    <div class="cap"><div class="t">${esc(c.title)}</div><div class="s">${esc(sub.filter(Boolean).join(" · "))}</div></div></div>`;
+}
+const browseTitle = (l) => l.title || `Popular in ${LANGS[l.key.slice(5)] || l.key.slice(5)}`;
+async function browseList(key, page = 1, g = "") {
+  const j = await api(`/api/browse-list?l=${encodeURIComponent(key)}&page=${page}${g ? `&g=${encodeURIComponent(g)}` : ""}`);
+  j.items.forEach((c) => FOUND.set(`${c.kind}-${c.id}`, c));
+  return j;
+}
+async function vDiscover(r) {
+  if (!S.labels.find) { view.innerHTML = `<div class="page"><div class="empty">Set your addons in foyer.ini to browse films you don't have.</div></div>`; return; }
+  if (r.parts[1]) return vDiscoverList(r, r.parts[1]);
+  if (lastPath !== r.path) view.innerHTML = `<div class="page"><div class="page-head"><h1>Discover</h1><span class="sub">Asking TMDB…</span></div></div>`;
+  let ls; try { ls = await api("/api/browse"); } catch (e) { view.innerHTML = `<div class="page"><div class="empty">${esc(e.message)}</div></div>`; return; }
+  const got = await Promise.all(ls.map((l) => browseList(l.key).catch(() => null)));
+  if (route().path !== r.path) return;
+  view.innerHTML = `<div class="page" style="padding-bottom:0"><div class="page-head"><h1>Discover</h1><span class="sub">Popular and new, from TMDB</span></div></div>
+    ${got.map((j) => j ? row(browseTitle(j), j.items, onlineCard, { why: j.why, more: `#/discover/${j.key}` }) : "").join("") || `<div class="empty">TMDB isn't answering right now.</div>`}`;
+}
+async function vDiscoverList(r, key) {
+  const g = r.q.g || "", here = location.hash;
+  let j; try { j = await browseList(key, 1, g); } catch (e) { view.innerHTML = `<div class="page"><div class="empty">${esc(e.message)}</div></div>`; return; }
+  const gs = await api(`/api/genres?kind=${j.kind}`).catch(() => []);
+  if (location.hash !== here) return;
+  view.innerHTML = `<div class="page"><div class="page-head"><h1>${esc(browseTitle(j))}</h1><span class="sub">${esc(j.why)}</span></div>
+    <div class="seasons-tabs">${[{ id: "", name: "All" }, ...gs].map((x) => `<button class="chip${String(x.id) === g ? " on" : ""}" data-q="g" data-v="${x.id}">${esc(x.name)}</button>`).join("")}</div>
+    <div class="grid" id="grid"></div>${j.items.length ? "" : `<div class="empty">Nothing here.</div>`}<div class="sentinel" id="sentinel"></div></div>`;
+  const grid = $("#grid"), end = $("#sentinel"), seen = new Set();
+  const add = (l) => grid.insertAdjacentHTML("beforeend", l.filter((c) => !seen.has(c.id) && seen.add(c.id)).map(onlineCard).join(""));   // TMDB's pages can overlap
+  add(j.items);
+  let page = 1, more = j.more, busy = false;
+  const io = new IntersectionObserver(async (e) => {
+    if (!e[0].isIntersecting || busy) return;
+    if (!more || !end.isConnected) { io.disconnect(); return; }
+    busy = true;
+    try { const n = await browseList(key, page + 1, g); page++; more = n.more; add(n.items); } catch { more = false; }
+    busy = false; io.unobserve(end); if (more && end.isConnected) io.observe(end);      // asks again if the end is still in view
+  }, { rootMargin: "1200px" });
+  if (more) io.observe(end);
+}
 function findNew(q) {
   clearTimeout(findT); const seq = ++findSeq;
   if (!S.labels.find || q.length < 2) return;
-  const card = (c) => `<div class="card" data-find="${c.kind}-${c.id}" tabindex="0"><div class="art">${ph({ t: c.title, y: c.year })}${imgTag(img(c.poster), c.title)}</div>
-      <div class="cap"><div class="t">${esc(c.title)}</div><div class="s">${[c.year, c.have ? "some in your library" : ""].filter(Boolean).join(" · ")}</div></div></div>`;
-  const row = (name, l) => l.length ? `<h2 class="group-title">${name} · ${l.length}</h2><div class="grid">${l.map(card).join("")}</div>` : "";
+  const row = (name, l) => l.length ? `<h2 class="group-title">${name} · ${l.length}</h2><div class="grid">${l.map(onlineCard).join("")}</div>` : "";
   const show = (l) => { const box = $("#findnew"); if (box && seq === findSeq)
     box.innerHTML = row("Films not in your library", l.filter((c) => c.kind === "movie")) + row("Series online", l.filter((c) => c.kind === "tv")); };
   if (FOUND.has(q)) { show(FOUND.get(q)); return; }
