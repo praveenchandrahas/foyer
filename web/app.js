@@ -640,6 +640,7 @@ async function vTitle(r) {
   const sim = similar(sm);
   if (sim.length) html += `<div class="section"><h2>More like this</h2><div class="grid">${sim.map(posterCard).join("")}</div></div>`;
   view.innerHTML = html;
+  if (r.q.at) requestAnimationFrame(() => document.getElementById(r.q.at)?.scrollIntoView({ block: "start" }));   // #/t/<id>?at=versions
 }
 function scenesHtml(d, base) {
   const list = d.scenes || [];
@@ -712,7 +713,7 @@ function versionsHtml(d, flat, three) {
       ${tracks ? `<div class="ver-tracks">${tracks}</div>` : ""}</div>`;
   };
   const why = d.kind === "intro" ? "the grade made for this projector first" : "best first: playable, original sound, then picture";
-  return `<div class="section"><h2>Versions<span class="why">${flat.length + three.length} · ${why}</span></h2><div class="versions">${flat.map(one).join("")}</div>
+  return `<div class="section" id="versions"><h2>Versions<span class="why">${flat.length + three.length} · ${why}</span></h2><div class="versions">${flat.map(one).join("")}</div>
     ${three.length ? `<h2 style="font-size:17px;margin:26px 0 12px">3D versions</h2><div class="versions">${three.map(one).join("")}</div>` : ""}</div>`;
 }
 function seasonsHtml(d, want) {

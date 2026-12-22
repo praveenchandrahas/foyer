@@ -212,7 +212,7 @@ class Catalog:
     def _shelf_seed(self, t):
         if not hasattr(self, "_seeds"):
             try:
-                with open(os.path.expanduser("~/.local/share/mpv-shelf/meta.json")) as f:
+                with open(os.path.join(os.path.dirname(self.cfg["shelf_history"]), "meta.json")) as f:
                     items = json.load(f).get("items", {})
                 self._seeds = {k: v.get("tmdb_id") for k, v in items.items() if isinstance(v, dict) and v.get("tmdb_id")}
             except (OSError, ValueError):
