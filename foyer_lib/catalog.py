@@ -11,7 +11,7 @@ import subprocess
 import threading
 import time
 
-from . import autoscene, names, probe, rank, scan, seekpack, store, tmdb
+from . import autoscene, fingerprint, names, probe, rank, scan, seekpack, store, tmdb
 from .player import Player
 
 INDIAN = {"te", "hi", "ta", "ml", "kn", "bn", "mr", "pa", "gu"}
@@ -755,11 +755,11 @@ class Catalog:
             r = next((x for x in rels if not x.get("is3d")), rels[0])
         note = None
         if not r.get("disc") and self._unreadable(r["path"]):
-            alt = self._readable_alternative(rels, r, at)
+            alt, mapped = self._readable_alternative(rels, r, at)
             if not alt:
-                raise ValueError("this file can't be read right now (input/output error on the mount), and no other copy of the same cut can")
-            if at is not None and r.get("dur") and alt.get("dur"):
-                at = float(at) * float(alt["dur"]) / float(r["dur"])
+                raise ValueError("this file can't be read right now (input/output error on the mount), and no other copy can take its place")
+            if at is not None:
+                at = mapped
             note = f"That copy can't be read right now; playing {alt['name']} instead"
             r = alt
         args = ["--force-window=yes"]
@@ -830,16 +830,35 @@ class Catalog:
         return bad
 
     def _readable_alternative(self, rels, r, at):
-        """The best-ranked other copy that reads, of the same picture kind; for a scene, also the same cut (running time
-        within 30 s), so the moment lands in the same place."""
+        """(the best-ranked other copy that reads, of the same picture kind; the scene's time in it), or (None, None).
+        For a scene, the time is found by matching the two copies' seekthumbs thumbnails, which works across cuts; failing
+        that, only a copy of the same cut (running time within 30 s) is used, with the time scaled."""
+        same_cut = []
         for x in rels:
             if x is r or x.get("disc") or bool(x.get("is3d")) != bool(r.get("is3d")):
                 continue
-            if at is not None and not (x.get("dur") and r.get("dur") and abs(float(x["dur"]) - float(r["dur"])) <= 30):
+            if at is None:
+                if not self._unreadable(x["path"]):
+                    return x, None
                 continue
+            mapped = self._map_scene_time(r, float(at), x)
+            if mapped is not None and not self._unreadable(x["path"]):
+                return x, mapped
+            if x.get("dur") and r.get("dur") and abs(float(x["dur"]) - float(r["dur"])) <= 30:
+                same_cut.append(x)
+        for x in same_cut:
             if not self._unreadable(x["path"]):
-                return x
-        return None
+                return x, float(at) * float(x["dur"]) / float(r["dur"])
+        return None, None
+
+    def _map_scene_time(self, r, at, x):
+        store, lib = self.cfg.get("seekthumbs_store"), self.cfg.get("seekthumbs_library") or self.cfg.get("library")
+        if not store or not lib:
+            return None
+        a, b = fingerprint.hashes(store, lib, r["path"]), fingerprint.hashes(store, lib, x["path"])
+        if not a or not b or a is b:
+            return at if a and a is b else None             # the same thumbnails: the same cut, the same time
+        return fingerprint.map_time(a, at, b, x.get("dur"))
 
     def _intro_path(self, pick):
         intros = [t for t in self.titles.values() if t["kind"] == "intro" and t.get("releases")]

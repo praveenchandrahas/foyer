@@ -18,7 +18,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from . import scenefind, seekpack
+from . import fingerprint, scenefind, seekpack
 
 BUILTIN_SCENEBOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scenebook.json")
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
@@ -87,13 +87,15 @@ def best_playable_release(title_rec):
     return None, []
 
 
-def match_scenebook(book, title_rec, rel=None, dur=None):
+def match_scenebook(book, title_rec, rel=None, dur=None, align=None):
     """Return a list of scene dicts from `book` matching `title_rec`, or None if no usable match.
 
-    For movies:
+    For movies, `align(fp_string, estimate)` (when given) places a scene that carries a picture fingerprint in this
+    version from its thumbnails, which handles any cut: an extended edition shifts the scenes after its inserts by a
+    fixed amount, which no stretch of the timeline gets right. Without a fingerprint match:
       - `abs(dur - book_dur) <= 30` -> exact cut match (`needs_refine=False`)
       - `abs(dur - book_dur) / book_dur <= 0.08` -> scaled timestamps (`needs_refine=True`)
-      - `> 0.08` -> `None` (different cut)
+      - `> 0.08` -> the scene is skipped (different cut); `None` when nothing is left
     For TV series:
       - Returns scenes whose `(season, episode)` exist in `title_rec["seasons"]`.
     """
@@ -138,21 +140,32 @@ def match_scenebook(book, title_rec, rel=None, dur=None):
     scale = 1.0
     needs_refine = False
     diff_frac = 0.0
+    usable = True                                  # can the book's times be used as they are, or stretched?
+    exact = True
     if book_dur and dur:
         diff = abs(float(dur) - float(book_dur))
         diff_frac = diff / float(book_dur)
         if diff <= 30.0:
-            scale = 1.0
-            needs_refine = False
+            pass
         elif diff_frac <= 0.08:
             scale = float(dur) / float(book_dur)
             needs_refine = True
+            exact = False
         else:
-            return None
+            usable = False
+            exact = False
 
     out = []
     for sc in raw_scenes:
-        pos = round(max(0.0, float(sc.get("pos") or 0) * scale), 1)
+        est = max(0.0, float(sc.get("pos") or 0) * scale)
+        pos, refine, aligned = est, needs_refine, False
+        if align and sc.get("fp"):
+            a = align(sc["fp"], est)
+            if a is not None and (not exact or abs(a - est) <= 45.0):    # a same-length copy may only move a little
+                pos, refine, aligned = a, False, True
+        if not aligned and not usable:
+            continue
+        pos = round(pos, 1)
         if dur and pos >= float(dur) - 5.0:
             continue
         out.append({
@@ -160,10 +173,26 @@ def match_scenebook(book, title_rec, rel=None, dur=None):
             "pos": pos,
             "release": rel["id"],
             "dur": dur,
-            "needs_refine": needs_refine,
-            "diff_frac": diff_frac,
+            "needs_refine": refine,
+            "diff_frac": 0.0 if aligned else diff_frac,
+            "aligned": aligned,
         })
     return out or None
+
+
+def make_aligner(cfg, rel, dur):
+    """align(fp_string, estimate) -> time in `rel`, from its seekthumbs thumbnails; None when it has none (or is a disc)."""
+    if not rel or rel.get("disc"):
+        return None
+    store, lib = cfg.get("seekthumbs_store", ""), cfg.get("seekthumbs_library") or cfg.get("library", "")
+    target = fingerprint.hashes(store, lib, rel["path"]) if store and lib else None
+    if not target:
+        return None
+
+    def align(fp_string, estimate):
+        a = fingerprint.align(fingerprint.unpack(fp_string), target, dur)
+        return a["pos"] if a else None
+    return align
 
 
 def has_seekthumbs(path, seekthumbs_store="", seekthumbs_lib="", sib_paths=()):
@@ -506,6 +535,29 @@ def _refine_scene(client, title_rec, rel, sib_paths, cfg, scene_name, cue, appro
     return None
 
 
+def locate_in_window(client, t_name, year, prop, dur, frames_for, n_pass_a=12, n_pass_b=8):
+    """Gemini's two-pass placement of one proposed scene inside its search window: frames across the window, then frames
+    around the first pick. The start time, or None when Gemini isn't at least moderately sure."""
+    s, e = prop["start_s"], prop["end_s"]
+    step_a = (e - s) / max(1, n_pass_a - 1) if e > s else 0.0
+    frames_a = frames_for(_sample_times(s, e, n_pass_a))
+    if not frames_a:
+        return None
+    res_a = client.locate_scene(t_name, year, prop["name"], prop["visual_cue"], frames_a)
+    if not res_a["found"] or res_a["confidence"] not in ("high", "medium"):
+        return None
+    pos = res_a["pos_s"]
+    if step_a > 25.0:
+        rb_start = max(10.0, pos - step_a)
+        rb_end = min(max(30.0, float(dur) - 15.0), pos + step_a)
+        frames_b = frames_for(_sample_times(rb_start, rb_end, n_pass_b))
+        if frames_b:
+            res_b = client.locate_scene(t_name, year, prop["name"], prop["visual_cue"], frames_b)
+            if res_b["found"] and res_b["confidence"] in ("high", "medium"):
+                pos = res_b["pos_s"]
+    return pos
+
+
 def discover_for_title(cat, tid, force=False, client=None, allow_ffmpeg=True):
     """Discover and save reference scenes for one title.
 
@@ -540,7 +592,7 @@ def discover_for_title(cat, tid, force=False, client=None, allow_ffmpeg=True):
         client = GeminiClient(cfg["gemini_key"], cfg.get("gemini_model") or "gemini-flash-lite-latest")
 
     # ---------------- Layer 1: built-in TMDB scene book
-    matched = match_scenebook(book, t, rel=rel, dur=dur)
+    matched = match_scenebook(book, t, rel=rel, dur=dur, align=make_aligner(cfg, rel, dur) if t["kind"] != "show" else None)
     if matched:
         added = []
         for sc in matched:
@@ -622,35 +674,15 @@ def discover_for_title(cat, tid, force=False, client=None, allow_ffmpeg=True):
     ff_timeout = 45 if not has_st else 60
     max_n = 8 if dur >= 11100 else (5 if dur >= 8400 else 3)
 
+    def frames_for(times):
+        return extract_frames(rel["path"], times, store_dir, store_lib, sib_paths=sib_paths, hdr=hdr, workers=ff_workers,
+                              allow_ffmpeg=allow_ffmpeg, ffmpeg_timeout=ff_timeout, ffmpeg_tries=1, bd3d_path=bd3d_path)
+
     added = []
     for prop in proposals[:max_n]:
-        s, e = prop["start_s"], prop["end_s"]
-        times_a = _sample_times(s, e, n_pass_a)
-        step_a = (e - s) / max(1, n_pass_a - 1) if e > s else 0.0
-        frames_a = extract_frames(
-            rel["path"], times_a, store_dir, store_lib, sib_paths=sib_paths, hdr=hdr,
-            workers=ff_workers, allow_ffmpeg=allow_ffmpeg, ffmpeg_timeout=ff_timeout, ffmpeg_tries=1,
-            bd3d_path=bd3d_path,
-        )
-        if not frames_a:
+        pos = locate_in_window(client, t_name, year, prop, dur, frames_for, n_pass_a, n_pass_b)
+        if pos is None:
             continue
-        res_a = client.locate_scene(t_name, year, prop["name"], prop["visual_cue"], frames_a)
-        if not res_a["found"] or res_a["confidence"] not in ("high", "medium"):
-            continue
-        pos = res_a["pos_s"]
-        if step_a > 25.0:
-            rb_start = max(10.0, pos - step_a)
-            rb_end = min(max(30.0, float(dur) - 15.0), pos + step_a)
-            times_b = _sample_times(rb_start, rb_end, n_pass_b)
-            frames_b = extract_frames(
-                rel["path"], times_b, store_dir, store_lib, sib_paths=sib_paths, hdr=hdr,
-                workers=ff_workers, allow_ffmpeg=allow_ffmpeg, ffmpeg_timeout=ff_timeout, ffmpeg_tries=1,
-                bd3d_path=bd3d_path,
-            )
-            if frames_b:
-                res_b = client.locate_scene(t_name, year, prop["name"], prop["visual_cue"], frames_b)
-                if res_b["found"] and res_b["confidence"] in ("high", "medium"):
-                    pos = res_b["pos_s"]
         if cat.store.has_scene_near(tid, pos, tol=45.0):
             continue
         sid = cat.store.add_scene(tid, prop["name"], pos, rel["id"], source="Gemini Vision", dur=dur)

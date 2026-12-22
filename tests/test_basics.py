@@ -118,15 +118,17 @@ class ReadableFallback(unittest.TestCase):
                     fh.write(b"x" * 1000)
             dead = os.path.join(d, "dead.mkv")          # a folder stands in for a file that fails to read (EIO)
             os.mkdir(dead)
-            fake = types.SimpleNamespace(_readable_cache={})
+            fake = types.SimpleNamespace(_readable_cache={}, cfg={})
             fake._unreadable = lambda path, timeout=5.0: Catalog._unreadable(fake, path, timeout)
+            fake._map_scene_time = lambda r, at, x: Catalog._map_scene_time(fake, r, at, x)
             r = {"path": dead, "dur": 14125}
             rels = [r, {"path": other_cut, "dur": 10700}, {"path": good, "dur": 14138}, {"path": good, "dur": 14130, "disc": True}]
             self.assertTrue(fake._unreadable(dead))
             self.assertFalse(fake._unreadable(good))
-            alt = Catalog._readable_alternative(fake, rels, r, at=3420)
-            self.assertEqual(alt["path"], good)                      # not the other cut, not the disc
-            self.assertEqual(Catalog._readable_alternative(fake, rels, r, at=None)["path"], other_cut)   # no scene: best readable
+            alt, at = Catalog._readable_alternative(fake, rels, r, at=3420)
+            self.assertEqual(alt["path"], good)                      # not the other cut (no thumbnails to match), not the disc
+            self.assertAlmostEqual(at, 3420 * 14138 / 14125)
+            self.assertEqual(Catalog._readable_alternative(fake, rels, r, at=None)[0]["path"], other_cut)   # no scene: best readable
 
 
 if __name__ == "__main__":
