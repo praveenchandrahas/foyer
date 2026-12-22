@@ -32,6 +32,8 @@ It's one Python process using only the standard library (about 50 MB of memory),
 
 The first scan takes seconds. Posters and details then arrive from TMDB in the background, and each film's tracks are read once (a few MB per file) to choose the best version. You need Python 3.10 or newer, `ffmpeg`/`ffprobe`, and a player that accepts mpv options and exposes mpv's IPC socket. The default is [mpv-object-audio](https://github.com/praveenchandrahas/mpv-object-audio); plain `mpv` with `--input-ipc-server` works too.
 
+To give Foyer its own window and icon, install it as an app: in Chrome or Edge, use the install button at the right of the address bar (or the menu's "Install Foyer"). The app opens at Home and shows a "Foyer isn't running" message, then connects by itself once the server is up.
+
 Other commands: `./foyer serve` runs the server in the foreground, `./foyer scan` scans once and prints what it found, and `./foyer status` shows what the running server is doing.
 
 ## What's in it

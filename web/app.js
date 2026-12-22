@@ -923,8 +923,15 @@ async function pollStatus() {
     }
   } catch {}
 }
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});   // installable as an app
 (async function start() {
-  try { await loadLibrary(); } catch (e) { view.innerHTML = `<div class="page"><div class="empty">Foyer's server isn't answering: ${esc(e.message)}</div></div>`; return; }
+  // the app window can open while the server is stopped: say so, and carry on by itself once it's back
+  for (;;) {
+    try { await loadLibrary(); break; } catch (e) {
+      view.innerHTML = `<div class="page"><div class="empty">Foyer isn't running. Start it with <code>foyer open</code> or <code>foyer serve</code>; this window connects by itself when it's back.</div></div>`;
+      await new Promise((ok) => setTimeout(ok, 3000));
+    }
+  }
   render();
   pollNow();
   setInterval(() => { if (!document.hidden) pollNow(); }, 2000);

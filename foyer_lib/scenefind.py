@@ -37,14 +37,19 @@ def duration(path):
     return float(out.stdout.strip() or 0)
 
 
-def grab(path, t, dest, width=320, hdr=True):
+def grab(path, t, dest, width=320, hdr=True, timeout=150, tries=2):
+    """One frame at t seconds. A debrid mount can take a minute or more to serve a cold part of a file, so it waits, and
+    tries once more before calling the frame unreadable."""
     vf = (TONEMAP if hdr else "") + f"scale={width}:-2"
-    try:
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", path, "-frames:v", "1", "-vf", vf, "-q:v", "5", dest],
-                       capture_output=True, timeout=90)
-    except subprocess.TimeoutExpired:
-        return False
-    return os.path.exists(dest) and os.path.getsize(dest) > 0
+    for _ in range(tries):
+        try:
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", path, "-frames:v", "1", "-vf", vf, "-q:v", "5", dest],
+                           capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            continue
+        if os.path.exists(dest) and os.path.getsize(dest) > 0:
+            return True
+    return False
 
 
 def sheet(path, start, end, step, out, cols=6, width=320, hdr=True, workers=6):
