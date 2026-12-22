@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#08080b">
+<title>Foyer</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top" id="top">
+  <a class="brand" href="#/" aria-label="Foyer home"><span class="brand-mark">F</span><span class="brand-word">FOYER</span></a>
+  <nav class="nav" id="nav">
+    <a href="#/" data-r="home">Home</a>
+    <a href="#/films" data-r="films">Films</a>
+    <a href="#/series" data-r="series">Series</a>
+    <a href="#/showcase" data-r="showcase">Showcase</a>
+    <a href="#/3d" data-r="3d">3D</a>
+    <a href="#/intros" data-r="intros">Intros</a>
+    <a href="#/list" data-r="list">My List</a>
+  </nav>
+  <div class="top-right">
+    <label class="search" id="searchbox">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 0 1 5.9 12.1l4.2 4.2-1.4 1.4-4.2-4.2A7.5 7.5 0 1 1 10.5 3Zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z"/></svg>
+      <input id="q" type="search" placeholder="Search titles, people, formats…" autocomplete="off" spellcheck="false">
+      <kbd>/</kbd>
+    </label>
+    <button class="icon-btn" id="settings-btn" title="Settings" aria-label="Settings">
+      <svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7Zm8.6 2.3-1.8-.4a7 7 0 0 0-.7-1.7l1-1.5-1.8-1.8-1.5 1a7 7 0 0 0-1.7-.7L13.7 3h-2.5l-.4 1.8a7 7 0 0 0-1.7.7l-1.5-1-1.8 1.8 1 1.5a7 7 0 0 0-.7 1.7L3 10.8v2.5l1.8.4c.2.6.4 1.2.7 1.7l-1 1.5 1.8 1.8 1.5-1c.5.3 1.1.6 1.7.7l.4 1.8h2.5l.4-1.8c.6-.2 1.2-.4 1.7-.7l1.5 1 1.8-1.8-1-1.5c.3-.5.6-1.1.7-1.7l1.8-.4v-2.5Z"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="view" tabindex="-1"></main>
+
+<div class="np" id="np" hidden>
+  <div class="np-bar" id="np-bar"><div class="np-fill" id="np-fill"></div></div>
+  <div class="np-row">
+    <img class="np-art" id="np-art" alt="">
+    <div class="np-meta"><a class="np-title" id="np-title" href="#/"></a><div class="np-sub" id="np-sub"></div></div>
+    <div class="np-ctl">
+      <button data-a="prev-chapter" title="Previous chapter">⏮</button>
+      <button data-a="seek" data-v="-10" title="Back 10 s">−10</button>
+      <button data-a="pause" id="np-pp" class="np-pp" title="Play / pause">❚❚</button>
+      <button data-a="seek" data-v="30" title="Forward 30 s">+30</button>
+      <button data-a="next-chapter" title="Next chapter">⏭</button>
+    </div>
+    <div class="np-right">
+      <span class="np-time" id="np-time"></span>
+      <button data-a="volume" data-v="-5" title="Volume down">🔉</button>
+      <button data-a="volume" data-v="5" title="Volume up">🔊</button>
+      <button data-a="audio" title="Next audio track">Audio</button>
+      <button data-a="subs" title="Next subtitle">Subs</button>
+      <button id="np-mark" title="Mark this scene">✦ Mark scene</button>
+      <button data-a="stop" class="np-stop" title="Stop">■</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="modal" id="modal" hidden><div class="modal-card" id="modal-card"></div></div>
+<script src="app.js"></script>
+</body>
+</html>

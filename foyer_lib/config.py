@@ -1,0 +1,81 @@
+"""Settings: ~/.config/foyer/foyer.ini over these defaults. Only `library` has to be set; see foyer.ini.example."""
+import configparser
+import os
+
+CONFIG = os.path.expanduser(os.environ.get("FOYER_CONFIG", "~/.config/foyer/foyer.ini"))
+
+DEFAULTS = {
+    # Where films live. The first one is the main library: mpv-shelf's history (Continue Watching) is keyed to it.
+    "library": "",
+    # More folders to scan. Symlinks in them are followed to the file they point at, so nothing is listed twice.
+    "extra": "",
+    # Real subfolders of these become collections in Foyer ("Reference Scenes", "IMAX Content", ...).
+    "curated": "",
+    # Folders never scanned (names, anywhere).
+    "skip": "__bad__, lost+found, .Trash-1000",
+    # Optional: a sync-library.py whose MOVIE_RULES / TV_RULES give canonical titles, genre groups and franchises.
+    "rules": "",
+    "data_dir": "~/.local/share/foyer",
+    "cache_dir": "~/.cache/foyer",
+    "shelf_history": "~/.local/share/mpv-shelf/history.json",
+    "tmdb_key": "",
+    "tmdb_key_from": "",                 # or an ini file holding it as [shelf] tmdb_key (mpv-shelf / seekthumbs)
+    "region": "US",                      # for age certificates; falls back to US
+    "bind": "127.0.0.1",
+    "port": "8686",
+    "player": "mpv-object-audio",
+    "ffprobe": "",                       # default: ffprobe on PATH; an MVC-capable build reads 3D discs better
+    "ipc_socket": "",                    # default: $XDG_RUNTIME_DIR/theater-mpv.sock, as the players use
+    "min_film_mb": "300",                # smaller files are not films (samples, extras), unless they are demos
+    # How the best version of a film is chosen (see rank.py). yes/no.
+    "prefer_original_audio": "yes",      # the disc's own mix in the film's language, over added Atmos/DTS:X remixes
+    "prefer_imax": "yes",                # IMAX expanded-aspect editions over the plain ones
+    "probe": "yes",                      # read each film release's tracks once (ffprobe, a few MB per file)
+    "display": "sdr",                    # when a film comes in an SDR and an HDR10 grade of the same master, prefer this one
+    # Your own films: folders whose videos form the Intros section (grouped by the [intros] section, else by their title tag).
+    "intros": "",
+    "intros_title": "Intros",            # the section's name, e.g. your own studio or project
+    "intro_skip": "\\.(cer|csv|zip|md|png|txt|json)$",   # regexes: never listed
+    "intro_tests": "rigtest",            # regexes: listed under Showcase > Test and calibrate instead
+}
+
+
+def _key_from_ini(path):
+    cp = configparser.ConfigParser(interpolation=None)
+    try:
+        cp.read(os.path.expanduser(path))
+        return cp.get("shelf", "tmdb_key", fallback="").strip()
+    except configparser.Error:
+        return ""
+
+
+def load():
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(CONFIG)
+    s = dict(DEFAULTS)
+    if cp.has_section("foyer"):
+        s.update({k: v.strip() for k, v in cp.items("foyer")})
+    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe"):
+        s[k] = os.path.expanduser(s[k])
+    if s["ffprobe"]:
+        from . import probe
+        probe.FFPROBE = s["ffprobe"]
+    s["extra"] = [os.path.expanduser(p.strip()) for p in s["extra"].split(";") if p.strip()]
+    s["curated"] = [os.path.expanduser(p.strip()) for p in s["curated"].split(";") if p.strip()]
+    s["skip"] = {p.strip() for p in s["skip"].split(",") if p.strip()}
+    s["intros"] = [os.path.expanduser(p.strip()) for p in s["intros"].split(";") if p.strip()]
+    s["intro_skip"] = [p.strip() for p in s["intro_skip"].split(",") if p.strip()]
+    s["intro_tests"] = [p.strip() for p in s["intro_tests"].split(",") if p.strip()]
+    s["intro_titles"] = [(t.strip(), v.strip()) for t, v in cp.items("intros")] if cp.has_section("intros") else []
+    s["port"] = int(s["port"])
+    s["min_film_mb"] = float(s["min_film_mb"])
+    for k in ("prefer_original_audio", "prefer_imax", "probe"):
+        s[k] = str(s[k]).lower() in ("yes", "true", "1", "on")
+    if not s["tmdb_key"]:
+        s["tmdb_key"] = os.environ.get("TMDB_KEY") or _key_from_ini(s["tmdb_key_from"])
+    s["ipc_socket"] = s["ipc_socket"] or os.environ.get("THEATER_MPV_SOCK") or \
+        os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "theater-mpv.sock")
+    os.makedirs(s["data_dir"], exist_ok=True)
+    os.makedirs(os.path.join(s["cache_dir"], "img"), exist_ok=True)
+    os.makedirs(os.path.join(s["cache_dir"], "thumb"), exist_ok=True)
+    return s

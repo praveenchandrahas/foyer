@@ -1,0 +1,202 @@
+"""The web server: the page, the JSON API, images. Standard library only.
+
+Bound to 127.0.0.1 by default. Requests must name this host (no DNS-rebinding), and anything that changes state must be a
+POST with the X-Foyer header, which a page on another site cannot send without the browser asking first (and we never
+answer that question), so other websites cannot press play or edit your lists."""
+import json
+import mimetypes
+import os
+import re
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from . import tmdb
+
+WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
+
+
+def make_handler(cat):
+    cfg = cat.cfg
+    allowed_hosts = {f"127.0.0.1:{cfg['port']}", f"localhost:{cfg['port']}", f"[::1]:{cfg['port']}"}
+    if cfg["bind"] not in ("127.0.0.1", "localhost", "::1"):
+        allowed_hosts = None                   # opened to the network on purpose: any Host header is fine
+
+    class H(BaseHTTPRequestHandler):
+        server_version = "Foyer"
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args):
+            pass
+
+        # ------------------------------------------------------------ helpers
+        def _host_ok(self):
+            return allowed_hosts is None or (self.headers.get("Host") or "") in allowed_hosts
+
+        def send_bytes(self, code, body, ctype="application/json", extra=None):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def send_json(self, obj, code=200):
+            self.send_bytes(code, json.dumps(obj, separators=(",", ":")).encode(), extra={"Cache-Control": "no-store"})
+
+        def send_file(self, path, ctype=None, cache="public, max-age=31536000, immutable"):
+            try:
+                with open(path, "rb") as f:
+                    body = f.read()
+            except OSError:
+                return self.send_json({"error": "not found"}, 404)
+            self.send_bytes(200, body, ctype or mimetypes.guess_type(path)[0] or "application/octet-stream",
+                            {"Cache-Control": cache})
+
+        def body(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 1_000_000:
+                raise ValueError("too big")
+            raw = self.rfile.read(n) if n else b"{}"
+            return json.loads(raw or b"{}")
+
+        # ------------------------------------------------------------ GET
+        def do_HEAD(self):
+            self.do_GET()
+
+        def do_GET(self):
+            if not self._host_ok():
+                return self.send_json({"error": "wrong host"}, 403)
+            u = urllib.parse.urlsplit(self.path)
+            p, q = u.path, dict(urllib.parse.parse_qsl(u.query))
+            try:
+                if p in ("/", "/index.html"):
+                    return self.send_file(os.path.join(WEB, "index.html"), "text/html; charset=utf-8", "no-cache")
+                if re.fullmatch(r"/[a-z0-9_-]+\.(js|css|svg|png|webmanifest)", p):
+                    return self.send_file(os.path.join(WEB, p[1:]), cache="no-cache")
+                if p == "/api/library":
+                    gz = cat.index_gz
+                    if "gzip" in (self.headers.get("Accept-Encoding") or ""):
+                        return self.send_bytes(200, gz, "application/json", {"Content-Encoding": "gzip", "Cache-Control": "no-store"})
+                    import gzip
+                    return self.send_bytes(200, gzip.decompress(gz), "application/json", {"Cache-Control": "no-store"})
+                if p == "/api/status":
+                    return self.send_json({"version": cat.version, "meta": cat.meta_status, "probe": cat.prober.status(),
+                                           "scan": cat.scan_status, "now": cat.player.now, "tmdb": cat.tmdb.ok(),
+                                           "settings": cat.store.s["settings"]})
+                if p == "/api/now":
+                    return self.send_json(cat.player.now)
+                m = re.fullmatch(r"/api/title/([0-9a-f]{12})", p)
+                if m:
+                    d = cat.detail(m.group(1))
+                    return self.send_json(d) if d else self.send_json({"error": "no such title"}, 404)
+                if p == "/api/tmdb-search":
+                    if not cat.tmdb.ok():
+                        return self.send_json({"error": "no TMDB key"}, 400)
+                    y = q.get("year")
+                    return self.send_json(cat.tmdb.find(q.get("q", ""), int(y) if (y or "").isdigit() else None,
+                                                        "tv" if q.get("kind") == "tv" else "movie"))
+                m = re.fullmatch(r"/img/(w185|w300|w342|w500|w780|w1280|original)(/[A-Za-z0-9_\-]+\.(?:jpg|png|svg|webp))", p)
+                if m:
+                    f = tmdb.image(cfg["cache_dir"], m.group(1), m.group(2))
+                    return self.send_file(f) if f else self.send_json({"error": "no image"}, 404)
+                m = re.fullmatch(r"/api/chapters/([0-9a-f]{12})", p)
+                if m:
+                    return self.send_json(cat.chapters(m.group(1)))
+                m = re.fullmatch(r"/thumb/([0-9a-f]{12})(?:-(\d+))?\.jpg", p)
+                if m:
+                    f = cat.thumb(m.group(1), int(m.group(2)) if m.group(2) else None)
+                    return self.send_file(f, "image/jpeg") if f else self.send_json({"error": "no thumbnail"}, 404)
+                return self.send_json({"error": "not found"}, 404)
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except Exception as e:
+                return self.send_json({"error": repr(e)}, 500)
+
+        # ------------------------------------------------------------ POST
+        def do_POST(self):
+            if not self._host_ok() or self.headers.get("X-Foyer") != "1":
+                return self.send_json({"error": "refused"}, 403)
+            p = urllib.parse.urlsplit(self.path).path
+            try:
+                b = self.body()
+                if p == "/api/play":
+                    return self.send_json(cat.play(b["id"], b.get("release"), b.get("start", "resume"), b.get("mode"), b.get("aid"),
+                                                   b.get("season"), b.get("episode"), b.get("intro", True), b.get("at")))
+                if p == "/api/control":
+                    return self.send_json({"ok": cat.player.control(b["action"], b.get("value"))})
+                if p == "/api/watchlist":
+                    on = cat.store.toggle_watchlist(b["id"], b.get("on"))
+                    cat.dirty.set()
+                    return self.send_json({"on": on})
+                if p == "/api/watched":
+                    paths = watched_paths(cat, b)
+                    cat.store.set_watched(paths, b.get("watched", True))
+                    cat.assemble()
+                    return self.send_json({"ok": True, "n": len(paths)})
+                if p == "/api/pin":
+                    cat.store.set_pin(b["id"], b.get("release"), b.get("aid"))
+                    cat.assemble()
+                    return self.send_json({"ok": True})
+                if p == "/api/match":
+                    if b.get("none"):
+                        cat.store.set_match(b["id"], "none")
+                        cat.assemble()
+                        return self.send_json({"ok": True})
+                    return self.send_json({"ok": cat.rematch(b["id"], b.get("kind", "movie"), b.get("tmdb_id"))})
+                if p == "/api/scene":
+                    a = b.get("action", "add")
+                    if a == "add":
+                        sid = cat.store.add_scene(b["id"], b.get("name", ""), b["pos"], b.get("release"), b.get("season"), b.get("episode"),
+                                                  b.get("source"), b.get("dur"))
+                    else:
+                        sid = b["sid"]
+                        cat.store.edit_scene(b["id"], sid, b.get("name"), b.get("pos"), delete=(a == "delete"))
+                    cat.assemble()
+                    return self.send_json({"ok": True, "sid": sid})
+                if p == "/api/rescan":
+                    threading.Thread(target=cat.rescan, daemon=True).start()
+                    return self.send_json({"ok": True})
+                if p == "/api/settings":
+                    for k, v in b.items():
+                        if k in ("intro",):
+                            cat.store.set_setting(k, v)
+                    cat.assemble()
+                    return self.send_json({"ok": True})
+                return self.send_json({"error": "not found"}, 404)
+            except (KeyError, ValueError, StopIteration) as e:
+                return self.send_json({"error": f"bad request: {e!r}"}, 400)
+            except Exception as e:
+                return self.send_json({"error": repr(e)}, 500)
+
+    return H
+
+
+def watched_paths(cat, b):
+    t = cat.titles[b["id"]]
+    if t["kind"] == "show":
+        out = []
+        for sn, eps in t["seasons"].items():
+            if b.get("season") is not None and int(sn) != int(b["season"]):
+                continue
+            for en, rels in eps.items():
+                if b.get("episode") is not None and int(en) != int(b["episode"]):
+                    continue
+                out += [r["path"] for r in rels]
+        return out
+    rels = t.get("releases") or []
+    if b.get("release"):
+        rels = [r for r in rels if r["id"] == b["release"]]
+    return [r["path"] for r in rels]
+
+
+def serve(cat):
+    cfg = cat.cfg
+    srv = ThreadingHTTPServer((cfg["bind"], cfg["port"]), make_handler(cat))
+    srv.daemon_threads = True
+    print(f"Foyer: http://{'127.0.0.1' if cfg['bind'] in ('127.0.0.1', '0.0.0.0') else cfg['bind']}:{cfg['port']}/", flush=True)
+    srv.serve_forever()

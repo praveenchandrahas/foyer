@@ -1,0 +1,931 @@
+/* Foyer — the page. Plain JavaScript, no build step. Everything the library holds arrives once (/api/library, ~100 KB
+   gzipped); browsing, filtering and search happen here, instantly. Title pages ask the server for the full record. */
+"use strict";
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const view = $("#view");
+
+const S = { items: [], byId: new Map(), version: -1, settings: {}, heroTimer: null, heroOrder: null, posterSize: localStorage.foyerSize || "m",
+            detailCache: new Map(), now: { playing: false } };
+const SIZES = { s: "160px", m: "200px", l: "250px" };
+document.documentElement.style.setProperty("--poster", SIZES[S.posterSize] || SIZES.m);
+
+const SHELVES = ["Sci-Fi & Space", "Action & Thriller", "Superheroes & Comic", "Fantasy & Adventure", "Drama & History", "Horror & Suspense",
+                 "Animation & Family", "Indian Cinema", "Documentary", "Concerts & Documentaries"];
+const LANGS = { en: "English", te: "Telugu", hi: "Hindi", ta: "Tamil", ml: "Malayalam", kn: "Kannada", ja: "Japanese", ko: "Korean", fr: "French",
+                de: "German", es: "Spanish", it: "Italian", zh: "Chinese", cn: "Cantonese", ru: "Russian", sv: "Swedish", da: "Danish", no: "Norwegian" };
+
+// ---------------------------------------------------------------- server
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Foyer": "1" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+async function loadLibrary() {
+  const j = await api("/api/library");
+  S.items = j.items; S.version = j.version; S.settings = j.settings || {}; S.labels = j.labels || {};
+  S.byId = new Map(S.items.map((s) => [s.id, s]));
+  S.scenes = (j.scenes || []).filter((x) => S.byId.has(x.tid));
+  S.scenesBy = new Map();
+  for (const x of S.scenes) { if (!S.scenesBy.has(x.tid)) S.scenesBy.set(x.tid, []); S.scenesBy.get(x.tid).push(x); }
+  S.hay = new Map();
+}
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 2600);
+}
+
+// ---------------------------------------------------------------- images and small helpers
+const img = (p, size = "w342") => (p ? `/img/${size}${p}` : null);
+const thumb = (s) => (s.th ? `/thumb/${s.th}.jpg` : null);
+function hueOf(str) { let h = 0; for (const c of str || "") h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; }
+function ph(s, label) {
+  const h = hueOf(s.t); const sub = s.y || s.br || s.fm || "";
+  return `<div class="ph" style="--ph1:hsl(${h} 32% 22%);--ph2:hsl(${(h + 40) % 360} 30% 8%)">${esc(label || s.t)}${sub ? `<small>${esc(sub)}</small>` : ""}</div>`;
+}
+// a frame grabbed from the file can fail (an unreadable link); then fall back to the artwork TMDB has, else to the placeholder
+const imgTag = (src, alt = "", fb = null) => (src ? `<img loading="lazy" decoding="async" src="${esc(src)}" alt="${esc(alt)}"${fb && fb !== src ? ` data-fb="${esc(fb)}"` : ""}
+  onload="this.classList.add('ok')" onerror="if(this.dataset.fb){this.src=this.dataset.fb;this.removeAttribute('data-fb')}else this.remove()">` : (fb ? imgTag(fb, alt) : ""));
+function fmtTime(sec) {
+  sec = Math.max(0, Math.round(sec || 0)); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+const fmtRun = (m) => (m ? (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60 ? (m % 60) + "m" : ""}`.trim() : `${m}m`) : "");
+const fmtSize = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB");
+const PLAY = `<svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg>`;
+const PLUS = `<svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>`;
+const CHECK = `<svg viewBox="0 0 24 24"><path d="M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6L20.1 8.4 18.7 7z"/></svg>`;
+const INFO = `<svg viewBox="0 0 24 24"><path d="M11 10h2v7h-2zm0-3h2v2h-2zm1-5a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Z"/></svg>`;
+
+function badgesOf(s, max = 6) {
+  const q = s.q || {}; const out = [];
+  if (q.res === "4K") out.push(`<span class="badge">4K</span>`);
+  if (q.hdr === "DV") out.push(`<span class="badge dv">DOLBY VISION</span>`); else if (q.hdr) out.push(`<span class="badge">${esc(q.hdr)}</span>`);
+  if (q.imax) out.push(`<span class="badge gold">IMAX</span>`);
+  if (q.obj) out.push(`<span class="badge obj">${esc(q.obj.toUpperCase())}</span>`);
+  if (q.a && !q.obj) out.push(`<span class="badge gold" title="Original audio">${esc(q.a)}</span>`);
+  if (q.d3) out.push(`<span class="badge d3">3D</span>`);
+  return out.slice(0, max).join("");
+}
+function cardTags(s) {
+  const q = s.q || {}; const t = [];
+  if (q.res === "4K") t.push("4K");
+  if (q.hdr === "DV") t.push("DV");
+  if (q.obj) t.push(q.obj);
+  if (q.imax) t.push("IMAX");
+  if (q.d3) t.push("3D");
+  return t.slice(0, 3).map((x) => `<span class="badge">${esc(x)}</span>`).join("");
+}
+function subLine(s) {
+  if (s.k === "show") return [s.y, s.ns ? `${s.ns} season${s.ns > 1 ? "s" : ""}` : "", s.r ? `★ ${s.r}` : ""].filter(Boolean).join(" · ");
+  if (s.k === "clip") return s.fm ? `${s.fm}${s.fy ? " (" + s.fy + ")" : ""}` : "";
+  if (["demo", "music", "test"].includes(s.k)) return [s.br, s.rt ? fmtRun(s.rt) : ""].filter(Boolean).join(" · ");
+  if (s.k === "intro") return s.tg || S.labels.intros || "Intro";
+  return [s.y, s.rt ? fmtRun(s.rt) : "", s.r ? `★ ${s.r}` : ""].filter(Boolean).join(" · ");
+}
+
+// ---------------------------------------------------------------- cards
+function posterCard(s) {
+  const src = img(s.p) || thumb(s);
+  const prog = s.pr ? `<div class="prog"><i style="width:${Math.round(s.pr * 100)}%"></i></div>` : "";
+  const corner = s.w ? `<div class="corner w" title="Watched">✓</div>` : s.wl ? `<div class="corner" title="In My List">＋</div>` : "";
+  return `<div class="card" data-id="${s.id}" tabindex="0">
+    <div class="art">${ph(s)}${imgTag(src, s.t)}<div class="tags">${cardTags(s)}</div>${corner}${prog}
+      <div class="hover-play"><span class="play-orb" data-play="${s.id}" title="Play">${PLAY}</span></div></div>
+    <div class="cap"><div class="t">${esc(s.t)}</div><div class="s">${esc(subLine(s))}</div></div></div>`;
+}
+function wideCard(s, opt = {}) {
+  const src = opt.poster ? null : (s.k === "clip" ? (thumb(s) || img(s.b, "w780")) : (img(s.b, "w780") || thumb(s) || img(s.p, "w780")));
+  const fb = s.k === "clip" ? img(s.b, "w780") : null;
+  const pr = opt.progress ?? s.pr;
+  const prog = pr ? `<div class="prog"><i style="width:${Math.round(pr * 100)}%"></i></div>` : "";
+  const title = opt.title || s.t;
+  const sub = opt.sub ?? subLine(s);
+  const fmt = opt.fmt ?? s.fmt ?? "";
+  const big = opt.feature ? " feature" : "";
+  return `<div class="card wide${big}" data-id="${s.id}" tabindex="0">
+    <div class="art">${ph(s, title)}${imgTag(src, title, fb)}<div class="tags">${opt.tags ?? cardTags(s)}</div>${s.w ? `<div class="corner w">✓</div>` : ""}
+      ${fmt ? `<div class="fmt">${esc(fmt)}</div>` : ""}${prog}
+      <div class="hover-play"><span class="play-orb" data-play="${s.id}"${opt.playArgs ? ` data-args='${esc(JSON.stringify(opt.playArgs))}'` : ""}>${PLAY}</span></div></div>
+    <div class="cap"><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div></div>`;
+}
+function sceneCard(x, opt = {}) {
+  const s = S.byId.get(x.tid) || { t: "", id: x.tid };
+  const args = { release: x.release, at: x.pos };
+  return `<div class="card wide scene" data-id="${s.id}" tabindex="0">
+    <div class="art">${ph(s, x.name)}${imgTag(`/thumb/${x.release}-${Math.floor(x.pos)}.jpg`, x.name, img(s.b, "w780"))}
+      <div class="tags"><span class="badge gold">${fmtTime(x.pos)}</span>${x.same ? "" : `<span class="badge warn" title="Set on a version that's gone; times can differ between versions">OTHER VERSION</span>`}</div>
+      ${opt.edit ? `<button class="scene-edit" data-scene="${x.sid}" data-tid="${x.tid}" title="Rename, move or delete">✎</button>` : ""}
+      <div class="hover-play"><span class="play-orb" data-play="${s.id}" data-args='${esc(JSON.stringify(args))}' title="Jump to this scene">${PLAY}</span></div></div>
+    <div class="cap"><div class="t">${esc(x.name)}</div><div class="s">${esc(sceneWhere(x, s, opt.film === false))}</div></div></div>`;
+}
+function sceneWhere(x, s, short) {
+  const ep = x.season != null ? `S${x.season} E${x.episode}${x.epname ? " · " + x.epname : ""}` : "";
+  if (short) return ep ? `${ep} · ${fmtTime(x.pos)}` : fmtTime(x.pos);
+  return ep ? `${s.t} · ${ep}` : `${s.t}${s.y ? " (" + s.y + ")" : ""}`;
+}
+function parseTime(str) {
+  const p = String(str).trim().split(":").map(Number);
+  if (!p.length || p.some((n) => isNaN(n))) return null;
+  return p.reduce((a, n) => a * 60 + n, 0);
+}
+function collCard(name, members, href) {
+  const posters = members.filter((m) => m.p).slice(0, 4).map((m) => `<img loading="lazy" src="${esc(img(m.p))}" alt="">`).join("");
+  return `<a class="coll" href="${href}"><div class="stack">${posters}</div><div class="ct"><b>${esc(name)}</b><span>${members.length} title${members.length > 1 ? "s" : ""}</span></div></a>`;
+}
+function row(title, items, render = posterCard, opt = {}) {
+  if (!items.length) return "";
+  return `<section class="row"><div class="row-head"><h2>${esc(title)}</h2>${opt.why ? `<span class="why">${esc(opt.why)}</span>` : ""}
+    ${opt.more ? `<a class="more" href="${opt.more}">See all ›</a>` : ""}</div>
+    <div class="rail-wrap"><button class="rail-btn l" aria-label="Scroll left">‹</button><div class="rail">${items.map(render).join("")}</div>
+    <button class="rail-btn r" aria-label="Scroll right">›</button></div></section>`;
+}
+
+// ---------------------------------------------------------------- library queries
+const films = () => S.items.filter((s) => s.k === "film" || s.k === "concert");
+const shows = () => S.items.filter((s) => s.k === "show");
+const byRating = (a, b) => (b.r || 0) * Math.log10((b.v || 1) + 9) - (a.r || 0) * Math.log10((a.v || 1) + 9);
+const byAdded = (a, b) => (b.add || 0) - (a.add || 0);
+const hasDir = (s, n) => (s.d || []).includes(n);
+function continueWatching() {
+  return S.items.filter((s) => ["film", "concert", "show", "intro"].includes(s.k) && s.pr && s.pr > 0.005 && s.pr < 0.97)
+    .sort((a, b) => (b.lp || 0) - (a.lp || 0));
+}
+function nextUp() {
+  return shows().filter((s) => s.nx && !s.pr && s.lp).sort((a, b) => (b.lp || 0) - (a.lp || 0));
+}
+function directors(minN = 3) {
+  const m = new Map();
+  for (const s of films()) for (const d of s.d || []) m.set(d, (m.get(d) || 0) + 1);
+  return [...m].filter(([, n]) => n >= minN).sort((a, b) => b[1] - a[1]);
+}
+function collections(minN = 2) {
+  const m = new Map();
+  for (const s of films()) if (s.c) { if (!m.has(s.c)) m.set(s.c, []); m.get(s.c).push(s); }
+  return [...m].filter(([, v]) => v.length >= minN).map(([k, v]) => [k, v.sort((a, b) => (a.y || 0) - (b.y || 0))]).sort((a, b) => b[1].length - a[1].length);
+}
+const isTest = (s) => s.k === "test" || /test|tone|calibrat|channel check|quick check|sweep|pink noise|lfe/i.test(`${s.t} ${s.br}`);
+
+// ---------------------------------------------------------------- search
+function hay(s) {
+  let h = S.hay.get(s.id);
+  if (!h) {
+    const q = s.q || {};
+    h = [s.t, s.ot, s.y, ...(s.ca || []), ...(s.d || []), s.c, ...(s.g || []), ...(s.sh || []), ...(s.kw || []), s.br, s.fm, s.fmt, s.tg,
+         q.res, q.hdr, q.a, q.obj, q.imax ? "imax" : "", q.d3 ? "3d" : "", LANGS[s.l], ...(S.scenesBy.get(s.id) || []).map((x) => x.name)].filter(Boolean).join(" ").toLowerCase();
+    S.hay.set(s.id, h);
+  }
+  return h;
+}
+const norm = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+function parseQuery(q) {
+  const filters = [], words = [];
+  const re = /(\w+):("[^"]+"|\S+)|"([^"]+)"|(\S+)/g; let m;
+  const range = (v, f) => { const r = v.match(/^([<>]=?)?(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?))?$/); if (!r) return null;
+    const a = +r[2], b = r[3] ? +r[3] : null, op = r[1];
+    return (s) => { const x = f(s); if (x == null) return false; if (b != null) return x >= a && x <= b; if (op === ">") return x > a; if (op === ">=") return x >= a;
+      if (op === "<") return x < a; if (op === "<=") return x <= a; return x === a; }; };
+  while ((m = re.exec(q))) {
+    if (m[1]) {
+      const k = m[1].toLowerCase(), v = m[2].replace(/"/g, ""), lv = norm(v);
+      const has = (arr) => (s) => (arr(s) || []).some((x) => norm(x).includes(lv));
+      if (["year", "y"].includes(k)) { const f = range(v, (s) => s.y); if (f) filters.push(f); }
+      else if (["rating", "r"].includes(k)) { const f = range(v.match(/^\d/) ? ">=" + v : v, (s) => s.r); if (f) filters.push(f); }
+      else if (["runtime", "rt", "min"].includes(k)) { const f = range(v, (s) => s.rt); if (f) filters.push(f); }
+      else if (["genre", "g"].includes(k)) filters.push(has((s) => [...(s.g || []), ...(s.sh || [])]));
+      else if (["actor", "cast", "a"].includes(k)) filters.push(has((s) => s.ca));
+      else if (["dir", "director", "d", "by"].includes(k)) filters.push(has((s) => s.d));
+      else if (["lang", "l"].includes(k)) filters.push((s) => s.l === lv || norm(LANGS[s.l]).startsWith(lv));
+      else if (["in", "coll", "collection"].includes(k)) filters.push(has((s) => [s.c, ...(s.cur || [])]));
+      else if (["kind", "is", "type"].includes(k)) filters.push((s) => kindMatch(s, lv));
+      else words.push(norm(`${k} ${v}`));
+    } else {
+      const w = norm(m[3] || m[4]);
+      const flag = FLAGS[w];
+      if (flag) filters.push(flag); else words.push(w);
+    }
+  }
+  return { filters, words };
+}
+function kindMatch(s, v) {
+  return ({ film: ["film", "concert"], movie: ["film", "concert"], series: ["show"], show: ["show"], tv: ["show"], demo: ["demo", "test"], scene: ["clip"],
+            clip: ["clip"], music: ["music"], intro: ["intro"], concert: ["concert"] }[v] || []).includes(s.k);
+}
+const FLAGS = {
+  "4k": (s) => s.q?.res === "4K", uhd: (s) => s.q?.res === "4K", dv: (s) => s.q?.hdr === "DV", "dolby-vision": (s) => s.q?.hdr === "DV",
+  hdr: (s) => !!s.q?.hdr, imax: (s) => !!s.q?.imax, atmos: (s) => s.q?.obj === "Atmos", "dts:x": (s) => s.q?.obj === "DTS:X", dtsx: (s) => s.q?.obj === "DTS:X",
+  auro: (s) => s.q?.obj === "Auro-3D", "auro-3d": (s) => s.q?.obj === "Auro-3D", "3d": (s) => !!s.q?.d3, remux: (s) => !!s.q?.remux,
+  "dts-hd": (s) => /DTS-HD/.test(s.q?.a || ""), truehd: (s) => /TrueHD/.test(s.q?.a || ""), unwatched: (s) => !s.w, watched: (s) => !!s.w,
+  "in-progress": (s) => !!s.pr, mylist: (s) => !!s.wl, upmix: (s) => !!s.q?.up,
+};
+function search(q) {
+  const { filters, words } = parseQuery(q);
+  const whole = norm(q.trim());
+  const out = [];
+  for (const s of S.items) {
+    if (!filters.every((f) => f(s))) continue;
+    const h = norm(hay(s));
+    if (!words.every((w) => h.includes(w))) continue;
+    const t = norm(s.t);
+    let score = 0;
+    if (words.length) {
+      if (t === whole) score += 200; else if (t.startsWith(whole)) score += 120; else if (t.includes(whole)) score += 70;
+      for (const w of words) { if (t.includes(w)) score += 12; if ((s.ca || []).some((c) => norm(c).includes(w)) || (s.d || []).some((c) => norm(c).includes(w))) score += 25; }
+    }
+    score += (s.r || 0) + ({ film: 6, show: 6, concert: 4, intro: 5, demo: 1, music: 0, clip: 0, test: 0 }[s.k] || 0);
+    out.push([score, s]);
+  }
+  return out.sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+}
+function people(q) {
+  const w = norm(q.trim()); if (w.length < 3 || w.includes(":")) return [];
+  const m = new Map();
+  for (const s of films().concat(shows())) for (const p of [...(s.ca || []), ...(s.d || [])]) if (norm(p).includes(w)) m.set(p, (m.get(p) || 0) + 1);
+  return [...m].sort((a, b) => b[1] - a[1]).slice(0, 12);
+}
+
+// ---------------------------------------------------------------- routing
+function route() {
+  const h = location.hash.slice(1) || "/";
+  const [path, qs] = h.split("?");
+  const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+  return { path, parts, q: Object.fromEntries(new URLSearchParams(qs || "")) };
+}
+function setQuery(q) {
+  const r = route(); const p = new URLSearchParams();
+  for (const [k, v] of Object.entries({ ...r.q, ...q })) if (v !== "" && v != null) p.set(k, v);
+  const s = p.toString();
+  history.replaceState(null, "", "#" + r.path + (s ? "?" + s : ""));
+  render(true);
+}
+let lastPath = null;
+async function render(keepScroll = false) {
+  const r = route();
+  const top = r.parts[0] || "home";
+  $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.r === top || (top === "home" && a.dataset.r === "home")));
+  clearInterval(S.heroTimer);
+  const y = window.scrollY;
+  const pages = { home: vHome, films: vFilms, series: vSeries, showcase: vShowcase, "3d": v3D, intros: vIntros, list: vList, search: vSearch,
+                  t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes };
+  const fn = pages[top] || vHome;
+  await fn(r);
+  if (keepScroll || lastPath === r.path) window.scrollTo(0, y); else window.scrollTo(0, 0);
+  lastPath = r.path;
+  if (top !== "search" && document.activeElement !== $("#q")) $("#q").value = r.q.q && top === "search" ? r.q.q : $("#q").value && top === "search" ? $("#q").value : "";
+  wireRails();
+}
+window.addEventListener("hashchange", () => render());
+
+// ---------------------------------------------------------------- views
+function vHome() {
+  const cw = continueWatching();
+  const nu = nextUp();
+  const list = S.items.filter((s) => s.wl).sort((a, b) => b.wl - a.wl);
+  const recent = S.items.filter((s) => ["film", "show", "concert"].includes(s.k)).sort(byAdded).slice(0, 24);
+  const f = films();
+  const reference = S.items.filter((s) => (s.cur || []).includes("Reference Scenes"));
+  const native = f.filter((s) => s.q?.obj && s.q?.res === "4K").sort(byRating).slice(0, 30);
+  const imax = f.filter((s) => s.q?.imax).sort(byRating).slice(0, 30);
+  const three = f.filter((s) => s.q?.d3).sort(byRating);
+  const gems = f.filter((s) => !s.w && (s.r || 0) >= 7.6 && (s.v || 0) > 500).sort(byRating).slice(0, 30);
+  const short = f.filter((s) => s.rt && s.rt <= 100 && !s.w && s.k === "film").sort(byRating).slice(0, 24);
+  const dirs = directors();
+  const colls = collections();
+  const intros = S.items.filter((s) => s.k === "intro");
+  // a stable, varied order for the day
+  const seed = new Date().toDateString();
+  const pick = (arr, n) => arr.map((x) => [hueOf(seed + x[0]), x]).sort((a, b) => a[0] - b[0]).slice(0, n).map((x) => x[1]);
+  const shelfRows = pick(SHELVES.map((g) => [g, f.filter((s) => (s.sh || []).includes(g))]).filter(([, v]) => v.length >= 5), 4);
+  const dirRows = pick(dirs, 2);
+  const collRows = pick(colls.filter(([, v]) => v.length >= 3), 2);
+
+  const heroItems = heroPick(cw);
+  view.innerHTML = `${hero(heroItems)}<div class="rows">
+    ${row("Continue watching", cw, (s) => wideCard(s, { sub: s.k === "show" && s.nx ? `S${s.nx.s} · E${s.nx.e}${s.nx.n ? " — " + s.nx.n : ""}` : subLine(s) }))}
+    ${row("Next up", nu, (s) => wideCard(s, { sub: `S${s.nx.s} · E${s.nx.e}${s.nx.n ? " — " + s.nx.n : ""}` }), { why: "the next episode of what you're watching" })}
+    ${row("My List", list, posterCard, { more: "#/list" })}
+    ${row("Recently added", recent, posterCard, { more: "#/films?sort=added" })}
+    ${row("Your scenes", S.scenes.slice().sort((a, b) => (S.byId.get(a.tid)?.t || "").localeCompare(S.byId.get(b.tid)?.t || "") || a.pos - b.pos), (x) => sceneCard(x),
+          { why: "jump straight to the moment", more: "#/showcase?tab=reference" })}
+    ${row("Reference picks", reference, (s) => wideCard(s), { why: "your hand-picked showpieces", more: "#/showcase?tab=reference" })}
+    ${row("Native Atmos & DTS:X in 4K", native, posterCard, { why: "the original mix is object-based", more: "#/s/native" })}
+    ${shelfRows.slice(0, 2).map(([g, v]) => row(g, v.sort(byRating).slice(0, 30), posterCard, { more: `#/films?g=${encodeURIComponent(g)}` })).join("")}
+    ${dirRows.slice(0, 1).map(([d, n]) => row(`Directed by ${d}`, f.filter((s) => hasDir(s, d)).sort((a, b) => (a.y || 0) - (b.y || 0)), posterCard, { why: `${n} films`, more: `#/p/${encodeURIComponent(d)}` })).join("")}
+    ${row("IMAX expanded", imax, posterCard, { why: "the taller IMAX frame", more: "#/s/imax" })}
+    ${collRows.slice(0, 1).map(([c, v]) => row(c, v, posterCard, { more: `#/c/${encodeURIComponent(c)}` })).join("")}
+    ${row("In 3D", three, posterCard, { more: "#/3d" })}
+    ${row(S.labels.intros || "Intros", intros, (s) => wideCard(s), { more: "#/intros" })}
+    ${shelfRows.slice(2).map(([g, v]) => row(g, v.sort(byRating).slice(0, 30), posterCard, { more: `#/films?g=${encodeURIComponent(g)}` })).join("")}
+    ${row("Unwatched and highly rated", gems, posterCard)}
+    ${dirRows.slice(1).map(([d, n]) => row(`Directed by ${d}`, f.filter((s) => hasDir(s, d)).sort((a, b) => (a.y || 0) - (b.y || 0)), posterCard, { why: `${n} films`, more: `#/p/${encodeURIComponent(d)}` })).join("")}
+    ${row("Under 100 minutes", short, posterCard)}
+    ${collRows.slice(1).map(([c, v]) => row(c, v, posterCard, { more: `#/c/${encodeURIComponent(c)}` })).join("")}
+    ${row("Series", shows().sort(byAdded), posterCard, { more: "#/series" })}
+  </div>`;
+  startHero();
+}
+
+function heroPick(cw) {
+  if (!S.heroOrder) {
+    const withArt = (s) => s.b && (s.lg || s.ov);
+    const a = cw.filter(withArt).slice(0, 2);
+    const pool = films().concat(shows()).filter((s) => withArt(s) && s.lg && (s.r || 0) >= 7 && !s.w && !a.includes(s));
+    const seed = Math.floor(Date.now() / 3.6e6);
+    pool.sort((x, y) => hueOf(seed + x.id) - hueOf(seed + y.id));
+    S.heroOrder = a.concat(pool.slice(0, 7 - a.length)).map((s) => s.id);
+  }
+  return S.heroOrder.map((id) => S.byId.get(id)).filter(Boolean);
+}
+function hero(items) {
+  if (!items.length) return `<div style="height:110px"></div>`;
+  const slides = items.map((s, i) => {
+    const resume = s.pr ? `Resume${s.k === "show" && s.nx ? ` S${s.nx.s} E${s.nx.e}` : ""}` : (s.k === "show" ? (s.nx ? `Play S${s.nx.s} E${s.nx.e}` : "Play") : "Play");
+    const kicker = s.pr ? "Continue watching" : (s.k === "show" ? "Series" : (s.q?.obj ? `Native ${s.q.obj}` : (s.q?.imax ? "IMAX expanded" : "From your library")));
+    return `<div class="hero-slide${i === 0 ? " on" : ""}">
+      <div class="hero-bg" style="background-image:url('${esc(img(s.b, "w1280"))}')"></div>
+      <div class="hero-body">
+        <div class="hero-kicker">${esc(kicker)}</div>
+        ${s.lg ? `<img class="hero-logo" src="${esc(img(s.lg, "w500"))}" alt="${esc(s.t)}">` : `<h1 class="hero-title">${esc(s.t)}</h1>`}
+        <div class="meta-line">${heroMeta(s)}</div>
+        <div class="badges">${badgesOf(s)}</div>
+        <p class="hero-ov">${esc(s.ov || s.tg || "")}</p>
+        <div class="btns"><button class="btn primary" data-play="${s.id}">${PLAY}${esc(resume)}</button>
+          <button class="btn" data-wl="${s.id}">${s.wl ? CHECK : PLUS}My List</button>
+          <a class="btn" href="#/t/${s.id}">${INFO}More info</a></div>
+      </div></div>`;
+  }).join("");
+  const dots = items.length > 1 ? `<div class="hero-dots">${items.map((_, i) => `<button data-hero="${i}" class="${i === 0 ? "on" : ""}" aria-label="Slide ${i + 1}"></button>`).join("")}</div>` : "";
+  return `<section class="hero" id="hero">${slides}${dots}</section>`;
+}
+function heroMeta(s) {
+  const bits = [];
+  if (s.r) bits.push(`<span class="star">★ ${s.r}</span>`);
+  if (s.y) bits.push(`<span>${s.y}</span>`);
+  if (s.ce) bits.push(`<span class="cert">${esc(s.ce)}</span>`);
+  if (s.rt && s.k !== "show") bits.push(`<span>${fmtRun(s.rt)}</span>`);
+  if (s.k === "show" && s.ns) bits.push(`<span>${s.ns} season${s.ns > 1 ? "s" : ""}</span>`);
+  if (s.g?.length) bits.push(`<span>${esc(s.g.slice(0, 3).join(" · "))}</span>`);
+  return bits.join("");
+}
+function startHero() {
+  const slides = $$(".hero-slide"); if (slides.length < 2) return;
+  let i = 0;
+  const go = (n) => { slides[i].classList.remove("on"); $$(".hero-dots button")[i]?.classList.remove("on"); i = (n + slides.length) % slides.length;
+    slides[i].classList.add("on"); $$(".hero-dots button")[i]?.classList.add("on"); };
+  S.heroGo = go;
+  S.heroTimer = setInterval(() => { if (!document.hidden) go(i + 1); }, 9000);
+}
+
+// ---- films
+const FILM_SORTS = { added: ["Recently added", byAdded], rating: ["Rating", byRating], title: ["Title", (a, b) => a.t.localeCompare(b.t)],
+  year: ["Newest", (a, b) => (b.y || 0) - (a.y || 0)], old: ["Oldest", (a, b) => (a.y || 9999) - (b.y || 9999)],
+  runtime: ["Shortest", (a, b) => (a.rt || 999) - (b.rt || 999)], random: ["Shuffle", () => Math.random() - 0.5] };
+const PICTURE = { "4k": ["4K", (s) => s.q?.res === "4K"], dv: ["Dolby Vision", (s) => s.q?.hdr === "DV"], hdr: ["HDR", (s) => !!s.q?.hdr],
+  imax: ["IMAX", (s) => !!s.q?.imax], "3d": ["3D", (s) => !!s.q?.d3], remux: ["Remux", (s) => !!s.q?.remux] };
+const SOUND = { atmos: ["Native Atmos", (s) => s.q?.obj === "Atmos"], dtsx: ["Native DTS:X", (s) => s.q?.obj === "DTS:X"],
+  dtshd: ["DTS-HD MA", (s) => /DTS-HD MA/.test(s.q?.a || "")], truehd: ["TrueHD", (s) => /TrueHD/.test(s.q?.a || "")],
+  upmix: ["Has an added mix", (s) => !!s.q?.up] };
+const WATCH = { unwatched: ["Unwatched", (s) => !s.w], watched: ["Watched", (s) => !!s.w], progress: ["In progress", (s) => !!s.pr], list: ["My List", (s) => !!s.wl] };
+
+function filterBar(r, base, opts = {}) {
+  const q = r.q;
+  const counts = (fn) => base.filter(fn).length;
+  const shelfChips = opts.shelves === false ? "" : SHELVES.filter((g) => base.some((s) => (s.sh || []).includes(g))).map((g) =>
+    `<button class="chip${q.g === g ? " on" : ""}" data-q="g" data-v="${esc(g)}">${esc(g)}<span class="n">${counts((s) => (s.sh || []).includes(g))}</span></button>`).join("");
+  const sel = (key, label, map) => `<select class="sel" data-sel="${key}"><option value="">${label}</option>${Object.entries(map).map(([k, [l, f]]) =>
+    `<option value="${k}"${q[key] === k ? " selected" : ""}>${esc(l)} (${counts(f)})</option>`).join("")}</select>`;
+  const decades = [...new Set(base.map((s) => s.y && Math.floor(s.y / 10) * 10).filter(Boolean))].sort((a, b) => b - a);
+  const langs = [...new Set(base.map((s) => s.l).filter(Boolean))].sort((a, b) => counts((s) => s.l === b) - counts((s) => s.l === a));
+  return `<div class="filters">${shelfChips}${shelfChips ? '<span class="sep"></span>' : ""}
+    <select class="sel" data-sel="sort">${Object.entries(FILM_SORTS).map(([k, [l]]) => `<option value="${k}"${(q.sort || opts.sort || "added") === k ? " selected" : ""}>${l}</option>`).join("")}</select>
+    <select class="sel" data-sel="dec"><option value="">Any decade</option>${decades.map((d) => `<option value="${d}"${q.dec == d ? " selected" : ""}>${d}s</option>`).join("")}</select>
+    ${sel("pic", "Any picture", PICTURE)}${sel("snd", "Any sound", SOUND)}
+    <select class="sel" data-sel="lang"><option value="">Any language</option>${langs.map((l) => `<option value="${l}"${q.lang === l ? " selected" : ""}>${esc(LANGS[l] || l)}</option>`).join("")}</select>
+    <select class="sel" data-sel="min"><option value="">Any rating</option>${[6, 7, 7.5, 8].map((x) => `<option value="${x}"${q.min == x ? " selected" : ""}>★ ${x}+</option>`).join("")}</select>
+    ${sel("w", "Watched or not", WATCH)}
+    <span class="grow" style="flex:1"></span>
+    <span class="size-ctl">${["s", "m", "l"].map((k) => `<button data-size="${k}" class="${S.posterSize === k ? "on" : ""}" title="Poster size">${k.toUpperCase()}</button>`).join("")}</span>
+  </div>`;
+}
+function applyFilters(r, list, opts = {}) {
+  const q = r.q;
+  let out = list;
+  if (q.g) out = out.filter((s) => (s.sh || []).includes(q.g));
+  if (q.dec) out = out.filter((s) => s.y && Math.floor(s.y / 10) * 10 === +q.dec);
+  if (q.pic && PICTURE[q.pic]) out = out.filter(PICTURE[q.pic][1]);
+  if (q.snd && SOUND[q.snd]) out = out.filter(SOUND[q.snd][1]);
+  if (q.lang) out = out.filter((s) => s.l === q.lang);
+  if (q.min) out = out.filter((s) => (s.r || 0) >= +q.min);
+  if (q.w && WATCH[q.w]) out = out.filter(WATCH[q.w][1]);
+  const sorter = (FILM_SORTS[q.sort || opts.sort || "added"] || FILM_SORTS.added)[1];
+  return out.slice().sort(sorter);
+}
+function vFilms(r) {
+  const tab = r.q.tab || "all";
+  const base = films();
+  const tabs = `<div class="tabs">${[["all", "All films", base.length], ["collections", "Collections", collections().length], ["directors", "Directors", directors(2).length]]
+    .map(([k, l, n]) => `<button data-q="tab" data-v="${k}" class="${tab === k ? "on" : ""}">${l}<span class="n">${n}</span></button>`).join("")}</div>`;
+  if (tab === "collections") {
+    view.innerHTML = `<div class="page"><div class="page-head"><h1>Films</h1></div>${tabs}<div class="grid colls">${collections().map(([c, v]) => collCard(c, v, `#/c/${encodeURIComponent(c)}`)).join("")}</div></div>`;
+    return;
+  }
+  if (tab === "directors") {
+    view.innerHTML = `<div class="page"><div class="page-head"><h1>Films</h1></div>${tabs}<div class="grid colls">${directors(2).map(([d]) => collCard(d, base.filter((s) => hasDir(s, d)), `#/p/${encodeURIComponent(d)}`)).join("")}</div></div>`;
+    return;
+  }
+  const list = applyFilters(r, base);
+  view.innerHTML = `<div class="page"><div class="page-head"><h1>Films</h1><span class="count">${list.length} of ${base.length}</span></div>${tabs}
+    ${filterBar(r, base)}<div class="grid" id="grid"></div><div class="sentinel" id="sentinel"></div>${list.length ? "" : `<div class="empty">Nothing matches these filters.</div>`}</div>`;
+  lazyGrid(list, posterCard);
+}
+function lazyGrid(list, render, el = $("#grid"), step = 96) {
+  let n = 0;
+  const more = () => { el.insertAdjacentHTML("beforeend", list.slice(n, n + step).map(render).join("")); n += step; if (n >= list.length) io.disconnect(); };
+  const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) more(); }, { rootMargin: "1200px" });
+  more(); const s = $("#sentinel"); if (s && n < list.length) io.observe(s);
+}
+
+// ---- series
+function vSeries(r) {
+  const base = shows();
+  const list = applyFilters(r, base);
+  view.innerHTML = `<div class="page"><div class="page-head"><h1>Series</h1><span class="count">${list.length}</span></div>
+    ${row("Next up", nextUp(), (s) => wideCard(s, { sub: `S${s.nx.s} · E${s.nx.e}${s.nx.n ? " — " + s.nx.n : ""}` }))}
+    ${filterBar(r, base, { shelves: false })}<div class="grid" id="grid"></div><div class="sentinel" id="sentinel"></div></div>`;
+  lazyGrid(list, posterCard);
+}
+
+// ---- showcase
+function vShowcase(r) {
+  const tab = r.q.tab || "show";
+  const demos = S.items.filter((s) => (s.k === "demo" || s.k === "test"));
+  const show = demos.filter((s) => !isTest(s));
+  const tests = demos.filter(isTest);
+  const clips = S.items.filter((s) => s.k === "clip");
+  const music = S.items.filter((s) => s.k === "music" || s.k === "concert");
+  const reference = S.items.filter((s) => (s.cur || []).includes("Reference Scenes"));
+  const tabs = [["show", "Show off the system", show.length], ["scenes", "Movie scenes", clips.length], ["reference", "Reference picks", reference.length + S.scenes.length],
+                ["tests", "Test & calibrate", tests.length], ["music", "Music & concerts", music.length]];
+  const head = `<div class="page"><div class="page-head"><h1>Showcase</h1><span class="sub">Demo reels, reference scenes and test signals</span></div>
+    <div class="tabs">${tabs.map(([k, l, n]) => `<button data-q="tab" data-v="${k}" class="${tab === k ? "on" : ""}">${l}<span class="n">${n}</span></button>`).join("")}</div>`;
+  const fmtChips = (base) => {
+    const F = [["Atmos", (s) => s.q?.obj === "Atmos"], ["DTS:X", (s) => s.q?.obj === "DTS:X"], ["Auro-3D", (s) => s.q?.obj === "Auro-3D"],
+      ["Dolby Vision", (s) => s.q?.hdr === "DV"], ["HDR", (s) => !!s.q?.hdr], ["4K", (s) => s.q?.res === "4K"], ["3D", (s) => !!s.is3d]];
+    return [F, `<div class="filters">${F.map(([l, f]) => { const n = base.filter(f).length; return n ? `<button class="chip${r.q.f === l ? " on" : ""}" data-q="f" data-v="${esc(l)}">${esc(l)}<span class="n">${n}</span></button>` : ""; }).join("")}</div>`];
+  };
+  if (tab === "show") {
+    const [F, chips] = fmtChips(show);
+    let list = show; const f = F.find(([l]) => l === r.q.f); if (f) list = list.filter(f[1]);
+    const brands = new Map(); for (const s of list) { const b = s.br || "Other"; if (!brands.has(b)) brands.set(b, []); brands.get(b).push(s); }
+    const rows = [...brands].sort((a, b) => b[1].length - a[1].length).map(([b, v]) => row(b, v, (s) => wideCard(s), { why: `${v.length}` })).join("");
+    view.innerHTML = `${head}${chips}</div><div style="margin-top:6px">${rows}</div>`;
+    return;
+  }
+  if (tab === "scenes") {
+    const [F, chips] = fmtChips(clips);
+    let list = clips; const f = F.find(([l]) => l === r.q.f); if (f) list = list.filter(f[1]);
+    const byFilm = new Map(); for (const s of list) { const k = `${s.fm} (${s.fy})`; if (!byFilm.has(k)) byFilm.set(k, []); byFilm.get(k).push(s); }
+    const groups = [...byFilm].sort((a, b) => a[0].localeCompare(b[0]));
+    view.innerHTML = `${head}${chips}<div class="page-head" style="margin-top:0"><span class="count">${list.length} scenes from ${groups.length} films</span></div>
+      <div class="grid wide" id="grid"></div><div class="sentinel" id="sentinel"></div></div>`;
+    lazyGrid(groups, ([k, v]) => {
+      const s = v[0]; const lib = s.fid && S.byId.get(s.fid);
+      return `<a class="card wide" href="#/scenes/${encodeURIComponent(s.fm)}/${s.fy}${r.q.f ? "?f=" + encodeURIComponent(r.q.f) : ""}">
+        <div class="art">${ph(s, s.fm)}${imgTag(img(s.b, "w780") || thumb(s), s.fm)}<div class="tags">${lib ? `<span class="badge gold">IN LIBRARY</span>` : ""}</div>
+        <div class="fmt">${v.length} scene${v.length > 1 ? "s" : ""}</div></div>
+        <div class="cap"><div class="t">${esc(s.fm)}</div><div class="s">${s.fy} · ${esc(v.map((x) => x.t).slice(0, 3).join(", "))}${v.length > 3 ? "…" : ""}</div></div></a>`;
+    }, $("#grid"), 60);
+    return;
+  }
+  const lists = { reference, tests, music };
+  const list = lists[tab] || [];
+  const sc = tab === "reference" && S.scenes.length ? `<h2 class="group-title">Your scenes in full films · ${S.scenes.length}</h2>
+    <div class="grid wide">${S.scenes.map((x) => sceneCard(x, { edit: true })).join("")}</div><h2 class="group-title">Reference clips · ${list.length}</h2>` : "";
+  view.innerHTML = `${head}${sc}<div class="grid wide" id="grid"></div><div class="sentinel" id="sentinel"></div></div>`;
+  lazyGrid(list.slice().sort((a, b) => (a.br || "").localeCompare(b.br || "") || a.t.localeCompare(b.t)), (s) => s.k === "concert" ? wideCard(s, { sub: subLine(s) }) : wideCard(s));
+}
+function vScenes(r) {
+  const [, film, year] = r.parts;
+  const list = S.items.filter((s) => s.k === "clip" && s.fm === film && String(s.fy) === year);
+  const lib = list[0]?.fid && S.byId.get(list[0].fid);
+  view.innerHTML = `<div class="page"><div class="page-head"><h1>${esc(film)}</h1><span class="sub">${esc(year)} · ${list.length} reference scene${list.length > 1 ? "s" : ""}</span>
+    <span class="grow"></span>${lib ? `<a class="btn small" href="#/t/${lib.id}">Open the film ›</a>` : ""}</div>
+    <div class="grid wide">${list.map((s) => wideCard(s, { sub: s.fmt })).join("")}</div></div>`;
+}
+
+// ---- 3D, intros, list, shelf, person, collection
+function v3D(r) {
+  const f = films().filter((s) => s.q?.d3).sort(byRating);
+  const demos = S.items.filter((s) => s.is3d && s.k !== "film" && s.k !== "concert");
+  view.innerHTML = `<div class="page"><div class="page-head"><h1>3D</h1><span class="sub">Frame-packed to the projector by mpv-object-audio-3d</span></div>
+    <h2 class="group-title">Films with a 3D version · ${f.length}</h2><div class="grid">${f.map(posterCard).join("")}</div>
+    ${demos.length ? `<h2 class="group-title">3D demos and documentaries · ${demos.length}</h2><div class="grid wide">${demos.map((s) => wideCard(s)).join("")}</div>` : ""}</div>`;
+}
+function vIntros() {
+  const list = S.items.filter((s) => s.k === "intro").sort((a, b) => a.t.localeCompare(b.t));
+  const cur = S.settings.intro || "";
+  const opts = [["", "No intro"], ["random", "A different intro each time"], ...list.map((s) => [s.id, s.t])];
+  view.innerHTML = `<div class="page"><div class="page-head"><h1>Intros</h1><span class="sub">${esc(S.labels.intros && S.labels.intros !== "Intros" ? S.labels.intros + " — " : "")}short films that can play before a feature</span></div>
+    <div class="filters"><span style="color:var(--muted);font-size:14px;margin-right:6px">Before each film, play:</span>
+      ${opts.map(([k, l]) => `<button class="chip${cur === k ? " on" : ""}" data-intro="${esc(k)}">${esc(l)}</button>`).join("")}</div>
+    <div class="grid wide" style="--poster:230px">${list.map((s) => wideCard(s, { sub: [s.tg, s.sec ? fmtTime(s.sec) : ""].filter(Boolean).join(" · ") })).join("")}</div>
+    <p style="color:var(--dim);font-size:13.5px;margin-top:28px">An intro plays before a film started from the beginning, not when resuming, and not before 3D.</p></div>`;
+}
+function vList() {
+  const list = S.items.filter((s) => s.wl).sort((a, b) => b.wl - a.wl);
+  view.innerHTML = `<div class="page"><div class="page-head"><h1>My List</h1><span class="count">${list.length}</span></div>
+    ${list.length ? `<div class="grid">${list.map(posterCard).join("")}</div>` : `<div class="empty">Nothing here yet. Press “My List” on anything you want to watch later.</div>`}</div>`;
+}
+function vShelf(r) {
+  const key = r.parts[1];
+  const defs = { native: ["Native Atmos & DTS:X", (s) => !!s.q?.obj], imax: ["IMAX expanded", (s) => !!s.q?.imax], dv: ["Dolby Vision", (s) => s.q?.hdr === "DV"] };
+  const [title, fn] = defs[key] || ["", () => false];
+  const base = films().filter(fn);
+  const list = applyFilters(r, base, { sort: "rating" });
+  view.innerHTML = `<div class="page"><div class="page-head"><h1>${esc(title)}</h1><span class="count">${list.length}</span></div>${filterBar(r, base, { sort: "rating" })}
+    <div class="grid" id="grid"></div><div class="sentinel" id="sentinel"></div></div>`;
+  lazyGrid(list, posterCard);
+}
+function vPerson(r) {
+  const name = r.parts[1];
+  const asDir = S.items.filter((s) => hasDir(s, name)).sort((a, b) => (a.y || 0) - (b.y || 0));
+  const asCast = S.items.filter((s) => (s.ca || []).includes(name) && !asDir.includes(s)).sort((a, b) => (a.y || 0) - (b.y || 0));
+  view.innerHTML = `<div class="page"><div class="page-head"><h1>${esc(name)}</h1><span class="count">${asDir.length + asCast.length} titles</span></div>
+    ${asDir.length ? `<h2 class="group-title">Directed · ${asDir.length}</h2><div class="grid">${asDir.map(posterCard).join("")}</div>` : ""}
+    ${asCast.length ? `<h2 class="group-title">Appears in · ${asCast.length}</h2><div class="grid">${asCast.map(posterCard).join("")}</div>` : ""}</div>`;
+}
+function vCollection(r) {
+  const name = r.parts[1];
+  const list = S.items.filter((s) => s.c === name || (s.cur || []).includes(name)).sort((a, b) => (a.y || 0) - (b.y || 0));
+  const wide = list.some((s) => !["film", "show", "concert"].includes(s.k));
+  view.innerHTML = `<div class="page"><div class="page-head"><h1>${esc(name)}</h1><span class="count">${list.length}</span></div>
+    <div class="grid${wide ? " wide" : ""}">${list.map((s) => (wide ? wideCard(s) : posterCard(s))).join("")}</div></div>`;
+}
+
+// ---- search
+function vSearch(r) {
+  const q = r.q.q || "";
+  if ($("#q").value !== q && document.activeElement !== $("#q")) $("#q").value = q;
+  const res = q.trim() ? search(q) : [];
+  const groups = [["Films", (s) => s.k === "film" || s.k === "concert", posterCard, ""], ["Series", (s) => s.k === "show", posterCard, ""],
+    ["Intros", (s) => s.k === "intro", (s) => wideCard(s), " wide"], ["Showcase", (s) => ["demo", "test", "music"].includes(s.k), (s) => wideCard(s), " wide"],
+    ["Movie scenes", (s) => s.k === "clip", (s) => wideCard(s), " wide"]];
+  const ppl = people(q);
+  const words = parseQuery(q).words;
+  const scenes = words.length ? S.scenes.filter((x) => { const h = norm(`${x.name} ${S.byId.get(x.tid)?.t || ""} ${x.epname || ""}`); return words.every((w) => h.includes(w)); }) : [];
+  const help = `<div class="search-help">Type words, or narrow with
+    ${["year:2010-2019", "rating:8", "dir:nolan", "actor:\"tom hardy\"", "genre:sci", "lang:te", "runtime:<100", "atmos", "dtsx", "dv", "imax", "4k", "3d", "unwatched", "is:scene", "in:\"Reference Scenes\""].map((x) => `<code data-ins="${esc(x)}">${esc(x)}</code>`).join(" ")}</div>`;
+  view.innerHTML = `<div class="page"><div class="page-head"><h1>${q.trim() ? `Results for “${esc(q)}”` : "Search"}</h1>${q.trim() ? `<span class="count">${res.length}</span>` : ""}</div>${help}
+    ${ppl.length ? `<div class="filters">${ppl.map(([p, n]) => `<a class="chip" href="#/p/${encodeURIComponent(p)}">${esc(p)}<span class="n">${n}</span></a>`).join("")}</div>` : ""}
+    ${scenes.length ? `<h2 class="group-title">Scenes · ${scenes.length}</h2><div class="grid wide">${scenes.map((x) => sceneCard(x)).join("")}</div>` : ""}
+    ${groups.map(([title, fn, render, cls]) => { const g = res.filter(fn); return g.length ? `<h2 class="group-title">${title} · ${g.length}</h2><div class="grid${cls}">${g.slice(0, 120).map(render).join("")}</div>` : ""; }).join("")}
+    ${q.trim() && !res.length && !scenes.length ? `<div class="empty">Nothing found for “${esc(q)}”.</div>` : ""}</div>`;
+}
+
+// ---- a title
+async function vTitle(r) {
+  const id = r.parts[1];
+  const s = S.byId.get(id);
+  if (s && !S.detailCache.has(id)) view.innerHTML = `<div class="detail-hero"><div class="bg" style="background-image:url('${esc(img(s.b, "w1280") || thumb(s) || "")}')"></div></div>`;
+  let d;
+  try { d = await api(`/api/title/${id}`); } catch (e) { view.innerHTML = `<div class="page"><div class="empty">This title is gone from the library.</div></div>`; return; }
+  S.detailCache.set(id, d);
+  const sm = d.summary; const m = d.meta || {};
+  const bg = img(m.backdrop || sm.b, "w1280") || thumb(sm) || "";
+  const poster = img(m.poster || sm.p, "w500") || thumb(sm);
+  const rels = d.releases || [];
+  const flat = rels.filter((x) => !x.is3d); const three = rels.filter((x) => x.is3d);
+  const best = flat[0] || rels[0];
+  let primary = "", secondary = "";
+  if (d.kind === "show") {
+    const nx = sm.nx; const label = nx ? `${sm.pr ? "Resume" : "Play"} S${nx.s} E${nx.e}` : "Play S1 E1";
+    primary = `<button class="btn primary" data-play="${id}">${PLAY}${label}</button>`;
+  } else if (best) {
+    const h = best.hist || {};
+    if (h.pos && !h.watched) {
+      primary = `<button class="btn primary" data-play="${id}">${PLAY}Resume <span class="sub">${fmtTime(h.pos)}</span></button>`;
+      secondary = `<button class="btn" data-play="${id}" data-args='${esc(JSON.stringify({ start: "begin" }))}'>Start over</button>`;
+    } else primary = `<button class="btn primary" data-play="${id}" data-args='${esc(JSON.stringify({ start: "begin" }))}'>${PLAY}Play</button>`;
+  }
+  const play3d = three.length && flat.length ? `<button class="btn" data-play="${id}" data-args='${esc(JSON.stringify({ mode: "3d", release: three[0].id, start: "begin" }))}'><span class="badge d3">3D</span>Play in 3D</button>` : "";
+  const trailer = m.trailer ? `<a class="btn" href="https://www.youtube.com/watch?v=${esc(m.trailer)}" target="_blank" rel="noopener noreferrer">Trailer ↗</a>` : "";
+  const wl = `<button class="btn${sm.wl ? " on" : ""}" data-wl="${id}">${sm.wl ? CHECK : PLUS}My List</button>`;
+  const watched = d.kind !== "show" ? `<button class="btn${sm.w ? " on" : ""}" data-watched="${id}" data-on="${sm.w ? 0 : 1}">${CHECK}${sm.w ? "Watched" : "Mark watched"}</button>` : "";
+  const fix = ["film", "show", "concert"].includes(d.kind) ? `<button class="btn ghost small" data-fix="${id}">Wrong film? Fix match</button>` : "";
+  const playsAs = best && d.kind !== "show" && best.reasons?.length ? `<p class="plays-as">Plays: <b>${esc(best.reasons.join(" · "))}</b></p>` : "";
+  const info = `<div class="detail-info">
+      ${m.logo ? `<img class="hero-logo" src="${esc(img(m.logo, "w500"))}" alt="${esc(sm.t)}">` : `<h1>${esc(sm.t)}</h1>`}
+      ${m.original_title && m.original_title !== sm.t ? `<div class="ot">${esc(m.original_title)}</div>` : ""}
+      <div class="meta-line">${heroMeta({ ...sm, rt: m.runtime || sm.rt })}${m.lang && m.lang !== "en" ? `<span>${esc(LANGS[m.lang] || m.lang)}</span>` : ""}</div>
+      <div class="badges">${badgesOf(sm, 8)}${sm.q?.up ? `<span class="badge warn" title="Some versions carry an added Atmos/DTS:X remix">ADDED MIX IN SOME VERSIONS</span>` : ""}</div>
+      ${m.tagline ? `<p class="tagline">${esc(m.tagline)}</p>` : ""}
+      <p class="overview">${esc(m.overview || sm.tg || "")}</p>
+      <div class="btns">${primary}${secondary}${play3d}${wl}${watched}${trailer}</div>${playsAs}
+      <div style="margin-top:14px">${fix}</div></div>`;
+  let html = `<div class="detail-hero"><div class="bg" style="background-image:url('${esc(bg)}')"></div>
+    <div class="detail-body">${poster ? `<div class="detail-poster"><img src="${esc(poster)}" alt=""></div>` : ""}${info}</div></div>`;
+  if (d.seasons && d.scenes?.length) html += `<div class="section" id="scenes"><h2>Scenes<span class="why">the episodes' showpiece moments — play starts right there</span></h2>
+    <div class="rail-wrap"><div class="rail" style="padding-left:0">${d.scenes.map((x) => sceneCard(x, { edit: true, film: false })).join("")}</div></div></div>`;
+  if (d.seasons) html += seasonsHtml(d, r.q.s);
+  if (["film", "concert"].includes(d.kind) && rels.some((x) => !x.disc)) html += scenesHtml(d, best && !best.disc ? best : rels.find((x) => !x.disc));
+  if (d.clips?.length) html += `<div class="section"><h2>Reference clips<span class="why">from your Movie-Demos</span></h2><div class="rail-wrap"><div class="rail" style="padding-left:0">${d.clips.map((c) => wideCard(c, { sub: c.fmt })).join("")}</div></div></div>`;
+  if (rels.length) html += versionsHtml(d, flat, three);
+  if (m.cast?.length) html += `<div class="section"><h2>Cast</h2><div class="cast">${m.cast.map((c) => `<a class="person" href="#/p/${encodeURIComponent(c.name)}">
+      <div class="face">${c.photo ? `<img loading="lazy" src="${esc(img(c.photo, "w185"))}" alt="">` : ph({ t: c.name })}</div><div class="nm">${esc(c.name)}</div><div class="rl">${esc(c.role || "")}</div></a>`).join("")}</div></div>`;
+  html += factsHtml(d);
+  const sim = similar(sm);
+  if (sim.length) html += `<div class="section"><h2>More like this</h2><div class="grid">${sim.map(posterCard).join("")}</div></div>`;
+  view.innerHTML = html;
+}
+function scenesHtml(d, base) {
+  const list = d.scenes || [];
+  return `<div class="section" id="scenes"><h2>Scenes<span class="why">${list.length ? "jump straight to the moment" : "mark the moments you show off — Dune's sandworm, a race, a battle"}</span></h2>
+    ${list.length ? `<div class="grid wide" style="margin-bottom:16px">${list.map((x) => sceneCard(x, { edit: true, film: false })).join("")}</div>` : ""}
+    <div class="btns"><button class="btn small" data-scene-add="${d.summary.id}" data-rel="${base.id}">＋ Add a scene</button>
+      <button class="btn small ghost" data-chapters="${base.id}" data-tid="${d.summary.id}">Chapters in this version</button></div>
+    <div id="chapters"></div>
+    <p style="color:var(--dim);font-size:13px;margin-top:12px">While watching, press <b style="color:var(--muted)">M</b> in the player to mark the moment; it lands here as “Scene at …” for you to rename.</p></div>`;
+}
+function sceneModal(tid, x, rel) {
+  const d = S.detailCache.get(tid) || {};
+  const sugg = (d.clips || []).map((c) => c.t).filter((n) => !(d.scenes || []).some((y) => y.name === n));
+  openModal(`<h3>${x ? "Edit scene" : "Add a scene"}</h3>
+    <p>${x ? "" : "Name the moment and where it starts. The time is for the version shown first on this page."}</p>
+    <div class="row-in"><input type="text" id="scn" placeholder="e.g. Sandworm attack" value="${esc(x ? x.name : "")}">
+      <input type="text" id="sct" placeholder="h:mm:ss" value="${esc(x ? fmtTime(x.pos) : (S.now.playing && S.now.id === tid ? fmtTime(S.now.pos) : ""))}" style="flex:0 0 110px"></div>
+    ${sugg.length ? `<p style="margin:4px 0 0">From your clips: ${sugg.map((n) => `<button class="chip" data-sugg="${esc(n)}" style="height:28px;margin:3px 2px">${esc(n)}</button>`).join("")}</p>` : ""}
+    <div style="margin-top:18px;display:flex;gap:8px"><button class="btn small gold" id="scsave">Save</button>
+      ${x ? `<button class="btn small" id="sctry">${PLAY}Try it</button><button class="btn small ghost" id="scdel" style="color:var(--red)">Delete</button>` : ""}
+      <button class="btn small ghost" id="scclose">Cancel</button></div><p id="scerr" style="color:var(--red)"></p>`);
+  $("#scn").focus();
+  $("#modal-card").onclick = (e) => { const b = e.target.closest("[data-sugg]"); if (b) $("#scn").value = b.dataset.sugg; };
+  $("#scclose").onclick = closeModal;
+  const save = () => {
+    const pos = parseTime($("#sct").value);
+    if (pos == null || !$("#sct").value.trim()) { $("#scerr").textContent = "Give the time as h:mm:ss or m:ss, e.g. 1:52:10"; return; }
+    const body = x ? { action: "edit", id: tid, sid: x.sid, name: $("#scn").value, pos } : { action: "add", id: tid, release: rel, name: $("#scn").value, pos };
+    refreshAfter(async () => { await api("/api/scene", body); closeModal(); toast(x ? "Scene saved" : "Scene added"); });
+  };
+  $("#scsave").onclick = save;
+  $("#sct").onkeydown = $("#scn").onkeydown = (e) => { if (e.key === "Enter") save(); };
+  if (x) {
+    $("#sctry").onclick = () => { const pos = parseTime($("#sct").value); if (pos != null) play(tid, { release: x.release, at: pos }); };
+    $("#scdel").onclick = () => refreshAfter(async () => { await api("/api/scene", { action: "delete", id: tid, sid: x.sid }); closeModal(); toast("Scene deleted"); });
+  }
+}
+async function showChapters(rid, tid, btn) {
+  const box = $("#chapters");
+  if (box.innerHTML) { box.innerHTML = ""; return; }
+  btn.disabled = true; box.innerHTML = `<p style="color:var(--dim)">Reading chapters…</p>`;
+  const ch = await api(`/api/chapters/${rid}`).catch(() => []);
+  btn.disabled = false;
+  box.innerHTML = ch.length ? `<div class="chapters">${ch.map((c) => `<div class="chap"><span class="ct">${fmtTime(c.pos)}</span><span class="cn">${c.name ? esc(c.name) : `Chapter ${c.n}`}</span>
+      <button data-play="${tid}" data-args='${esc(JSON.stringify({ release: rid, at: c.pos }))}'>${PLAY}</button>
+      <button data-chap-save="${tid}" data-rel="${rid}" data-pos="${c.pos}" data-name="${esc(c.name)}" title="Keep as a scene">＋</button></div>`).join("")}</div>`
+    : `<p style="color:var(--dim)">This version has no chapters.</p>`;
+}
+function versionsHtml(d, flat, three) {
+  const one = (x) => {
+    const h = x.hist || {};
+    const sub = [fmtSize(x.size), x.dur ? fmtTime(x.dur) : "", x.video?.h ? `${x.video.w}×${x.video.h}` : "", x.edition, x.group ? `by ${x.group}` : "",
+      h.watched ? "watched" : h.pos ? `stopped at ${fmtTime(h.pos)}` : "", (x.copies || []).length ? `also in ${x.copies.length} other folder` : ""].filter(Boolean);
+    const tracks = (x.tracks || []).map((t) => `<div class="trk"><span class="n">${t.aid}</span><span class="d">${esc(t.desc)}</span><span class="l">${esc(t.lang)}</span>
+      <span class="tt">${esc(t.title)}</span>${t.original ? `<span class="badge gold">ORIGINAL</span>` : ""}${t.added ? `<span class="badge warn">ADDED</span>` : ""}${t.default ? `<span class="badge">DEFAULT</span>` : ""}
+      <button data-play="${d.summary.id}" data-args='${esc(JSON.stringify({ release: x.id, aid: t.aid, start: "begin" }))}'>Play with this</button>
+      <button data-pin="${d.summary.id}" data-rel="${x.id}" data-aid="${t.aid}">Always</button></div>`).join("");
+    const pinned = d.pin && d.pin.release === x.id;
+    return `<div class="ver${x.rank === 1 || (x.is3d && x === three[0]) ? " best" : ""}${x.available === false ? " dead" : ""}">
+      <div class="ver-head"><div class="ver-rank">${x.is3d ? "3D" : x.rank}</div>
+        <div><div class="ver-name">${esc(x.name)}</div>
+          <div class="ver-sub">${(x.chips || []).map((c) => `<span>${esc(c)}</span>`).join("")}${sub.map((c) => `<span>${esc(c)}</span>`).join("")}</div>
+          ${x.reasons ? `<div class="ver-why">★ ${esc(x.reasons.join(" · "))}</div>` : ""}
+          ${x.original && !x.reasons ? `<div class="ver-sub" style="margin-top:6px">Original audio: ${esc(x.original)}</div>` : ""}
+          ${(x.notes || []).length ? `<div class="ver-note">${esc(x.notes.join(" · "))}</div>` : ""}
+          ${x.available === false && x.probe_err ? `<div class="ver-note">${esc(x.probe_err)}</div>` : ""}</div>
+        <div class="ver-actions">${tracks ? `<button class="btn small ghost" data-toggle>Tracks</button>` : ""}
+          <button class="btn small${pinned ? " on" : ""}" data-pin="${d.summary.id}" data-rel="${pinned ? "" : x.id}">${pinned ? "Default ✓" : "Make default"}</button>
+          <button class="btn small" data-play="${d.summary.id}" data-args='${esc(JSON.stringify({ release: x.id, start: "resume", mode: x.is3d ? "3d" : undefined }))}'>${PLAY}Play</button></div></div>
+      ${tracks ? `<div class="ver-tracks">${tracks}</div>` : ""}</div>`;
+  };
+  const why = d.kind === "intro" ? "the grade made for this projector first" : "best first: playable, original sound, then picture";
+  return `<div class="section"><h2>Versions<span class="why">${flat.length + three.length} · ${why}</span></h2><div class="versions">${flat.map(one).join("")}</div>
+    ${three.length ? `<h2 style="font-size:17px;margin:26px 0 12px">3D versions</h2><div class="versions">${three.map(one).join("")}</div>` : ""}</div>`;
+}
+function seasonsHtml(d, want) {
+  const ss = d.seasons; if (!ss.length) return "";
+  const cur = ss.find((s) => String(s.n) === want) || ss.find((s) => s.episodes.some((e) => !(e.releases[0]?.hist?.watched))) || ss[0];
+  const tabs = `<div class="seasons-tabs">${ss.map((s) => `<button class="chip${s === cur ? " on" : ""}" data-q="s" data-v="${s.n}">${esc(s.name)}</button>`).join("")}</div>`;
+  const eps = cur.episodes.map((e) => {
+    const r0 = e.releases[0] || {}; const h = r0.hist || {};
+    const pr = h.pos && h.dur && !h.watched ? h.pos / h.dur : 0;
+    return `<div class="ep" data-play="${d.summary.id}" data-args='${esc(JSON.stringify({ season: e.s, episode: e.e }))}'>
+      <div class="still">${e.still ? `<img loading="lazy" src="${esc(img(e.still, "w300"))}" alt="">` : ph({ t: `Episode ${e.e}` })}${pr ? `<div class="prog"><i style="width:${Math.round(pr * 100)}%"></i></div>` : ""}</div>
+      <div><div class="et"><span class="no">${e.e}</span>${esc(e.name)}</div><div class="eo">${esc(e.overview || "")}</div>
+        ${(d.scenes || []).filter((x) => x.season === e.s && x.episode === e.e).map((x) => `<button class="ep-scene" data-play="${d.summary.id}" data-args='${esc(JSON.stringify({ release: x.release, at: x.pos }))}'>▶ ${esc(x.name)} <span>${fmtTime(x.pos)}</span></button>`).join("")}
+        <div class="em">${[e.runtime ? fmtRun(e.runtime) : "", e.air || "", (r0.chips || []).slice(0, 4).join(" · "), e.releases.length > 1 ? `${e.releases.length} versions` : ""].filter(Boolean).join("  ·  ")}</div></div>
+      <div class="ea"><button class="chk${h.watched ? " on" : ""}" data-watched="${d.summary.id}" data-on="${h.watched ? 0 : 1}" data-s="${e.s}" data-e="${e.e}" title="Watched">✓</button></div></div>`;
+  }).join("");
+  return `<div class="section"><h2>Episodes<span class="why">${esc(cur.name)} · ${cur.episodes.length} episodes</span></h2>${tabs}
+    <div style="margin:-4px 0 16px"><button class="btn small ghost" data-watched="${d.summary.id}" data-on="1" data-s="${cur.n}">Mark season watched</button></div>
+    <div class="episodes">${eps}</div></div>`;
+}
+function factsHtml(d) {
+  const m = d.meta || {}; const sm = d.summary;
+  const link = (arr, base) => (arr || []).map((x) => `<a href="${base}${encodeURIComponent(x)}">${esc(x)}</a>`).join(", ");
+  const f = [];
+  if (m.directors?.length) f.push([d.kind === "show" ? "Created by" : "Director", link(m.directors, "#/p/")]);
+  if (m.writers?.length) f.push(["Writers", esc(m.writers.join(", "))]);
+  if (m.composer) f.push(["Music", esc(m.composer)]);
+  if (m.dop) f.push(["Cinematography", esc(m.dop)]);
+  if (m.collection) f.push(["Collection", `<a href="#/c/${encodeURIComponent(m.collection)}">${esc(m.collection)}</a>`]);
+  if (sm.sh?.length) f.push(["Shelves", sm.sh.map((g) => `<a href="#/films?g=${encodeURIComponent(g)}">${esc(g)}</a>`).join(", ")]);
+  if (sm.cur?.length) f.push(["In your folders", sm.cur.map((c) => `<a href="#/c/${encodeURIComponent(c)}">${esc(c)}</a>`).join(", ")]);
+  if (m.studios?.length) f.push(["Studios", esc(m.studios.join(", "))]);
+  if (m.networks?.length) f.push(["Network", esc(m.networks.join(", "))]);
+  if (m.release_date) f.push([d.kind === "show" ? "First aired" : "Released", esc(m.release_date)]);
+  if (m.status) f.push(["Status", esc(m.status)]);
+  if (m.budget) f.push(["Budget", "$" + (m.budget / 1e6).toFixed(0) + "M"]);
+  if (m.revenue) f.push(["Box office", "$" + (m.revenue / 1e6).toFixed(0) + "M"]);
+  if (m.imdb_id) f.push(["Elsewhere", `<a href="https://www.imdb.com/title/${esc(m.imdb_id)}/" target="_blank" rel="noopener noreferrer">IMDb ↗</a> · <a href="https://www.themoviedb.org/${d.kind === "show" ? "tv" : "movie"}/${m.tmdb_id}" target="_blank" rel="noopener noreferrer">TMDB ↗</a>`]);
+  if (!f.length) return "";
+  return `<div class="section"><h2>Details</h2><div class="facts">${f.map(([k, v]) => `<div class="fact"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("")}</div></div>`;
+}
+function similar(s) {
+  if (!["film", "concert", "show"].includes(s.k)) return [];
+  const pool = S.items.filter((x) => x.id !== s.id && x.k === s.k);
+  const score = (x) => (s.c && x.c === s.c ? 50 : 0) + (s.d || []).filter((d) => (x.d || []).includes(d)).length * 25 +
+    (s.sh || []).filter((g) => (x.sh || []).includes(g)).length * 6 + (s.g || []).filter((g) => (x.g || []).includes(g)).length * 3 +
+    (s.ca || []).slice(0, 5).filter((c) => (x.ca || []).includes(c)).length * 4 + (x.r || 0) * 0.5;
+  return pool.map((x) => [score(x), x]).filter((a) => a[0] > 12).sort((a, b) => b[0] - a[0]).slice(0, 12).map((a) => a[1]);
+}
+
+// ---------------------------------------------------------------- actions
+async function play(id, args = {}) {
+  try {
+    const j = await api("/api/play", { id, ...args });
+    const s = S.byId.get(id);
+    toast(`Starting ${s ? s.t : ""}${j.intro ? " (after the intro)" : ""}…`);
+    setTimeout(pollNow, 2500);
+  } catch (e) { toast("Couldn't start: " + e.message); }
+}
+async function refreshAfter(fn) {
+  await fn();
+  await loadLibrary();
+  S.detailCache.clear();
+  render(true);
+}
+function openModal(html) { $("#modal-card").innerHTML = html; $("#modal").hidden = false; }
+function closeModal() { $("#modal").hidden = true; $("#modal-card").innerHTML = ""; }
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
+
+async function fixMatch(id) {
+  const s = S.byId.get(id); const d = S.detailCache.get(id) || {};
+  const kind = s.k === "show" ? "tv" : "movie";
+  openModal(`<h3>Which ${kind === "tv" ? "series" : "film"} is this?</h3>
+    <p>On disk: <b>${esc(d.folder_title || s.t)}</b>${d.year_on_disk ? ` (${d.year_on_disk})` : ""}. Search TMDB and pick the right one; Foyer remembers it.</p>
+    <div class="row-in"><input type="search" id="mq" value="${esc(d.folder_title || s.t)}" placeholder="Title"><input type="text" id="my" value="${esc(d.year_on_disk || "")}" placeholder="Year" style="flex:0 0 90px">
+    <button class="btn small gold" id="mgo">Search</button></div><div class="match-list" id="mres"></div>
+    <div style="margin-top:16px;display:flex;gap:8px"><button class="btn small ghost" id="mnone">It isn't on TMDB</button><button class="btn small ghost" id="mclose">Close</button></div>`);
+  const go = async () => {
+    $("#mres").innerHTML = `<p>Searching…</p>`;
+    try {
+      const res = await api(`/api/tmdb-search?kind=${kind}&q=${encodeURIComponent($("#mq").value)}&year=${encodeURIComponent($("#my").value)}`);
+      $("#mres").innerHTML = res.length ? res.map((c) => `<div class="match" data-tid="${c.id}">${c.poster ? `<img src="${esc(img(c.poster, "w185"))}" alt="">` : `<img alt="">`}
+        <div><div class="mt">${esc(c.title)} ${c.year ? `<span style="color:var(--dim)">(${c.year})</span>` : ""}</div><div class="mo">${esc(c.overview)}</div></div></div>`).join("") : `<p>No matches.</p>`;
+    } catch (e) { $("#mres").innerHTML = `<p>${esc(e.message)}</p>`; }
+  };
+  $("#mgo").onclick = go; $("#mq").onkeydown = (e) => { if (e.key === "Enter") go(); };
+  $("#mclose").onclick = closeModal;
+  $("#mnone").onclick = () => refreshAfter(async () => { await api("/api/match", { id, none: true }); closeModal(); toast("Marked as not on TMDB"); });
+  $("#mres").onclick = (e) => { const m = e.target.closest(".match"); if (!m) return;
+    refreshAfter(async () => { $("#mres").innerHTML = "<p>Fetching details…</p>"; await api("/api/match", { id, kind, tmdb_id: +m.dataset.tid }); closeModal(); toast("Match fixed"); }); };
+  go();
+}
+async function settings() {
+  const st = await api("/api/status").catch(() => ({}));
+  const intros = S.items.filter((s) => s.k === "intro");
+  const cur = S.settings.intro || "";
+  const opt = (k, l) => `<div class="opt${cur === k ? " on" : ""}" data-intro="${esc(k)}"><span>${cur === k ? "●" : "○"}</span>${esc(l)}</div>`;
+  openModal(`<h3>Settings</h3>
+    <p style="margin-top:14px"><b style="color:var(--text)">Before each film, play an intro</b></p>
+    ${opt("", "No intro")}${opt("random", "A different intro each time")}${intros.map((s) => opt(s.id, s.t)).join("")}
+    <p style="margin-top:20px"><b style="color:var(--text)">Library</b></p>
+    <div class="status-grid">
+      <span>Titles</span><b>${S.items.length}</b>
+      <span>Last scan</span><b>${st.scan?.at ? new Date(st.scan.at * 1000).toLocaleString() : "—"}${st.scan?.running ? " (scanning…)" : ""}</b>
+      <span>Film details</span><b>${st.meta?.pending ? `${st.meta.pending} still to fetch` : "up to date"}${st.meta?.error ? ` · ${esc(st.meta.error)}` : ""}</b>
+      <span>Track reading</span><b>${st.probe ? `${st.probe.known} read, ${st.probe.queued + st.probe.active} to go` : "—"}</b>
+    </div>
+    <div style="margin-top:20px;display:flex;gap:8px"><button class="btn small gold" id="rescan">Scan for new files now</button><button class="btn small ghost" id="sclose">Close</button></div>
+    <p style="margin-top:18px;font-size:12.5px">Foyer scans by itself every 15 minutes. Versions are ranked: your pick, then playable, then the original sound in the film's language, then picture. Settings file: ~/.config/foyer/foyer.ini</p>`);
+  $("#sclose").onclick = closeModal;
+  $("#rescan").onclick = async () => { await api("/api/rescan", {}); toast("Scanning…"); closeModal(); };
+}
+
+// one listener for every click
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest("#np-mark,[data-scene-add],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
+  if (!t) return;
+  if (t.matches(".np button[data-a]")) { e.preventDefault(); await api("/api/control", { action: t.dataset.a, value: t.dataset.v }).catch(() => {}); setTimeout(pollNow, 300); return; }
+  if (t.dataset.play) { e.preventDefault(); e.stopPropagation(); play(t.dataset.play, t.dataset.args ? JSON.parse(t.dataset.args) : {}); return; }
+  if (t.dataset.wl) { e.preventDefault(); refreshAfter(async () => { const j = await api("/api/watchlist", { id: t.dataset.wl }); toast(j.on ? "Added to My List" : "Removed from My List"); }); return; }
+  if (t.dataset.watched) { e.preventDefault(); e.stopPropagation(); const b = { id: t.dataset.watched, watched: t.dataset.on === "1" };
+    if (t.dataset.s) b.season = +t.dataset.s; if (t.dataset.e) b.episode = +t.dataset.e;
+    refreshAfter(async () => { await api("/api/watched", b); toast(b.watched ? "Marked watched" : "Marked unwatched"); }); return; }
+  if (t.dataset.pin) { e.preventDefault(); refreshAfter(async () => { await api("/api/pin", { id: t.dataset.pin, release: t.dataset.rel || null, aid: t.dataset.aid ? +t.dataset.aid : null });
+    toast(t.dataset.rel ? "This version is now the default" : "Back to the automatic choice"); }); return; }
+  if (t.dataset.fix) { fixMatch(t.dataset.fix); return; }
+  if (t.dataset.sceneAdd) { sceneModal(t.dataset.sceneAdd, null, t.dataset.rel); return; }
+  if (t.dataset.scene) { e.preventDefault(); e.stopPropagation(); const x = S.scenes.find((y) => y.sid === t.dataset.scene); if (x) sceneModal(t.dataset.tid, x); return; }
+  if (t.dataset.chapters) { showChapters(t.dataset.chapters, t.dataset.tid, t); return; }
+  if (t.dataset.chapSave) { const pos = +t.dataset.pos; const h = fmtTime(pos);
+    refreshAfter(async () => { await api("/api/scene", { action: "add", id: t.dataset.chapSave, release: t.dataset.rel, pos, name: t.dataset.name || `Scene at ${h}` }); toast("Kept as a scene"); }); return; }
+  if (t.id === "np-mark") { markNow(); return; }
+  if (t.dataset.q) { setQuery({ [t.dataset.q]: route().q[t.dataset.q] === t.dataset.v && t.dataset.q !== "tab" && t.dataset.q !== "s" ? "" : t.dataset.v }); return; }
+  if (t.dataset.size) { S.posterSize = t.dataset.size; localStorage.foyerSize = S.posterSize; document.documentElement.style.setProperty("--poster", SIZES[S.posterSize]); render(true); return; }
+  if (t.dataset.hero) { S.heroGo?.(+t.dataset.hero); clearInterval(S.heroTimer); return; }
+  if (t.dataset.intro !== undefined) { await api("/api/settings", { intro: t.dataset.intro }); S.settings.intro = t.dataset.intro;
+    toast(t.dataset.intro ? "Intro set" : "No intro before films"); if ($("#modal").hidden) render(true); else settings(); return; }
+  if (t.dataset.toggle !== undefined) { t.closest(".ver").classList.toggle("open"); return; }
+  if (t.dataset.ins) { const q = $("#q"); q.value = (q.value.trim() + " " + t.dataset.ins).trim(); q.focus(); onSearch(); return; }
+  if (t.classList.contains("rail-btn")) { const rail = t.parentElement.querySelector(".rail"); rail.scrollBy({ left: (t.classList.contains("r") ? 1 : -1) * rail.clientWidth * 0.85, behavior: "smooth" }); return; }
+  if (t.matches(".card[data-id]")) { location.hash = `#/t/${t.dataset.id}`; }
+});
+document.addEventListener("change", (e) => { const s = e.target.closest("[data-sel]"); if (s) setQuery({ [s.dataset.sel]: s.value }); });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "/" && document.activeElement !== $("#q") && !e.target.matches("input,textarea,select")) { e.preventDefault(); $("#q").focus(); }
+  else if (e.key === "Escape") { if (!$("#modal").hidden) closeModal(); else if (document.activeElement === $("#q")) { $("#q").blur(); } else history.back(); }
+  else if (e.key === "Enter" && e.target.matches(".card[data-id]")) location.hash = `#/t/${e.target.dataset.id}`;
+  else if (e.key === " " && S.now.playing && !e.target.matches("input,textarea,select,button")) { e.preventDefault(); api("/api/control", { action: "pause" }).then(pollNow).catch(() => {}); }
+});
+let searchT;
+function onSearch() {
+  clearTimeout(searchT);
+  searchT = setTimeout(() => {
+    const q = $("#q").value;
+    if (route().parts[0] !== "search") location.hash = `#/search?q=${encodeURIComponent(q)}`;
+    else { history.replaceState(null, "", `#/search?q=${encodeURIComponent(q)}`); vSearch(route()); }
+  }, 140);
+}
+$("#q").addEventListener("input", onSearch);
+$("#q").addEventListener("keydown", (e) => { if (e.key === "Enter") onSearch(); });
+window.addEventListener("scroll", () => $("#top").classList.toggle("solid", window.scrollY > 40), { passive: true });
+function wireRails() {
+  $$(".rail").forEach((r) => { r.addEventListener("wheel", (e) => { if (Math.abs(e.deltaX) < Math.abs(e.deltaY) && e.shiftKey) { r.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false }); });
+}
+
+// ---------------------------------------------------------------- now playing
+async function pollNow() {
+  let n; try { n = await api("/api/now"); } catch { return; }
+  S.now = n;
+  const bar = $("#np");
+  if (!n.playing) { bar.hidden = true; document.body.classList.remove("playing"); return; }
+  bar.hidden = false; document.body.classList.add("playing");
+  const s = n.id && S.byId.get(n.id);
+  $("#np-title").textContent = n.title || "Playing";
+  $("#np-title").href = n.id ? `#/t/${n.id}` : "#/";
+  const a = n.audio || {};
+  const ep = n.episode && s?.k === "show" ? "" : "";
+  $("#np-sub").textContent = [a.title || a.codec ? `Audio: ${a.title || a.codec}${a.lang ? " (" + a.lang + ")" : ""}` : "", n.sub ? `Subs: ${n.sub.lang || n.sub.title || "on"}` : "",
+    n.chapters ? `Chapter ${(n.chapter ?? 0) + 1}/${n.chapters}` : "", ep].filter(Boolean).join("  ·  ");
+  const art = img(n.backdrop || s?.b, "w300") || (s ? img(s.p, "w185") || thumb(s) : null);
+  if (art && $("#np-art").getAttribute("src") !== art) $("#np-art").src = art;
+  $("#np-fill").style.width = n.dur ? `${Math.min(100, (n.pos / n.dur) * 100)}%` : "0";
+  $("#np-time").textContent = n.dur ? `${fmtTime(n.pos)} / ${fmtTime(n.dur)}` : fmtTime(n.pos);
+  $("#np-pp").textContent = n.paused ? "▶" : "❚❚";
+}
+function markNow() {
+  const n = S.now; if (!n.playing || !n.id) { toast("This file isn't a film in the library"); return; }
+  const s = S.byId.get(n.id);
+  if (!s || !["film", "concert"].includes(s.k)) { toast("Scenes are for films"); return; }
+  S.detailCache.has(n.id) ? sceneModal(n.id, null, n.release) : api(`/api/title/${n.id}`).then((d) => { S.detailCache.set(n.id, d); sceneModal(n.id, null, n.release); });
+}
+$("#np-bar").addEventListener("click", (e) => {
+  if (!S.now.dur) return; const r = e.currentTarget.getBoundingClientRect();
+  api("/api/control", { action: "seekto", value: ((e.clientX - r.left) / r.width) * S.now.dur }).then(pollNow).catch(() => {});
+});
+$("#settings-btn").addEventListener("click", settings);
+
+// ---------------------------------------------------------------- keep fresh
+async function pollStatus() {
+  try {
+    const st = await api("/api/status");
+    if (st.version !== S.version) {
+      const typing = document.activeElement === $("#q");
+      await loadLibrary(); S.detailCache.clear();
+      const top = route().parts[0];
+      if (!typing && top !== "t") render(true);           // a title page keeps its state; it refreshes on the next visit
+    }
+  } catch {}
+}
+(async function start() {
+  try { await loadLibrary(); } catch (e) { view.innerHTML = `<div class="page"><div class="empty">Foyer's server isn't answering: ${esc(e.message)}</div></div>`; return; }
+  render();
+  pollNow();
+  setInterval(() => { if (!document.hidden) pollNow(); }, 2000);
+  setInterval(() => { if (!document.hidden) pollStatus(); }, 8000);
+})();

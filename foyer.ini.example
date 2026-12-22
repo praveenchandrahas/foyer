@@ -1,0 +1,38 @@
+# Copy to ~/.config/foyer/foyer.ini and set at least `library`. Everything else is optional.
+[foyer]
+# Where the films are. Continue Watching from mpv-shelf is matched to paths under this folder.
+library = /path/to/films
+# More folders to scan, separated by ";". Symlinks into the library are followed, so nothing is listed twice.
+extra =
+# Real subfolders of these become collections ("Reference Scenes", "IMAX Content", ...).
+curated =
+# Folder names never scanned, anywhere.
+skip = __bad__, lost+found, .Trash-1000
+# Optional: a sync-library.py whose MOVIE_RULES / TV_RULES give canonical titles, genre groups and franchises.
+rules =
+# TMDB key for posters and details (a v3 key or a v4 read token). Or set TMDB_KEY, or point tmdb_key_from at an ini
+# file that has it as [shelf] tmdb_key.
+tmdb_key =
+tmdb_key_from =
+# Age certificates for this country (two letters); falls back to US.
+region = US
+bind = 127.0.0.1
+port = 8686
+# The command that plays a file; it must accept mpv options and expose mpv's IPC socket (below).
+player = mpv-object-audio
+ipc_socket =
+ffprobe =
+# How the best version is chosen.
+prefer_original_audio = yes
+prefer_imax = yes
+probe = yes
+display = sdr
+# Folders of your own short films; they form the Intros section and can play before a feature.
+intros =
+intros_title = Intros
+intro_skip = \.(cer|csv|zip|md|png|txt|json)$
+intro_tests = rigtest
+
+# Optional: group intro files into cards. card title | regex on the file name.
+[intros]
+# mine = My Studio Logo | studio-logo

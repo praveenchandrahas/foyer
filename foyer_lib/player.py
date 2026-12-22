@@ -1,0 +1,192 @@
+"""Start the player, and follow whatever mpv is playing through its IPC socket (the theatre's players all use
+$XDG_RUNTIME_DIR/theater-mpv.sock): what is on, where it is, pause/seek/stop from the browser, and the position saved
+every 15 seconds and when it ends, so Continue Watching is right even for films started outside Foyer."""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import threading
+import time
+
+PROPS = ["path", "time-pos", "duration", "pause", "media-title", "current-tracks/audio", "volume", "mute", "chapter",
+         "chapters", "current-tracks/sub"]
+
+
+class Player:
+    def __init__(self, cfg, store, lookup):
+        self.cfg, self.store, self.lookup = cfg, store, lookup     # lookup(path) -> {"id", "release", "title", ...} or None
+        self.sock_path = cfg["ipc_socket"]
+        self.log = os.path.join(cfg["cache_dir"], "player.log")
+        self.now = {"playing": False}
+        self.expect = None                  # what Foyer last started: a disc plays as fd://3, so the path is remembered here
+        self.lock = threading.Lock()
+        self.cur = None                     # {"path", "pos", "dur", "saved"}
+        self.on_mark = None                 # on_mark(path, pos, info): a key pressed in mpv (script-message foyer-mark)
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    # ------------------------------------------------------------ talking to mpv
+    def _send(self, s, cmd, rid):
+        s.sendall((json.dumps({"command": cmd, "request_id": rid}) + "\n").encode())
+
+    def command(self, cmd, timeout=2.0):
+        """One command to the running mpv; its reply, or None when nothing is playing."""
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.settimeout(timeout)
+                s.connect(self.sock_path)
+                self._send(s, cmd, 99)
+                buf = b""
+                end = time.time() + timeout
+                while time.time() < end:
+                    buf += s.recv(65536)
+                    for line in buf.split(b"\n"):
+                        try:
+                            j = json.loads(line)
+                        except ValueError:
+                            continue
+                        if j.get("request_id") == 99:
+                            return j
+        except OSError:
+            return None
+        return None
+
+    def running(self):
+        return self.command(["get_property", "pid"], timeout=0.5) is not None
+
+    def control(self, action, value=None):
+        cmds = {
+            "pause": ["cycle", "pause"],
+            "seek": ["seek", float(value or 0), "relative"],
+            "seekto": ["seek", float(value or 0), "absolute"],
+            "stop": ["quit"],
+            "next-chapter": ["add", "chapter", 1],
+            "prev-chapter": ["add", "chapter", -1],
+            "volume": ["add", "volume", float(value or 0)],
+            "mute": ["cycle", "mute"],
+            "audio": ["set", "aid", value] if value else ["cycle", "audio"],
+            "subs": ["set", "sid", value] if value else ["cycle", "sub"],
+            "fullscreen": ["cycle", "fullscreen"],
+        }
+        if action not in cmds:
+            raise ValueError(action)
+        return self.command(cmds[action]) is not None
+
+    # ------------------------------------------------------------ starting
+    def launch(self, args, path, info):
+        if self.running():
+            self.command(["quit"])
+            for _ in range(30):
+                time.sleep(0.1)
+                if not self.running():
+                    break
+        exe = shutil.which(self.cfg["player"]) or self.cfg["player"]
+        cmd = [exe] + args
+        with self.lock:
+            self.expect = {"path": path, "info": info, "at": time.time()}
+        logf = open(self.log, "ab")
+        logf.write(f"\n--- {time.strftime('%F %T')} {' '.join(cmd)}\n".encode())
+        env = dict(os.environ)
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, env=env, start_new_session=True,
+                         cwd=os.path.expanduser("~"))
+        logf.close()
+        return cmd
+
+    # ------------------------------------------------------------ following
+    def _finish(self, ended_hint=False):
+        c = self.cur
+        self.cur = None
+        if not c or not c.get("path") or c.get("intro"):
+            return
+        if c.get("dur") or c.get("pos"):
+            self.store.record(c["path"], c.get("pos") or 0, c.get("dur") or 0, ended=False)
+
+    def _real_path(self, p):
+        if p and p.startswith("fd://") and self.expect and time.time() - self.expect["at"] < 6 * 3600:
+            return self.expect["path"]
+        return p
+
+    def _mark(self):
+        """The 'mark this scene' key in mpv: ask mpv where it is (the poll may be a second old) and hand it on."""
+        c = self.cur
+        if not c or not self.on_mark:
+            return
+        r = self.command(["get_property", "time-pos"], timeout=1.0)
+        pos = (r or {}).get("data") if (r or {}).get("error") == "success" else c.get("pos")
+        try:
+            msg = self.on_mark(c["path"], float(pos or 0), c.get("info") or {})
+        except Exception as e:          # a failed mark must never stop the watcher
+            msg = f"Foyer: couldn't mark this scene ({e})"
+        if msg:
+            self.command(["show-text", msg, 3000], timeout=1.0)
+
+    def _watch(self):
+        while True:
+            try:
+                with socket.socket(socket.AF_UNIX) as s:
+                    s.settimeout(2)
+                    s.connect(self.sock_path)
+                    self._follow(s)
+            except OSError:
+                pass
+            if self.cur:
+                self._finish()
+            if self.now.get("playing"):
+                self.now = {"playing": False}
+            time.sleep(1.5)
+
+    def _follow(self, s):
+        buf = b""
+        while True:
+            for i, p in enumerate(PROPS):
+                self._send(s, ["get_property", p], i + 1)
+            vals = {}
+            deadline = time.time() + 1.5
+            while len(vals) < len(PROPS) and time.time() < deadline:
+                chunk = s.recv(262144)
+                if not chunk:
+                    raise OSError("closed")
+                buf += chunk
+                *lines, buf = buf.split(b"\n")
+                for line in lines:
+                    try:
+                        j = json.loads(line)
+                    except ValueError:
+                        continue
+                    if j.get("event") == "client-message" and (j.get("args") or [None])[0] == "foyer-mark":
+                        self._mark()
+                        continue
+                    rid = j.get("request_id")
+                    if rid and 1 <= rid <= len(PROPS):
+                        vals[PROPS[rid - 1]] = j.get("data") if j.get("error") == "success" else None
+            path = self._real_path(vals.get("path"))
+            pos, dur = vals.get("time-pos"), vals.get("duration")
+            if path:
+                if not self.cur or self.cur["path"] != path:
+                    if self.cur:
+                        self._finish()
+                    info = self.lookup(path) or {}
+                    self.cur = {"path": path, "pos": 0, "dur": 0, "saved": time.time(), "info": info,
+                                "intro": info.get("kind") == "intro"}
+                if pos is not None:
+                    self.cur["pos"] = pos
+                if dur:
+                    self.cur["dur"] = dur
+                if time.time() - self.cur["saved"] > 15 and not self.cur["intro"] and (self.cur["pos"] or 0) > 60:
+                    self.store.record(path, self.cur["pos"], self.cur["dur"])
+                    self.cur["saved"] = time.time()
+                a = vals.get("current-tracks/audio") or {}
+                sub = vals.get("current-tracks/sub") or {}
+                info = self.cur["info"]
+                self.now = {
+                    "playing": True, "path": path, "pos": pos, "dur": dur, "paused": bool(vals.get("pause")),
+                    "title": info.get("title") or vals.get("media-title"), "id": info.get("id"), "release": info.get("release"),
+                    "poster": info.get("poster"), "backdrop": info.get("backdrop"), "kind": info.get("kind"),
+                    "episode": info.get("episode"),
+                    "audio": {"id": a.get("id"), "codec": a.get("codec"), "title": a.get("title"), "lang": a.get("lang"),
+                              "ch": a.get("demux-channel-count") or a.get("audio-channels")} if a else None,
+                    "sub": {"id": sub.get("id"), "lang": sub.get("lang"), "title": sub.get("title")} if sub else None,
+                    "volume": vals.get("volume"), "mute": vals.get("mute"), "chapter": vals.get("chapter"),
+                    "chapters": vals.get("chapters"),
+                }
+            time.sleep(1.0)
