@@ -232,12 +232,13 @@ def film_identity(rec, rules):
     name = os.path.basename(rec["path"])
     stem = os.path.splitext(name)[0]
     top = rec["top"] or ""
-    for text in (top, name):
+    pack = rec.get("pack")                    # a folder of several different films: each file names its own film
+    for text in ((name,) if pack else (top, name)):
         for pat, title, year, groups, franchise in rules["movie"]:
             if pat.search(text):
                 return title, year, groups, franchise, True
     p = names.parse_name(stem, rec["folder"])
-    if not p["year"] and top and top != name:
+    if not pack and not p["year"] and top and top != name:
         q = names.parse_name(os.path.splitext(top)[0])
         if q["year"] and q["key"]:
             p = q
@@ -261,7 +262,7 @@ def release_of(rec, kind="film"):
     three = names.is_3d(clean)
     return {
         "id": hid(rec["path"]), "path": rec["path"], "size": rec["size"], "mtime": rec["mtime"],
-        "name": top if (top and top != name and kind == "film") else stem,
+        "name": top if (top and top != name and kind == "film" and not rec.get("pack")) else stem,
         "file": name, "chips": chips, "res": names.res_rank(chips), "group": names.release_group(stem) or names.release_group(top),
         "is3d": three or (rec["disc"] and False), "layout": names.layout_3d(clean) if three else None,
         "disc": rec["disc"] or name.lower().endswith(".iso"), "edition": edition_of(clean), "imax": "IMAX" in chips,
@@ -289,6 +290,11 @@ def build(cfg, recs=None, rules=None):
             if r["size"] < 0.35 * biggest or EXTRA.search(os.path.basename(r["path"])):
                 r["kind"] = "extra"
                 extras_of.setdefault(folder, []).append(r)
+        feats = [r for r in rs if r["kind"] in ("film", "disc")]
+        titles = {names.parse_name(os.path.splitext(os.path.basename(r["path"]))[0])["key"] for r in feats}
+        if len(feats) > 1 and len(titles - {""}) > 1:          # a collection pack (four Matrix films in one folder), not one film's versions
+            for r in feats:
+                r["pack"] = True
 
     for rec in recs.values():
         k = rec["kind"]

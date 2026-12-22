@@ -69,5 +69,21 @@ class SeekPack(unittest.TestCase):
         self.assertIsNone(seekpack.frame(str(store), str(lib), "/elsewhere/x.mkv", 4))
 
 
+class Packs(unittest.TestCase):
+    def test_collection_folder_files_name_their_own_film(self):
+        from foyer_lib import scan
+        top = "Matrix - The Matrix (1999-2021) KOLEKCJA.2160p"
+        recs = {}
+        for f in ("The.Matrix.1999.2160p.mkv", "The.Matrix.Reloaded.2003.2160p.mkv", "The.Matrix.Revolutions.2003.2160p.mkv"):
+            path = f"/lib/{top}/{f}"
+            recs[path] = {"path": path, "size": 60e9, "mtime": 1, "top": top, "folder": top, "disc": False, "curated": set()}
+        rules = {"movie": [(__import__("re").compile(r"\bmatrix\b.*1999", 2), "The Matrix", 1999, [], "The Matrix")], "tv": [], "concert": []}
+        cfg = {"min_film_mb": "300", "intros": [], "intro_tests": [], "intro_skip": []}
+        cfg = dict(cfg, library="/lib")
+        items = scan.build(cfg, recs=recs, rules=rules)["items"]
+        got = sorted((i.get("title"), i.get("year")) for i in items if i.get("kind") == "film")
+        self.assertEqual(got, [("The Matrix", 1999), ("The Matrix Reloaded", 2003), ("The Matrix Revolutions", 2003)])
+
+
 if __name__ == "__main__":
     unittest.main()
