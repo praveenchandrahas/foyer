@@ -18,6 +18,9 @@ DEFAULTS = {
     "data_dir": "~/.local/share/foyer",
     "cache_dir": "~/.cache/foyer",
     "shelf_history": "~/.local/share/mpv-shelf/history.json",
+    # Optional backup for files the mount can't read: the WebDAV address of the library folder (https://user:password@host/folder/).
+    "webdav_url": "",
+    "webdav_from": "",                   # or a seekthumbs config holding it as [seekthumbs] read_url_base
     "tmdb_key": "",
     "tmdb_key_from": "",                 # or an ini file holding it as [shelf] tmdb_key (mpv-shelf / seekthumbs)
     "region": "US",                      # for age certificates; falls back to US
@@ -86,7 +89,7 @@ def load():
     s = dict(DEFAULTS)
     if cp.has_section("foyer"):
         s.update({k: v.strip() for k, v in cp.items("foyer")})
-    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library", "gemini_key_from", "scenebook"):
+    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library", "gemini_key_from", "scenebook", "webdav_from"):
         s[k] = os.path.expanduser(s[k])
     if s["ffprobe"]:
         from . import probe

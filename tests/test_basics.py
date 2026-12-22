@@ -120,6 +120,7 @@ class ReadableFallback(unittest.TestCase):
             os.mkdir(dead)
             fake = types.SimpleNamespace(_readable_cache={}, cfg={})
             fake._unreadable = lambda path, timeout=5.0: Catalog._unreadable(fake, path, timeout)
+            fake._mount_state = lambda path, timeout=5.0: Catalog._mount_state(fake, path, timeout)
             fake._map_scene_time = lambda r, at, x: Catalog._map_scene_time(fake, r, at, x)
             r = {"path": dead, "dur": 14125}
             rels = [r, {"path": other_cut, "dur": 10700}, {"path": good, "dur": 14138}, {"path": good, "dur": 14130, "disc": True}]

@@ -79,6 +79,10 @@ Size isn't quality. A release with an added Atmos remix can be bigger than the d
 
 Each title page says why the top version won (for example "Original audio: DTS-HD MA 5.1 (labelled original) · 4K remux Dolby Vision IMAX"), and flags added mixes on the rest. Films in another language play with their own audio and English subtitles.
 
+### When the mount can't read a file
+
+Foyer checks the file before it starts the player. With `webdav_url` (or `webdav_from`, a seekthumbs config that already holds the address) set to the WebDAV address of the same library folder, a file that gives an error, or nothing within 10 seconds, plays over WebDAV instead: the same release, with the same resume point. The player opens an address on this computer and Foyer passes the bytes on, so your login never reaches the player or its log. If WebDAV doesn't have it either, another readable copy plays. This covers starting a film, not a mount that fails halfway through one; 3D playback always uses the mount.
+
 ## Scenes
 
 A scene is a named moment inside a full film or an episode, for example "the sandstorm" at 1:34:10. Its card shows the actual frame, and play starts right there, in the version it was set on, with the film's chosen audio track. You can add scenes:

@@ -87,7 +87,7 @@ class SavedScan(unittest.TestCase):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(a))
         a.cfg["port"] = srv.server_address[1]
         srv.RequestHandlerClass = server.make_handler(a)
-        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)
         th.start()
         self.addCleanup(lambda: (srv.shutdown(), srv.server_close(), th.join()))
 

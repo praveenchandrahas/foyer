@@ -33,6 +33,9 @@ seekthumbs_library =
 # gemini_key_from =
 # gemini_model = gemini-flash-lite-latest
 # scenebook =
+# Backup for films the mount can't read: the WebDAV address of the same folder, or a seekthumbs config that holds it.
+# webdav_url = https://user:password@dav.example.com/folder/
+# webdav_from = ~/.config/seekthumbs/config.ini
 # How the best version is chosen.
 prefer_original_audio = yes
 prefer_imax = yes

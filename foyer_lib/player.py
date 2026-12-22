@@ -44,6 +44,7 @@ class Player:
         self.lock = threading.Lock()
         self.cur = None                     # {"path", "pos", "dur", "saved"}
         self.on_mark = None                 # on_mark(path, pos, info): a key pressed in mpv (script-message foyer-mark)
+        self.relayed = lambda url: None     # relayed(url) -> the library path behind one of Foyer's own /dav/ addresses
         self.failed = None                  # {"at", "msg", "path"}: the last start that ended without playing anything
         threading.Thread(target=self._watch, daemon=True).start()
 
@@ -158,6 +159,8 @@ class Player:
     def _real_path(self, p):
         if p and p.startswith("fd://") and self.expect and time.time() - self.expect["at"] < 6 * 3600:
             return self.expect["path"]
+        if p and p.startswith("http://"):
+            return self.relayed(p) or p
         return p
 
     def _mark(self):

@@ -11,8 +11,9 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.parse
 
-from . import autoscene, fingerprint, names, probe, rank, scan, seekpack, store, tmdb
+from . import autoscene, fingerprint, names, probe, rank, scan, seekpack, store, tmdb, webdav
 from .player import Player
 
 INDIAN = {"te", "hi", "ta", "ml", "kn", "bn", "mr", "pa", "gu"}
@@ -71,6 +72,8 @@ class Catalog:
         self.prober = probe.Prober(cfg["data_dir"], on_change=lambda p: self.dirty.set())
         self.player = Player(cfg, self.store, self.lookup_path)
         self.player.on_mark = self._mark_from_player
+        self.player.relayed = self.relayed_path
+        self.dav = webdav.from_config(cfg)
         self._chapters = {}
         self._disc_durs = {}
         self.bd3d = None
@@ -803,7 +806,14 @@ class Catalog:
         else:
             r = next((x for x in rels if not x.get("is3d")), rels[0])
         note = None
-        if not r.get("disc") and self._unreadable(r["path"]):
+        three = mode == "3d" or bool(r.get("is3d") and mode != "2d")
+        source = r["path"]
+        state = "ok" if r.get("disc") else self._mount_state(r["path"], 10.0 if self.dav else 20.0)
+        # the same file over WebDAV first; the 3D player reads files its own way, so it keeps to the mount
+        if state != "ok" and self.dav and not three and self.dav.available(r["path"]):
+            source = self.relay_url(r)
+            note = "The mount can't read this file right now; playing it over WebDAV instead"
+        elif state == "bad":
             alt, mapped = self._readable_alternative(rels, r, at)
             if not alt:
                 raise ValueError("this file can't be read right now (input/output error on the mount), and no other copy can take its place")
@@ -811,6 +821,7 @@ class Catalog:
                 at = mapped
             note = f"That copy can't be read right now; playing {alt['name']} instead"
             r = alt
+            source = r["path"]
         args = ["--force-window=yes"]
         if mode == "3d" or (r.get("is3d") and mode != "2d"):
             args.append("--3d")
@@ -841,6 +852,8 @@ class Catalog:
                 args += ["--start-sec", str(int(h["pos"]))]
             elif not r.get("disc"):
                 per_file.append(f"--start={int(h['pos'])}")
+        if source != r["path"]:                    # if Foyer restarts mid-film, the player waits and reconnects
+            per_file.append("--stream-lavf-o=reconnect=1,reconnect_on_network_error=1,reconnect_streamed=1,reconnect_delay_max=30")
         intro_path = None
         pick = self.store.s["settings"].get("intro") or ""
         resuming = start == "resume" and h.get("pos") and not h.get("watched")
@@ -848,19 +861,33 @@ class Catalog:
             if not three and t["kind"] in ("film", "show", "concert"):
                 intro_path = self._intro_path(pick)
         if intro_path:
-            files = [intro_path, "--{"] + per_file + [r["path"], "--}"]
+            files = [intro_path, "--{"] + per_file + [source, "--}"]
             cmd = self.player.launch(args + files, r["path"], {"id": tid})
         else:
-            cmd = self.player.launch(args + per_file + [r["path"]], r["path"], {"id": tid})
+            cmd = self.player.launch(args + per_file + [source], r["path"], {"id": tid})
         return {"release": r["id"], "cmd": cmd[1:], "intro": bool(intro_path), "note": note}
 
+    def relay_url(self, r):
+        return f"http://127.0.0.1:{self.cfg['port']}/dav/{r['id']}/{urllib.parse.quote(os.path.basename(r['path']))}"
+
+    def relayed_path(self, url):
+        m = re.match(rf"http://127\.0\.0\.1:{self.cfg['port']}/dav/([0-9a-f]{{12}})/", url)
+        return self.release_path(m.group(1)) if m else None
+
+    def release_path(self, rid):
+        return next((p for p, i in self.by_path.items() if i["release"] == rid), None)
+
     def _unreadable(self, path, timeout=20.0):
-        """True only when reading the file's first bytes fails outright (a dead debrid link gives EIO). A slow read is not
-        a failure: on timeout the file is tried as it is. Remembered for ten minutes."""
+        """True only when reading fails outright. A slow read is not a failure: the file is tried as it is."""
+        return self._mount_state(path, timeout) == "bad"
+
+    def _mount_state(self, path, timeout=20.0):
+        """Read the file's first bytes: "ok", "bad" (an error; a dead debrid link gives EIO) or "slow" (no answer in time).
+        "ok" and "bad" are remembered for ten minutes."""
         now = time.time()
         hit = self._readable_cache.get(path)
         if hit and now - hit[1] < 600:
-            return hit[0]
+            return "bad" if hit[0] else "ok"
         box = {}
 
         def probe():
@@ -873,10 +900,10 @@ class Catalog:
         th = threading.Thread(target=probe, daemon=True)
         th.start()
         th.join(timeout)
-        bad = box.get("bad", False)
-        if "bad" in box:
-            self._readable_cache[path] = (bad, now)
-        return bad
+        if "bad" not in box:
+            return "slow"
+        self._readable_cache[path] = (box["bad"], now)
+        return "bad" if box["bad"] else "ok"
 
     def _readable_alternative(self, rels, r, at):
         """(the best-ranked other copy that reads, of the same picture kind; the scene's time in it), or (None, None).

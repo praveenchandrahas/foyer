@@ -13,7 +13,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import autoscene, tmdb
+from . import autoscene, tmdb, webdav
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 
@@ -58,6 +58,44 @@ def make_handler(cat):
                 return self.send_json({"error": "not found"}, 404)
             self.send_bytes(200, body, ctype or mimetypes.guess_type(path)[0] or "application/octet-stream",
                             {"Cache-Control": cache})
+
+        def relay(self, path):
+            """A library file over WebDAV, for the player (see webdav.py)."""
+            if not path or not cat.dav:
+                return self.send_json({"error": "not found"}, 404)
+            try:
+                size = cat.dav.link(path)[1]
+            except webdav.Unavailable as e:
+                return self.send_json({"error": f"WebDAV: {e}"}, 502)
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+            start, end = 0, size - 1
+            if m and m.group(1):
+                start, end = int(m.group(1)), min(int(m.group(2) or end), end)
+            elif m and m.group(2):
+                start = max(0, size - int(m.group(2)))
+            if start > end:
+                return self.send_bytes(416, b"", extra={"Content-Range": f"bytes */{size}"})
+            self.send_response(206 if m else 200)
+            self.send_header("Content-Type", mimetypes.guess_type(path)[0] or "application/octet-stream")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "no-store")
+            if m:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            data = cat.dav.read(path, start, end)
+            try:
+                for b in data:
+                    self.wfile.write(b)
+            except webdav.Unavailable as e:          # the headers are out: end the connection, and the player asks again
+                print(f"foyer: WebDAV stopped giving {os.path.basename(path)}: {e}", flush=True)
+                self.close_connection = True
+            except OSError:                          # the player closed it (a seek, or the end)
+                self.close_connection = True
+            finally:
+                data.close()
 
         def body(self):
             n = int(self.headers.get("Content-Length") or 0)
@@ -118,6 +156,9 @@ def make_handler(cat):
                 if m:
                     f = tmdb.image(cfg["cache_dir"], m.group(1), m.group(2))
                     return self.send_file(f) if f else self.send_json({"error": "no image"}, 404)
+                m = re.fullmatch(r"/dav/([0-9a-f]{12})/[^/]+", p)
+                if m:
+                    return self.relay(cat.release_path(m.group(1)))
                 m = re.fullmatch(r"/api/chapters/([0-9a-f]{12})", p)
                 if m:
                     return self.send_json(cat.chapters(m.group(1)))
