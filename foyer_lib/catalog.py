@@ -665,13 +665,14 @@ class Catalog:
 
     # ------------------------------------------------------------ thumbnails for things TMDB does not know
     def thumb(self, rid, at=None):
-        r = None
+        r, sibs = None, []
         for t in self.titles.values():
             for x in self._all_releases(t):
                 if x["id"] == rid:
                     r = x
                     break
             if r:
+                sibs = [x for x in self._all_releases(t) if x is not r and not x.get("disc")]
                 break
         if not r or r.get("disc"):
             return None
@@ -682,18 +683,34 @@ class Catalog:
         with self._thumb_locks_lock:                   # two requests for the same new frame: the second waits for the first
             lock = self._thumb_locks.setdefault(dest, threading.Lock())
         with lock:
-            return self._make_thumb(r, dest, at)
+            return self._make_thumb(r, dest, at, sibs)
 
-    def _make_thumb(self, r, dest, at):
+    def _store_frame(self, r, at, sibs):
+        """A picture from the seekthumbs store: this release's, else another release of the same film with the same running time."""
+        store = os.path.expanduser(self.cfg["seekthumbs_store"])
+        lib = os.path.expanduser(self.cfg.get("seekthumbs_library") or self.cfg["library"])
+        data = seekpack.frame(store, lib, r["path"], at)
+        if data:
+            return data
+        dur = (self.prober.get(r) or {}).get("dur")
+        if not dur:
+            return None
+        for x in sibs:
+            d = (self.prober.get(x) or {}).get("dur")
+            if d and abs(d - dur) <= 2:
+                data = seekpack.frame(store, lib, x["path"], at)
+                if data:
+                    return data
+        return None
+
+    def _make_thumb(self, r, dest, at, sibs=()):
         if os.path.exists(dest):
             return dest
         fail = dest + ".fail"
         if os.path.exists(fail) and time.time() - os.path.getmtime(fail) < 86400:
             return None                     # this file couldn't be read lately; don't make the page wait on it again
         if at is not None and self.cfg.get("seekthumbs_store"):
-            store = os.path.expanduser(self.cfg["seekthumbs_store"])
-            lib = os.path.expanduser(self.cfg.get("seekthumbs_library") or self.cfg["library"])
-            data = seekpack.frame(store, lib, r["path"], at)
+            data = self._store_frame(r, at, sibs)
             if data:
                 tmp = dest + f".{threading.get_ident()}.tmp.jpg"
                 with open(tmp, "wb") as f:

@@ -359,7 +359,8 @@ function hero(items) {
       </div></div>`;
   }).join("");
   const dots = items.length > 1 ? `<div class="hero-dots">${items.map((_, i) => `<button data-hero="${i}" class="${i === 0 ? "on" : ""}" aria-label="Slide ${i + 1}"></button>`).join("")}</div>` : "";
-  return `<section class="hero" id="hero">${slides}${dots}</section>`;
+  const nav = items.length > 1 ? `<div class="hero-nav"><button class="hero-arrow l" data-hero-step="-1" aria-label="Previous" title="Previous (←)"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>${dots}<button class="hero-arrow r" data-hero-step="1" aria-label="Next" title="Next (→)"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>` : "";
+  return `<section class="hero" id="hero">${slides}${nav}</section>`;
 }
 function heroMeta(s) {
   const bits = [];
@@ -377,7 +378,16 @@ function startHero() {
   const go = (n) => { slides[i].classList.remove("on"); $$(".hero-dots button")[i]?.classList.remove("on"); i = (n + slides.length) % slides.length;
     slides[i].classList.add("on"); $$(".hero-dots button")[i]?.classList.add("on"); };
   S.heroGo = go;
-  S.heroTimer = setInterval(() => { if (!document.hidden) go(i + 1); }, 9000);
+  S.heroStep = (d) => go(i + d);
+  const auto = () => { clearInterval(S.heroTimer); S.heroTimer = setInterval(() => { if (!document.hidden) go(i + 1); }, 9000); };
+  S.heroAuto = auto; auto();
+  let swiped = 0;                                    // a sideways two-finger swipe on a trackpad turns the slide too
+  $("#hero").addEventListener("wheel", (e) => {
+    if (Math.abs(e.deltaX) < 30 || Math.abs(e.deltaX) < Math.abs(e.deltaY) * 1.5) return;
+    e.preventDefault();
+    if (Date.now() - swiped < 700) return;
+    swiped = Date.now(); go(i + (e.deltaX > 0 ? 1 : -1)); auto();
+  }, { passive: false });
 }
 
 // ---- films
@@ -829,7 +839,7 @@ async function settings() {
 
 // one listener for every click
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("#np-mark,[data-scene-add],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
+  const t = e.target.closest("#np-mark,[data-scene-add],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
   if (!t) return;
   if (t.matches(".np button[data-a]")) { e.preventDefault(); await api("/api/control", { action: t.dataset.a, value: t.dataset.v }).catch(() => {}); setTimeout(pollNow, 300); return; }
   if (t.dataset.play) { e.preventDefault(); e.stopPropagation(); play(t.dataset.play, t.dataset.args ? JSON.parse(t.dataset.args) : {}); return; }
@@ -848,7 +858,8 @@ document.addEventListener("click", async (e) => {
   if (t.id === "np-mark") { markNow(); return; }
   if (t.dataset.q) { setQuery({ [t.dataset.q]: route().q[t.dataset.q] === t.dataset.v && t.dataset.q !== "tab" && t.dataset.q !== "s" ? "" : t.dataset.v }); return; }
   if (t.dataset.size) { S.posterSize = t.dataset.size; localStorage.foyerSize = S.posterSize; document.documentElement.style.setProperty("--poster", SIZES[S.posterSize]); render(true); return; }
-  if (t.dataset.hero) { S.heroGo?.(+t.dataset.hero); clearInterval(S.heroTimer); return; }
+  if (t.dataset.hero) { S.heroGo?.(+t.dataset.hero); S.heroAuto?.(); return; }
+  if (t.dataset.heroStep) { S.heroStep?.(+t.dataset.heroStep); S.heroAuto?.(); return; }
   if (t.dataset.intro !== undefined) { await api("/api/settings", { intro: t.dataset.intro }); S.settings.intro = t.dataset.intro;
     toast(t.dataset.intro ? "Intro set" : "No intro before films"); if ($("#modal").hidden) render(true); else settings(); return; }
   if (t.dataset.toggle !== undefined) { t.closest(".ver").classList.toggle("open"); return; }
@@ -861,6 +872,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "/" && document.activeElement !== $("#q") && !e.target.matches("input,textarea,select")) { e.preventDefault(); $("#q").focus(); }
   else if (e.key === "Escape") { if (!$("#modal").hidden) closeModal(); else if (document.activeElement === $("#q")) { $("#q").blur(); } else history.back(); }
   else if (e.key === "Enter" && e.target.matches(".card[data-id]")) location.hash = `#/t/${e.target.dataset.id}`;
+  else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && $("#hero") && S.heroStep && !e.target.matches("input,textarea,select,.card")
+           && $("#hero").getBoundingClientRect().bottom > innerHeight * 0.4) { e.preventDefault(); S.heroStep(e.key === "ArrowLeft" ? -1 : 1); S.heroAuto?.(); }
   else if (e.key === " " && S.now.playing && !e.target.matches("input,textarea,select,button")) { e.preventDefault(); api("/api/control", { action: "pause" }).then(pollNow).catch(() => {}); }
 });
 let searchT;

@@ -1,7 +1,7 @@
 // Foyer's service worker: makes Foyer installable as an app, and keeps the page itself (not your library data) so the
 // window still opens with a "Foyer isn't running" message when the server is stopped. Library data, posters, thumbnails
 // and playback always go to the server.
-const SHELL = "foyer-shell-v1";
+const SHELL = "foyer-shell-v2";
 const FILES = ["/", "/app.css", "/app.js", "/icon.svg", "/manifest.webmanifest", "/icon-192.png"];
 
 self.addEventListener("install", (e) => {
