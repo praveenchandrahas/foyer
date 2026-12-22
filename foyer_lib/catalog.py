@@ -11,7 +11,7 @@ import subprocess
 import threading
 import time
 
-from . import names, probe, rank, scan, seekpack, store, tmdb
+from . import autoscene, names, probe, rank, scan, seekpack, store, tmdb
 from .player import Player
 
 INDIAN = {"te", "hi", "ta", "ml", "kn", "bn", "mr", "pa", "gu"}
@@ -76,7 +76,18 @@ class Catalog:
             self.bd3d = cand if os.path.exists(cand) else None
         self.meta_queue = []
         self.meta_cv = threading.Condition()
+        self.autoscene_status = {
+            "enabled": bool(cfg["auto_scenes"]),
+            "gemini": bool(cfg["gemini_key"]),
+            "pending": 0,
+            "done": 0,
+            "running": None,
+            "error": None,
+        }
+        self._scene_queue = []
+        self._scene_cv = threading.Condition()
         threading.Thread(target=self._meta_worker, daemon=True).start()
+        threading.Thread(target=self._scene_worker, daemon=True).start()
         threading.Thread(target=self._assembler, daemon=True).start()
 
     # ------------------------------------------------------------ scanning
@@ -336,6 +347,122 @@ class Catalog:
                      "settings": self.store.s["settings"], "scenes": self.scene_list(),
                      "labels": {"intros": self.cfg["intros_title"]}}
             self.index_gz = gzip.compress(json.dumps(index, separators=(",", ":")).encode(), 6)
+        if self.cfg["auto_scenes"]:
+            self._queue_autoscenes()
+
+    # ------------------------------------------------------------ auto scenes
+    def _eligible_for_autoscene(self, tid, t, force=False, now=None):
+        if t.get("kind") not in ("film", "concert", "show"):
+            return False
+        if not t.get("meta"):
+            return False
+        if self.store.s.get("scenes", {}).get(tid):
+            return False
+        if not force:
+            att = self.store.s.get("scene_attempts", {}).get(tid)
+            if att:
+                if att.get("status") in ("ok", "empty"):
+                    return False
+                if att.get("status") == "error" and (now or time.time()) - (att.get("at") or 0) < 6 * 3600:
+                    return False
+        if t["kind"] == "show":
+            return True
+        rel, _ = autoscene.best_flat_release(t)
+        if not rel:
+            return False
+        dur = rel.get("dur") or (self.prober.get(rel) or {}).get("dur")
+        return bool(dur and dur >= 300)
+
+    def _queue_autoscenes(self, force=False):
+        now = time.time()
+        book = autoscene.load_scenebook(self.cfg.get("scenebook", ""))
+        has_gemini = bool(self.cfg.get("gemini_key"))
+        store_dir = self.cfg.get("seekthumbs_store", "")
+        store_lib = self.cfg.get("seekthumbs_library") or self.cfg.get("library", "")
+        cands = []
+        with self._scene_cv:
+            existing_q = set(self._scene_queue)
+            for tid, t in list(self.titles.items()):
+                if tid in existing_q:
+                    continue
+                if not self._eligible_for_autoscene(tid, t, force=force, now=now):
+                    continue
+                m = t.get("meta") or {}
+                tk = f"{'tv' if t['kind'] == 'show' else 'movie'}:{m.get('tmdb_id')}"
+                in_book = tk in book
+                if in_book:
+                    wave = 0
+                elif not has_gemini or t["kind"] == "show":
+                    continue
+                else:
+                    rel, sibs = autoscene.best_flat_release(t)
+                    if not rel:
+                        continue
+                    dur = rel.get("dur") or (self.prober.get(rel) or {}).get("dur") or 0
+                    has_st = bool(store_dir) and autoscene.has_seekthumbs(rel["path"], store_dir, store_lib, sib_paths=[s["path"] for s in sibs])
+                    if has_st:
+                        wave = 1
+                    elif (m.get("votes") or 0) >= 20 and dur >= 2400:
+                        wave = 2
+                    else:
+                        continue
+                cands.append((wave, -(m.get("votes") or 0), tid))
+            cands.sort()
+            for _, _, tid in cands:
+                self._scene_queue.append(tid)
+            queued = len(cands)
+            self.autoscene_status["pending"] = len(self._scene_queue)
+            self.autoscene_status["enabled"] = bool(self.cfg["auto_scenes"])
+            self.autoscene_status["gemini"] = has_gemini
+            if queued:
+                self._scene_cv.notify_all()
+        return queued
+
+    def queue_all_autoscenes(self):
+        return self._queue_autoscenes(force=True)
+
+    def find_scenes(self, tid, force=True):
+        return autoscene.discover_for_title(self, tid, force=force, allow_ffmpeg=True)
+
+    def _scene_worker(self):
+        while True:
+            with self._scene_cv:
+                while not self._scene_queue:
+                    self.autoscene_status["running"] = None
+                    self.autoscene_status["pending"] = 0
+                    self._scene_cv.wait()
+                tid = self._scene_queue.pop(0)
+                self.autoscene_status["pending"] = len(self._scene_queue)
+                t = self.titles.get(tid)
+                self.autoscene_status["running"] = (t.get("meta") or {}).get("title") or (t or {}).get("title") if t else tid
+            try:
+                store_dir = self.cfg.get("seekthumbs_store", "")
+                store_lib = self.cfg.get("seekthumbs_library") or self.cfg.get("library", "")
+                allow_ff = True
+                if t and t.get("kind") != "show" and store_dir:
+                    rel, sibs = autoscene.best_flat_release(t)
+                    if rel and autoscene.has_seekthumbs(rel["path"], store_dir, store_lib, sib_paths=[s["path"] for s in sibs]):
+                        allow_ff = False
+                res = autoscene.discover_for_title(self, tid, force=False, allow_ffmpeg=allow_ff)
+                self.autoscene_status["done"] += 1
+                if res.get("ok"):
+                    self.autoscene_status["error"] = None
+                if res.get("method") == "gemini":
+                    time.sleep(5.0)
+            except (autoscene.AuthError, autoscene.ModelError) as e:
+                self.autoscene_status["error"] = str(e)
+                with self._scene_cv:
+                    self._scene_queue.clear()
+                    self.autoscene_status["pending"] = 0
+            except autoscene.RateLimitError as e:
+                self.autoscene_status["error"] = str(e)
+                with self._scene_cv:
+                    self._scene_queue.insert(0, tid)
+                    self.autoscene_status["pending"] = len(self._scene_queue)
+                time.sleep(65.0)
+            except Exception as e:
+                self.autoscene_status["error"] = str(e)[:200]
+                self.store.record_scene_attempt(tid, "error", method="auto", error=str(e)[:200])
 
     def _show_siblings(self, t, r):
         folder = os.path.dirname(r["path"])

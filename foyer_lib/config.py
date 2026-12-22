@@ -40,6 +40,12 @@ DEFAULTS = {
     # Optional: a seekthumbs store; scene pictures come from it when it has the film, instead of reading the file.
     "seekthumbs_store": "",
     "seekthumbs_library": "",            # the library that store was built from (default: the main library)
+    # Hybrid auto-scene engine: built-in TMDB scene book + optional Gemini Vision auto-placer.
+    "auto_scenes": "no",
+    "gemini_key": "",                    # or set GEMINI_API_KEY / GOOGLE_API_KEY
+    "gemini_key_from": "",               # optional path to an ini ([gemini] api_key) or plain key file
+    "gemini_model": "gemini-flash-lite-latest",
+    "scenebook": "",                     # optional extra scene-book JSON merged over foyer_lib/scenebook.json
 }
 
 
@@ -52,13 +58,35 @@ def _key_from_ini(path):
         return ""
 
 
+def _gemini_key_from_file(path):
+    if not path:
+        return ""
+    p = os.path.expanduser(path)
+    if not os.path.isfile(p):
+        return ""
+    cp = configparser.ConfigParser(interpolation=None)
+    try:
+        cp.read(p)
+        k = cp.get("gemini", "api_key", fallback="").strip()
+        if k:
+            return k
+    except configparser.Error:
+        pass
+    try:
+        with open(p) as f:
+            line = f.readline().strip()
+        return "" if ("[" in line or "=" in line or " " in line) else line
+    except OSError:
+        return ""
+
+
 def load():
     cp = configparser.ConfigParser(interpolation=None)
     cp.read(CONFIG)
     s = dict(DEFAULTS)
     if cp.has_section("foyer"):
         s.update({k: v.strip() for k, v in cp.items("foyer")})
-    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library"):
+    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library", "gemini_key_from", "scenebook"):
         s[k] = os.path.expanduser(s[k])
     if s["ffprobe"]:
         from . import probe
@@ -72,10 +100,12 @@ def load():
     s["intro_titles"] = [(t.strip(), v.strip()) for t, v in cp.items("intros")] if cp.has_section("intros") else []
     s["port"] = int(s["port"])
     s["min_film_mb"] = float(s["min_film_mb"])
-    for k in ("prefer_original_audio", "prefer_imax", "probe"):
+    for k in ("prefer_original_audio", "prefer_imax", "probe", "auto_scenes"):
         s[k] = str(s[k]).lower() in ("yes", "true", "1", "on")
     if not s["tmdb_key"]:
         s["tmdb_key"] = os.environ.get("TMDB_KEY") or _key_from_ini(s["tmdb_key_from"])
+    if not s["gemini_key"]:
+        s["gemini_key"] = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or _gemini_key_from_file(s["gemini_key_from"])
     s["ipc_socket"] = s["ipc_socket"] or os.environ.get("THEATER_MPV_SOCK") or \
         os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "theater-mpv.sock")
     os.makedirs(s["data_dir"], exist_ok=True)

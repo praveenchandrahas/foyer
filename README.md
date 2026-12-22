@@ -84,24 +84,29 @@ Each title page says why the top version won (for example "Original audio: DTS-H
 A scene is a named moment inside a full film or an episode, for example "the sandstorm" at 1:34:10. Its card shows the actual frame, and play starts right there, in the version it was set on, with the film's chosen audio track. You can add scenes:
 - **while watching:** press `M` in mpv (add `M script-message foyer-mark` to the player's `input.conf`), then rename the scene on the title page;
 - **on a title page:** with a name and a time, or from the file's chapter list;
+- **automatically:** click **✦ Auto-find scenes** on a title page, or **Find scenes for new films** in Settings (`foyer scenes` does the same from a terminal). With `auto_scenes = yes` in `foyer.ini`, new titles are queued by themselves after each scan. Two sources are tried in turn:
+  1. **The built-in scene book** (`foyer_lib/scenebook.json`): famous moments in 38 films and two series, keyed by TMDB id. A film's times are used as they are when your version runs within 30 s of the book's, and scaled when it's within 8 % (another cut); a bigger difference is treated as a different cut and skipped. Add your own with `scenebook = /path/to/extra.json`.
+  2. **Gemini Vision (optional, off without a key).** Set `gemini_key` (or `GEMINI_API_KEY`, or `gemini_key_from` pointing at a file). Gemini suggests a film's showpiece scenes with a rough time window, then Foyer shows it frames from that window, taken from seekthumbs when it has the film and read from the file only when it doesn't, and it picks where the scene starts. Only medium- and high-confidence answers are kept. Scenes it places are labelled "Gemini Vision", so you can tell them from the scene book's.
+
+  **What it sends to Google:** the film's title, year, runtime, genres, synopsis and chapter names, and for each scene 8 to 20 small frames from your copy (seekthumbs thumbnails, or 320-pixel-wide grabs). Nothing is sent without a key. The free tier's limits stop it for a while when they're reached (it waits and retries). Times from either source can be off by a little; press `M` at the right moment to correct one.
 - **with the contact-sheet tool:** `python3 -m foyer_lib.scenefind sheet FILE START END STEP out.jpg` grabs frames across a time window into one labelled image, which makes a scene quick to place by eye.
 
 ## Your data
 
 - **Settings:** `~/.config/foyer/foyer.ini`.
-- **State:** `~/.local/share/foyer/` holds watch history, My List, pins, match fixes, scenes and the TMDB and track caches.
+- **State:** `~/.local/share/foyer/` holds watch history, My List, pins, match fixes, scenes (and which titles were already searched for them) and the TMDB and track caches.
 - **Images:** `~/.cache/foyer/` holds posters, backdrops and frame grabs.
 
 Watch history is shared with [mpv-shelf](https://github.com/praveenchandrahas/mpv-shelf) when it's installed: the newest position wins, so Continue Watching agrees with the player's own shelf.
 
 ## Security
 
-By default the server listens on 127.0.0.1 only. It refuses requests whose Host header isn't a local address on its port, which stops DNS-rebinding pages from reaching it. Every request that changes something needs an `X-Foyer: 1` header, which a cross-site form can't send. Images are served only from Foyer's own cache, under fixed names. If you set `bind` to a network address, anyone on that network can browse and start playback, and nothing asks for a password.
+By default the server listens on 127.0.0.1 only. It refuses requests whose Host header isn't a local address on its port, which stops DNS-rebinding pages from reaching it. Every request that changes something needs an `X-Foyer: 1` header, which a cross-site form can't send. Images are served only from Foyer's own cache, under fixed names. The Gemini key is sent only to Google's API, in a header, and is blanked out of any error message Foyer shows. If you set `bind` to a network address, anyone on that network can browse and start playback, and nothing asks for a password.
 
 ## Status
 
-Written with an AI assistant (Claude, Anthropic) and used by the author on one machine (Ubuntu 24.04, Chrome, a library of a few thousand files on a debrid mount). The parts that decide what a file is and which track plays have small unit tests (`python3 -m unittest discover -s tests`). The rest was checked by hand in the browser. Nobody else has run it yet, and it hasn't been tried on Windows or macOS.
+Written with an AI assistant (Claude, Anthropic) and used by the author on one machine (Ubuntu 24.04, Chrome, a library of a few thousand files on a debrid mount). The parts that decide what a file is, which track plays and how scenes are matched and placed have unit tests (`bash tests/run.sh`; the Gemini calls are faked), and `tests/smoke.sh` runs the whole catalogue on a made-up library, as CI does on every push. The rest was checked by hand in the browser. Automatic scenes ran on the author's library with Gemini's free tier; how often its placements are right hasn't been measured. Nobody else has run it yet, and it hasn't been tried on Windows or macOS.
 
-Film and series details and images come from [TMDB](https://www.themoviedb.org/). This product uses the TMDB API but is not endorsed or certified by TMDB.
+Film and series details and images come from [TMDB](https://www.themoviedb.org/). This product uses the TMDB API but is not endorsed or certified by TMDB. Optional scene placement uses Google's Gemini API, under Google's terms, with your own key.
 
 Licensed under the Apache License 2.0. Part of the [software-defined home theatre](https://github.com/praveenchandrahas/Software-Defined-Home-Theatre) project.

@@ -12,7 +12,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import tmdb
+from . import autoscene, tmdb
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 
@@ -87,7 +87,7 @@ def make_handler(cat):
                 if p == "/api/status":
                     return self.send_json({"version": cat.version, "meta": cat.meta_status, "probe": cat.prober.status(),
                                            "scan": cat.scan_status, "now": cat.player.now, "tmdb": cat.tmdb.ok(),
-                                           "settings": cat.store.s["settings"]})
+                                           "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status})
                 if p == "/api/now":
                     return self.send_json(cat.player.now)
                 m = re.fullmatch(r"/api/title/([0-9a-f]{12})", p)
@@ -148,6 +148,18 @@ def make_handler(cat):
                         cat.assemble()
                         return self.send_json({"ok": True})
                     return self.send_json({"ok": cat.rematch(b["id"], b.get("kind", "movie"), b.get("tmdb_id"))})
+                if p == "/api/scene/auto":
+                    if b.get("all"):
+                        n = cat.queue_all_autoscenes()
+                        return self.send_json({"ok": True, "queued": n, "status": cat.autoscene_status})
+                    try:
+                        return self.send_json(cat.find_scenes(b["id"], force=True))
+                    except (autoscene.AuthError, autoscene.ModelError) as e:
+                        return self.send_json({"ok": False, "error": str(e)}, 400)
+                    except autoscene.RateLimitError as e:
+                        return self.send_json({"ok": False, "error": str(e)}, 429)
+                    except autoscene.ApiError as e:
+                        return self.send_json({"ok": False, "error": str(e)}, 502)
                 if p == "/api/scene":
                     a = b.get("action", "add")
                     if a == "add":

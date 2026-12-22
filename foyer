@@ -7,6 +7,7 @@
   foyer service    keep it running: start at login, restart if it stops (`foyer service off` undoes it)
   foyer serve      run the server in this terminal
   foyer scan       scan the library once and print what was found
+  foyer scenes     queue new titles for automatic scene discovery
 """
 import json
 import os
@@ -120,6 +121,25 @@ def main(argv):
         for i in cat["items"]:
             kinds[i["kind"]] = kinds.get(i["kind"], 0) + 1
         print(f"{sum(kinds.values())} titles in {time.time() - t:.1f}s: " + ", ".join(f"{v} {k}" for k, v in sorted(kinds.items())))
+    elif cmd == "scenes":
+        if not up(cfg):
+            print("Foyer is not running. Start it with: foyer start", file=sys.stderr)
+            return 1
+        req = urllib.request.Request(
+            url(cfg) + "api/scene/auto",
+            data=json.dumps({"all": True}).encode(),
+            headers={"Content-Type": "application/json", "X-Foyer": "1"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                res = json.load(r)
+        except OSError as e:
+            print(f"Couldn't queue auto-scenes: {e}", file=sys.stderr)
+            return 1
+        st = res.get("status") or {}
+        mode = "scene book + Gemini Vision" if st.get("gemini") else "scene book only (set gemini_key in foyer.ini for Vision)"
+        print(f"Queued {res.get('queued', 0)} title(s) for auto-scenes [{mode}]")
     elif cmd in ("start", "restart", "stop"):
         if service_installed():
             systemctl(cmd, UNIT)

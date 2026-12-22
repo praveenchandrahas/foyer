@@ -27,6 +27,12 @@ ffprobe =
 # so the film itself isn't read. seekthumbs_library is the library it was built from, if not the main one.
 seekthumbs_store =
 seekthumbs_library =
+# Hybrid auto-scene engine: built-in TMDB scene book + optional Gemini Vision auto-placer.
+# auto_scenes = yes
+# gemini_key =
+# gemini_key_from =
+# gemini_model = gemini-flash-lite-latest
+# scenebook =
 # How the best version is chosen.
 prefer_original_audio = yes
 prefer_imax = yes

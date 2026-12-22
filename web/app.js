@@ -639,7 +639,10 @@ async function vTitle(r) {
   let html = `<div class="detail-hero"><div class="bg" style="background-image:url('${esc(bg)}')"></div>
     <div class="detail-body">${poster ? `<div class="detail-poster"><img src="${esc(poster)}" alt=""></div>` : ""}${info}</div></div>`;
   if (d.seasons && d.scenes?.length) html += `<div class="section" id="scenes"><h2>Scenes<span class="why">the episodes' showpiece moments — play starts right there</span></h2>
-    <div class="rail-wrap"><div class="rail" style="padding-left:0">${d.scenes.map((x) => sceneCard(x, { edit: true, film: false })).join("")}</div></div></div>`;
+    <div class="rail-wrap"><div class="rail" style="padding-left:0">${d.scenes.map((x) => sceneCard(x, { edit: true, film: false })).join("")}</div></div>
+    <div class="btns" style="margin-top:12px"><button class="btn small ghost" data-scene-auto="${d.summary.id}">✦ Auto-find scenes</button></div></div>`;
+  else if (d.seasons) html += `<div class="section" id="scenes"><h2>Scenes<span class="why">check the built-in scene book for this series</span></h2>
+    <div class="btns"><button class="btn small ghost" data-scene-auto="${d.summary.id}">✦ Auto-find scenes</button></div></div>`;
   if (d.seasons) html += seasonsHtml(d, r.q.s);
   if (["film", "concert"].includes(d.kind) && rels.some((x) => !x.disc)) html += scenesHtml(d, best && !best.disc ? best : rels.find((x) => !x.disc));
   if (d.clips?.length) html += `<div class="section"><h2>Reference clips<span class="why">from your Movie-Demos</span></h2><div class="rail-wrap"><div class="rail" style="padding-left:0">${d.clips.map((c) => wideCard(c, { sub: c.fmt })).join("")}</div></div></div>`;
@@ -657,6 +660,7 @@ function scenesHtml(d, base) {
   return `<div class="section" id="scenes"><h2>Scenes<span class="why">${list.length ? "jump straight to the moment" : "mark the moments you show off — Dune's sandworm, a race, a battle"}</span></h2>
     ${list.length ? `<div class="grid wide" style="margin-bottom:16px">${list.map((x) => sceneCard(x, { edit: true, film: false })).join("")}</div>` : ""}
     <div class="btns"><button class="btn small" data-scene-add="${d.summary.id}" data-rel="${base.id}">＋ Add a scene</button>
+      <button class="btn small ghost" data-scene-auto="${d.summary.id}">✦ Auto-find scenes</button>
       <button class="btn small ghost" data-chapters="${base.id}" data-tid="${d.summary.id}">Chapters in this version</button></div>
     <div id="chapters"></div>
     <p style="color:var(--dim);font-size:13px;margin-top:12px">While watching, press <b style="color:var(--muted)">M</b> in the player to mark the moment; it lands here as “Scene at …” for you to rename.</p></div>`;
@@ -830,16 +834,24 @@ async function settings() {
       <span>Last scan</span><b>${st.scan?.at ? new Date(st.scan.at * 1000).toLocaleString() : "—"}${st.scan?.running ? " (scanning…)" : ""}</b>
       <span>Film details</span><b>${st.meta?.pending ? `${st.meta.pending} still to fetch` : "up to date"}${st.meta?.error ? ` · ${esc(st.meta.error)}` : ""}</b>
       <span>Track reading</span><b>${st.probe ? `${st.probe.known} read, ${st.probe.queued + st.probe.active} to go` : "—"}</b>
+      <span>Auto scenes</span><b>${st.scenes_auto ? `${st.scenes_auto.enabled ? "on" : "off"} · ${st.scenes_auto.gemini ? "scene book + Gemini" : "scene book only"}${st.scenes_auto.pending ? ` · ${st.scenes_auto.pending} queued` : ""}${st.scenes_auto.running ? ` (${esc(st.scenes_auto.running)})` : ""}${st.scenes_auto.error ? ` · ${esc(st.scenes_auto.error)}` : ""}` : "—"}</b>
     </div>
-    <div style="margin-top:20px;display:flex;gap:8px"><button class="btn small gold" id="rescan">Scan for new files now</button><button class="btn small ghost" id="sclose">Close</button></div>
+    <div style="margin-top:20px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small gold" id="rescan">Scan for new files now</button><button class="btn small ghost" id="auto-scenes-all">Find scenes for new films</button><button class="btn small ghost" id="sclose">Close</button></div>
     <p style="margin-top:18px;font-size:12.5px">Foyer scans by itself every 15 minutes. Versions are ranked: your pick, then playable, then the original sound in the film's language, then picture. Settings file: ~/.config/foyer/foyer.ini</p>`);
   $("#sclose").onclick = closeModal;
   $("#rescan").onclick = async () => { await api("/api/rescan", {}); toast("Scanning…"); closeModal(); };
+  $("#auto-scenes-all").onclick = async () => {
+    try {
+      const r = await api("/api/scene/auto", { all: true });
+      toast(r.queued ? `Queued ${r.queued} title${r.queued === 1 ? "" : "s"} for auto-scenes` : "No new titles need auto-scenes");
+      closeModal();
+    } catch (e) { toast("Couldn't queue: " + e.message); }
+  };
 }
 
 // one listener for every click
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("#np-mark,[data-scene-add],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
+  const t = e.target.closest("#np-mark,[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
   if (!t) return;
   if (t.matches(".np button[data-a]")) { e.preventDefault(); await api("/api/control", { action: t.dataset.a, value: t.dataset.v }).catch(() => {}); setTimeout(pollNow, 300); return; }
   if (t.dataset.play) { e.preventDefault(); e.stopPropagation(); play(t.dataset.play, t.dataset.args ? JSON.parse(t.dataset.args) : {}); return; }
@@ -851,6 +863,19 @@ document.addEventListener("click", async (e) => {
     toast(t.dataset.rel ? "This version is now the default" : "Back to the automatic choice"); }); return; }
   if (t.dataset.fix) { fixMatch(t.dataset.fix); return; }
   if (t.dataset.sceneAdd) { sceneModal(t.dataset.sceneAdd, null, t.dataset.rel); return; }
+  if (t.dataset.sceneAuto) {
+    const id = t.dataset.sceneAuto, prev = t.textContent;
+    t.disabled = true; t.textContent = "Finding scenes…";
+    try {
+      const res = await api("/api/scene/auto", { id });
+      await loadLibrary(); S.detailCache.clear(); render(true);
+      toast(res.message || (res.added?.length ? `Added ${res.added.length} scene${res.added.length === 1 ? "" : "s"}` : "No new scenes found"));
+    } catch (err) {
+      t.disabled = false; t.textContent = prev;
+      toast("Auto-find failed: " + err.message);
+    }
+    return;
+  }
   if (t.dataset.scene) { e.preventDefault(); e.stopPropagation(); const x = S.scenes.find((y) => y.sid === t.dataset.scene); if (x) sceneModal(t.dataset.tid, x); return; }
   if (t.dataset.chapters) { showChapters(t.dataset.chapters, t.dataset.tid, t); return; }
   if (t.dataset.chapSave) { const pos = +t.dataset.pos; const h = fmtTime(pos);

@@ -1,0 +1,337 @@
+"""Unit tests for the Hybrid Auto-Scene engine (scenebook + seekthumbs + mocked Gemini Vision)."""
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from foyer_lib import autoscene, server, store  # noqa: E402
+
+
+class _FakeResp:
+    def __init__(self, payload):
+        self._data = json.dumps(payload).encode("utf-8")
+
+    def read(self):
+        return self._data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class _FakeProber:
+    def __init__(self, durs):
+        self._durs = durs
+
+    def get(self, rel):
+        d = self._durs.get(rel["id"])
+        return {"dur": d} if d else None
+
+
+class _FakeCat:
+    def __init__(self, tmpdir, titles, durs=None, gemini_key="", store_dir="", store_lib=""):
+        self.cfg = {
+            "library": store_lib or str(tmpdir),
+            "data_dir": str(tmpdir),
+            "cache_dir": str(tmpdir),
+            "shelf_history": str(tmpdir / "shelf.json"),
+            "seekthumbs_store": store_dir,
+            "seekthumbs_library": store_lib,
+            "gemini_key": gemini_key,
+            "gemini_model": "gemini-flash-lite-latest",
+            "scenebook": "",
+            "auto_scenes": False,
+            "bind": "127.0.0.1",
+            "port": 0,
+        }
+        self.store = store.Store(self.cfg)
+        self.titles = titles
+        self.prober = _FakeProber(durs or {})
+        self.assembled = 0
+        self.autoscene_status = {"enabled": False, "gemini": bool(gemini_key), "pending": 0, "done": 0, "running": None, "error": None}
+        self.meta_status = {}
+        self.scan_status = {}
+        self.version = 1
+        self.player = mock.Mock(now={"playing": False})
+        self.tmdb = mock.Mock(ok=lambda: False)
+
+    def chapters(self, rid):
+        return [{"n": 1, "pos": 0, "name": "Opening"}, {"n": 2, "pos": 3600, "name": "Sandstorm"}]
+
+    def assemble(self):
+        self.assembled += 1
+
+
+class SceneBookTests(unittest.TestCase):
+    def test_builtin_scenebook_loads_and_matches(self):
+        book = autoscene.load_scenebook()
+        self.assertIn("movie:157336", book)   # Interstellar
+        self.assertIn("tv:1399", book)        # Game of Thrones
+        self.assertGreaterEqual(len(book), 30)
+
+        rel = {"id": "r1", "path": "/lib/Interstellar.mkv", "dur": 10144.0, "is3d": False, "disc": False}
+        rec = {"id": "t1", "kind": "film", "meta": {"tmdb_id": 157336, "title": "Interstellar"}, "releases": [rel]}
+
+        # Exact duration match
+        m_exact = autoscene.match_scenebook(book, rec, rel=rel, dur=10144.0)
+        self.assertTrue(m_exact)
+        self.assertFalse(m_exact[0]["needs_refine"])
+        self.assertEqual(m_exact[0]["pos"], book["movie:157336"]["scenes"][0]["pos"])
+
+        # Slightly different cut (~4%): scaled and marked needs_refine
+        scaled_dur = round(10144.0 * 1.04)
+        m_scaled = autoscene.match_scenebook(book, rec, rel=rel, dur=scaled_dur)
+        self.assertTrue(m_scaled)
+        self.assertTrue(m_scaled[0]["needs_refine"])
+        self.assertAlmostEqual(m_scaled[0]["pos"], round(book["movie:157336"]["scenes"][0]["pos"] * scaled_dur / 10144.0, 1), places=1)
+
+        # Wildly different cut (>8%): rejected
+        self.assertIsNone(autoscene.match_scenebook(book, rec, rel=rel, dur=10144.0 * 1.25))
+
+    def test_tv_scenebook_match(self):
+        book = autoscene.load_scenebook()
+        rec = {
+            "id": "got",
+            "kind": "show",
+            "meta": {"tmdb_id": 1399, "title": "Game of Thrones"},
+            "seasons": {
+                "5": {
+                    "8": [{"id": "ep58", "path": "/lib/GoT.S05E08.mkv", "dur": 3600, "is3d": False, "disc": False}],
+                }
+            },
+        }
+        m = autoscene.match_scenebook(book, rec)
+        self.assertTrue(m)
+        self.assertTrue(all(x["season"] == 5 and x["episode"] == 8 and x["release"] == "ep58" for x in m))
+
+
+class ExtractFramesTests(unittest.TestCase):
+    def test_reads_from_seekthumbs_without_ffmpeg(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            store_dir, lib_dir = tmp / "store", tmp / "lib"
+            rel_path = "Test.2024/Test.2024.mkv"
+            full = lib_dir / rel_path
+            full.parent.mkdir(parents=True)
+            full.write_bytes(b"fake")
+            entry = store_dir / (rel_path + ".seekthumbs")
+            entry.mkdir(parents=True)
+            jpgs = [b"\xff\xd8frame0", b"\xff\xd8frame1", b"\xff\xd8frame2"]
+            (entry / "thumbs.pack").write_bytes(b"".join(jpgs))
+            offs = [0, len(jpgs[0]), len(jpgs[0]) + len(jpgs[1])]
+            (entry / "index.json").write_text(json.dumps({
+                "v": 1, "interval": 10, "count": 3, "offsets": offs, "lengths": [len(j) for j in jpgs], "made": "m1",
+            }))
+            with mock.patch("foyer_lib.autoscene.scenefind.grab") as grab_mock:
+                frames = autoscene.extract_frames(str(full), [0, 12, 21], str(store_dir), str(lib_dir))
+                grab_mock.assert_not_called()
+            self.assertEqual([t for t, _ in frames], [0.0, 12.0, 21.0])
+            self.assertEqual([d for _, d in frames], jpgs)
+
+    def test_deferred_without_ffmpeg_when_seekthumbs_missing(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            store_dir, lib_dir = tmp / "store", tmp / "lib"
+            store_dir.mkdir()
+            lib_dir.mkdir()
+            full = lib_dir / "NoThumb.2025.mkv"
+            full.write_bytes(b"fake")
+            rel = {"id": "r1", "path": str(full), "dur": 5400, "is3d": False, "disc": False, "chips": []}
+            trec = {
+                "id": "nt1", "kind": "film", "title": "NoThumb",
+                "meta": {"tmdb_id": 888888888, "title": "NoThumb", "year": 2025},
+                "releases": [rel], "clips": [],
+            }
+            cat = _FakeCat(tmp, {"nt1": trec}, durs={"r1": 5400}, gemini_key="k",
+                           store_dir=str(store_dir), store_lib=str(lib_dir))
+            with mock.patch("foyer_lib.autoscene.scenefind.grab") as grab_mock:
+                res = autoscene.discover_for_title(cat, "nt1", force=False, allow_ffmpeg=False)
+                grab_mock.assert_not_called()
+            self.assertEqual(res["method"], "deferred")
+            self.assertNotIn("nt1", cat.store.s["scene_attempts"])
+
+
+class GeminiAutoSceneTests(unittest.TestCase):
+    def _make_mock_store(self, tmp):
+        store_dir, lib_dir = tmp / "store", tmp / "lib"
+        rel_path = "Demo.2025/Demo.2025.mkv"
+        full = lib_dir / rel_path
+        full.parent.mkdir(parents=True)
+        full.write_bytes(b"fake")
+        entry = store_dir / (rel_path + ".seekthumbs")
+        entry.mkdir(parents=True)
+        jpg = b"\xff\xd8testjpeg"
+        count = 100
+        (entry / "thumbs.pack").write_bytes(jpg * count)
+        (entry / "index.json").write_text(json.dumps({
+            "v": 1, "interval": 60, "count": count,
+            "offsets": [i * len(jpg) for i in range(count)],
+            "lengths": [len(jpg)] * count, "made": "m1",
+        }))
+        return str(store_dir), str(lib_dir), str(full)
+
+    def test_discover_with_gemini_two_pass_and_filters(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            store_dir, lib_dir, full = self._make_mock_store(tmp)
+            rel = {"id": "r1", "path": full, "dur": 6000, "is3d": False, "disc": False, "chips": []}
+            trec = {
+                "id": "film1",
+                "kind": "film",
+                "title": "Unlisted Film",
+                "meta": {"tmdb_id": 999999999, "title": "Unlisted Film", "year": 2025, "overview": "A space storm.", "genres": ["Sci-Fi"]},
+                "releases": [rel],
+                "clips": [],
+            }
+            cat = _FakeCat(tmp, {"film1": trec}, durs={"r1": 6000}, gemini_key="secret-test-key",
+                           store_dir=store_dir, store_lib=lib_dir)
+
+            # Pre-seed an existing scene near 1000s to test dedupe
+            cat.store.add_scene("film1", "Existing", 1010.0, "r1", source="you", dur=6000)
+
+            responses = [
+                # Stage 1: propose 3 scenes (1 dup near 1000, 1 valid high-conf, 1 low-conf filtered)
+                {"candidates": [{"content": {"parts": [{"text": json.dumps({"scenes": [
+                    {"name": "Duplicate Moment", "visual_cue": "flare", "start_s": 900, "end_s": 1100},
+                    {"name": "Storm Breach", "visual_cue": "red lightning", "start_s": 3000, "end_s": 3900},
+                    {"name": "Uncertain Shot", "visual_cue": "blur", "start_s": 4200, "end_s": 4600},
+                ]})}]}}]},
+                # Stage 2 Pass A for Duplicate Moment -> 1000s (clamped 900s window triggers Pass B)
+                {"candidates": [{"content": {"parts": [{"text": json.dumps({"found": True, "pos_s": 1000, "confidence": "high", "reason": "ok"})}]}}]},
+                # Stage 2 Pass B for Duplicate Moment -> 1000s (deduped against Existing @ 1010s)
+                {"candidates": [{"content": {"parts": [{"text": json.dumps({"found": True, "pos_s": 1000, "confidence": "high", "reason": "ok"})}]}}]},
+                # Stage 2 Pass A for Storm Breach -> 3400s (step=100s > 25s triggers Pass B)
+                {"candidates": [{"content": {"parts": [{"text": json.dumps({"found": True, "pos_s": 3400, "confidence": "medium", "reason": "rough"})}]}}]},
+                # Stage 2 Pass B for Storm Breach -> refined 3385s
+                {"candidates": [{"content": {"parts": [{"text": json.dumps({"found": True, "pos_s": 3385, "confidence": "high", "reason": "exact"})}]}}]},
+                # Stage 2 Pass A for Uncertain Shot -> low confidence, skipped
+                {"candidates": [{"content": {"parts": [{"text": json.dumps({"found": False, "pos_s": 4400, "confidence": "low", "reason": "no match"})}]}}]},
+            ]
+            seen_headers = []
+
+            def fake_urlopen(req, timeout=60):
+                seen_headers.append(req.get_header("X-goog-api-key"))
+                return _FakeResp(responses.pop(0))
+
+            with mock.patch("foyer_lib.autoscene.urllib.request.urlopen", side_effect=fake_urlopen):
+                res = autoscene.discover_for_title(cat, "film1", force=True)
+
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["method"], "gemini")
+            self.assertEqual(len(res["added"]), 1)
+            self.assertEqual(res["added"][0]["name"], "Storm Breach")
+            self.assertEqual(res["added"][0]["pos"], 3385.0)
+            self.assertEqual(cat.assembled, 1)
+            self.assertTrue(all(h == "secret-test-key" for h in seen_headers))
+            saved = cat.store.s["scenes"]["film1"]
+            self.assertEqual(len(saved), 2)
+            self.assertTrue(any(x["source"] == "Gemini Vision" and x["name"] == "Storm Breach" for x in saved))
+            self.assertEqual(cat.store.s["scene_attempts"]["film1"]["status"], "ok")
+
+    def test_auth_and_rate_limit_errors_redact_key(self):
+        client = autoscene.GeminiClient("super-secret-xyz", "gemini-flash-lite-latest")
+
+        def make_http_err(code, msg):
+            return urllib.error.HTTPError("https://example.invalid", code, "err", {}, io.BytesIO(json.dumps({"error": {"message": msg}}).encode()))
+
+        with mock.patch("foyer_lib.autoscene.urllib.request.urlopen", side_effect=make_http_err(401, "bad key super-secret-xyz")):
+            with self.assertRaises(autoscene.AuthError) as ctx:
+                client.propose_scenes("Test", 2024, 5400)
+            self.assertNotIn("super-secret-xyz", str(ctx.exception))
+
+        with mock.patch("foyer_lib.autoscene.urllib.request.urlopen", side_effect=make_http_err(404, "missing model super-secret-xyz")):
+            with self.assertRaises(autoscene.ModelError) as ctx:
+                client.propose_scenes("Test", 2024, 5400)
+            self.assertNotIn("super-secret-xyz", str(ctx.exception))
+
+        with mock.patch("foyer_lib.autoscene.urllib.request.urlopen", side_effect=make_http_err(429, "quota super-secret-xyz")):
+            with self.assertRaises(autoscene.RateLimitError) as ctx:
+                client.propose_scenes("Test", 2024, 5400)
+            self.assertNotIn("super-secret-xyz", str(ctx.exception))
+
+    def test_retries_transient_503(self):
+        client = autoscene.GeminiClient("secret-key", "gemini-flash-lite-latest")
+        err_503 = urllib.error.HTTPError(
+            "https://example.invalid", 503, "unavailable", {},
+            io.BytesIO(json.dumps({"error": {"message": "high demand"}}).encode()),
+        )
+        ok_resp = _FakeResp({"candidates": [{"content": {"parts": [{"text": json.dumps({"scenes": []})}]}}]})
+        with mock.patch("foyer_lib.autoscene.time.sleep") as sleep_mock, \
+             mock.patch("foyer_lib.autoscene.urllib.request.urlopen", side_effect=[err_503, ok_resp]) as open_mock:
+            res = client.propose_scenes("Test", 2024, 5400)
+        self.assertEqual(res, [])
+        self.assertEqual(open_mock.call_count, 2)
+        sleep_mock.assert_called_once_with(2.0)
+
+    def test_epic_prompt_scales_and_avoids_existing_scenes(self):
+        client = autoscene.GeminiClient("secret-key", "gemini-flash-lite-latest")
+        seen_prompts = []
+        raw_scenes = [{"name": f"Epic {i}", "visual_cue": "battle", "start_s": 600 + i * 1500, "end_s": 1600 + i * 1500} for i in range(8)]
+
+        def fake_open(req, timeout=60):
+            payload = json.loads(req.data.decode("utf-8"))
+            seen_prompts.append(payload["contents"][0]["parts"][0]["text"])
+            return _FakeResp({"candidates": [{"content": {"parts": [{"text": json.dumps({"scenes": raw_scenes})}]}}]})
+
+        with mock.patch("foyer_lib.autoscene.urllib.request.urlopen", side_effect=fake_open):
+            out = client.propose_scenes(
+                "LOTR Epic", 2002, 14138,
+                existing_scenes=[{"name": "Helm's Deep", "pos": 10110}],
+            )
+        self.assertEqual(len(out), 8)
+        self.assertIn("6 to 8", seen_prompts[0])
+        self.assertIn("Helm's Deep", seen_prompts[0])
+        self.assertIn("DO NOT repeat", seen_prompts[0])
+
+    def test_retries_transient_timeout(self):
+        client = autoscene.GeminiClient("secret-key", "gemini-flash-lite-latest")
+        ok_resp = _FakeResp({"candidates": [{"content": {"parts": [{"text": json.dumps({"scenes": []})}]}}]})
+        with mock.patch("foyer_lib.autoscene.time.sleep") as sleep_mock, \
+             mock.patch("foyer_lib.autoscene.urllib.request.urlopen", side_effect=[TimeoutError("read timed out"), ok_resp]) as open_mock:
+            res = client.propose_scenes("Test", 2024, 5400)
+        self.assertEqual(res, [])
+        self.assertEqual(open_mock.call_count, 2)
+        sleep_mock.assert_called_once_with(2.0)
+
+
+class ServerGuardTests(unittest.TestCase):
+    def test_scene_auto_requires_x_foyer_header(self):
+        with tempfile.TemporaryDirectory() as td:
+            cat = _FakeCat(Path(td), {})
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(cat))
+            port = srv.server_address[1]
+            cat.cfg["port"] = port
+            srv.RequestHandlerClass = server.make_handler(cat)
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/scene/auto",
+                    data=json.dumps({"all": True}).encode(),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req, timeout=5)
+                try:
+                    self.assertEqual(ctx.exception.code, 403)
+                finally:
+                    ctx.exception.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

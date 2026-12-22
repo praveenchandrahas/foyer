@@ -23,7 +23,7 @@ class Store:
                 self.s = json.load(f)
         except (OSError, ValueError):
             self.s = {}
-        for k in ("watchlist", "pins", "match", "history", "settings", "scenes"):
+        for k in ("watchlist", "pins", "match", "history", "settings", "scenes", "scene_attempts"):
             self.s.setdefault(k, {})
         self.s["settings"].setdefault("intro", "")
         self.changed = 0
@@ -117,7 +117,7 @@ class Store:
 
     # ------------------------------------------------------------ scenes: named jump points inside a film
     def add_scene(self, tid, name, pos, release, season=None, episode=None, source=None, dur=None):
-        """A named moment. For a series it belongs to one episode; `source` says who placed it ("you", "scene book"),
+        """A named moment. For a series it belongs to one episode; `source` says who placed it ("you", "scene book", "Gemini Vision"),
         `dur` is the length of the version it was placed on, so another version of the same length can reuse the time."""
         with self.lock:
             sid = hashlib.sha1(f"{tid}|{name}|{pos}|{time.time()}".encode()).hexdigest()[:10]
@@ -150,6 +150,26 @@ class Store:
             lst.sort(key=lambda x: (x.get("season", 0), x.get("episode", 0), x["pos"]))
             if not lst:
                 self.s["scenes"].pop(tid, None)
+            self.save()
+
+    def has_scene_near(self, tid, pos, season=None, episode=None, tol=45.0):
+        with self.lock:
+            for x in self.s["scenes"].get(tid, []):
+                if season is not None and (x.get("season") != int(season) or x.get("episode") != int(episode)):
+                    continue
+                if abs(float(x.get("pos", 0)) - float(pos)) <= tol:
+                    return True
+            return False
+
+    def record_scene_attempt(self, tid, status, method="", count=0, error=None):
+        with self.lock:
+            self.s["scene_attempts"][tid] = {
+                "at": int(time.time()),
+                "status": status,
+                "method": method,
+                "n": int(count),
+                "error": error,
+            }
             self.save()
 
     def set_setting(self, k, v):
