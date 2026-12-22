@@ -3,6 +3,7 @@
 Background workers fill in TMDB details and read tracks; the page asks for /api/library again when the version changes.
 """
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -15,6 +16,7 @@ from . import autoscene, fingerprint, names, probe, rank, scan, seekpack, store,
 from .player import Player
 
 INDIAN = {"te", "hi", "ta", "ml", "kn", "bn", "mr", "pa", "gu"}
+SCAN_FORMAT = 1                 # raise it when scan.build() changes what it returns
 OBJECT_CHIPS = ("Atmos", "DTS:X", "Auro-3D")
 
 
@@ -57,7 +59,8 @@ class Catalog:
         except (OSError, ValueError):
             self.meta = {}
         self.lock = threading.RLock()
-        self.version = 0
+        self.version = 0            # changes only when what the browser shows changes, and survives a restart
+        self.scan_path = os.path.join(cfg["cache_dir"], "scan.json")
         self.raw = {"items": []}
         self.titles = {}            # id -> assembled title (full)
         self.by_path = {}           # path -> {"id", "release", ...} for the player
@@ -93,6 +96,45 @@ class Catalog:
         threading.Thread(target=self._assembler, daemon=True).start()
 
     # ------------------------------------------------------------ scanning
+    def _scan_key(self):
+        """What a saved scan depends on besides the files: change any of it and the saved one is not used."""
+        c = self.cfg
+        try:
+            rules = os.path.getmtime(c["rules"]) if c["rules"] else None
+        except OSError:
+            rules = None
+        return json.loads(json.dumps([SCAN_FORMAT, c["library"], c["extra"], c["curated"], sorted(c["skip"]), c["rules"], rules,
+                                      c["intros"], c["intro_skip"], c["intro_tests"], c["intro_titles"]]))
+
+    def load_saved_scan(self):
+        """Show the last scan's catalogue straight away; the rescan that follows corrects it."""
+        try:
+            with open(self.scan_path, encoding="utf-8") as f:
+                saved = json.load(f)
+            if saved["key"] != self._scan_key():
+                return False
+            with self.lock:
+                self.raw = saved["raw"]
+            self.assemble()
+            return True
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            if not isinstance(e, FileNotFoundError):
+                print("foyer: saved scan not used:", repr(e))
+            with self.lock:
+                self.raw = {"items": []}
+            return False
+
+    def _save_scan(self, raw):
+        try:
+            if not os.listdir(self.cfg["library"]):          # the mount is down: keep the last good scan
+                return
+            tmp = self.scan_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"key": self._scan_key(), "raw": raw}, f, separators=(",", ":"))
+            os.replace(tmp, self.scan_path)
+        except OSError as e:
+            print("foyer: scan not saved:", repr(e))
+
     def rescan(self):
         if self.scan_status["running"]:
             return
@@ -104,6 +146,7 @@ class Catalog:
                 self.scan_status.update(at=int(time.time()), files=sum(len(i.get("releases") or []) +
                                         sum(len(r) for s in (i.get("seasons") or {}).values() for r in s.values()) for i in raw["items"]))
             self.assemble()
+            self._save_scan(raw)
             self._queue_meta()
             self._queue_probes()
         finally:
@@ -344,11 +387,17 @@ class Catalog:
                     titles[t["fid"]].setdefault("clips", []).append(t["id"])
             self.titles = titles
             self.by_path = by_path
-            self.version += 1
-            index = {"version": self.version, "generated": int(time.time()), "items": [self.summary(t, hist) for t in titles.values()],
+            index = {"items": [self.summary(t, hist) for t in titles.values()],
                      "settings": self.store.s["settings"], "scenes": self.scene_list(),
                      "labels": {"intros": self.cfg["intros_title"]}}
-            self.index_gz = gzip.compress(json.dumps(index, separators=(",", ":")).encode(), 6)
+            # title pages are cached against the version too, so it covers everything they are made from
+            state = {k: v for k, v in self.store.s.items() if k != "scene_attempts"}
+            seen = json.dumps([index, titles, probes, state], separators=(",", ":"), default=str)
+            version = hashlib.sha1(seen.encode()).hexdigest()[:16]
+            if version != self.version:
+                index = {"version": version, "generated": int(time.time()), **index}
+                self.index_gz = gzip.compress(json.dumps(index, separators=(",", ":")).encode(), 6)
+                self.version = version
         if self.cfg["auto_scenes"]:
             self._queue_autoscenes()
 

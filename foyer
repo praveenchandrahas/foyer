@@ -100,6 +100,7 @@ def main(argv):
     if cmd == "serve":
         from foyer_lib import catalog, server
         cat = catalog.Catalog(cfg)
+        cat.load_saved_scan()                 # the last catalogue at once, while the scan below runs
         threading.Thread(target=cat.rescan, daemon=True).start()
 
         def periodic():                       # new downloads appear without pressing anything

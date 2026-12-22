@@ -3,6 +3,7 @@
 Bound to 127.0.0.1 by default. Requests must name this host (no DNS-rebinding), and anything that changes state must be a
 POST with the X-Foyer header, which a page on another site cannot send without the browser asking first (and we never
 answer that question), so other websites cannot press play or edit your lists."""
+import gzip
 import json
 import mimetypes
 import os
@@ -37,7 +38,8 @@ def make_handler(cat):
         def send_bytes(self, code, body, ctype="application/json", extra=None):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(body)))
+            if code != 304:                        # a 304 has no body, and its length would describe the 200
+                self.send_header("Content-Length", str(len(body)))
             self.send_header("X-Content-Type-Options", "nosniff")
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
@@ -79,11 +81,19 @@ def make_handler(cat):
                 if re.fullmatch(r"/[a-z0-9_-]+\.(js|css|svg|png|webmanifest)", p):
                     return self.send_file(os.path.join(WEB, p[1:]), cache="no-cache")
                 if p == "/api/library":
-                    gz = cat.index_gz
-                    if "gzip" in (self.headers.get("Accept-Encoding") or ""):
-                        return self.send_bytes(200, gz, "application/json", {"Content-Encoding": "gzip", "Cache-Control": "no-store"})
-                    import gzip
-                    return self.send_bytes(200, gzip.decompress(gz), "application/json", {"Cache-Control": "no-store"})
+                    with cat.lock:
+                        gz, version = cat.index_gz, cat.version
+                    if not gz:
+                        return self.send_json({"error": "the first scan is still running"}, 503)
+                    # the browser keeps its copy and asks each time whether it is still the current one
+                    zipped = "gzip" in (self.headers.get("Accept-Encoding") or "")
+                    tag = f'"{version}{"-gz" if zipped else ""}"'
+                    head = {"Cache-Control": "private, no-cache", "ETag": tag, "Vary": "Accept-Encoding"}
+                    if tag in [x.strip().removeprefix("W/") for x in (self.headers.get("If-None-Match") or "").split(",")]:
+                        return self.send_bytes(304, b"", extra=head)
+                    if zipped:
+                        return self.send_bytes(200, gz, extra={**head, "Content-Encoding": "gzip"})
+                    return self.send_bytes(200, gzip.decompress(gz), extra=head)
                 if p == "/api/status":
                     return self.send_json({"version": cat.version, "meta": cat.meta_status, "probe": cat.prober.status(),
                                            "scan": cat.scan_status, "now": cat.player.now, "tmdb": cat.tmdb.ok(),
