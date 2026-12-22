@@ -36,5 +36,38 @@ class Original(unittest.TestCase):
         self.assertTrue(rank.ADDED_WORDS.search("Dolby Atmos 7.1.4 upmix"))
 
 
+
+
+class SeekPack(unittest.TestCase):
+    def test_frame_follows_alias(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from foyer_lib import seekpack
+        tmp = Path(tempfile.mkdtemp())
+        store, lib = tmp / "store", tmp / "lib"
+        a, b = "A.2020.1080p/A.mkv", "A.2020.2160p/A.mkv"
+        for rel in (a, b):
+            (lib / rel).parent.mkdir(parents=True, exist_ok=True)
+            (lib / rel).write_bytes(b"x")
+        ea = store / (a + ".seekthumbs")
+        ea.mkdir(parents=True)
+        jpgs = [b"\xff\xd8one", b"\xff\xd8two", b""]
+        (ea / "thumbs.pack").write_bytes(b"".join(jpgs))
+        offs = [0, len(jpgs[0]), len(jpgs[0]) + len(jpgs[1])]
+        (ea / "index.json").write_text(json.dumps({"v": 1, "interval": 10, "count": 3, "offsets": offs,
+                                                    "lengths": [len(j) for j in jpgs], "made": "m1"}))
+        eb = store / (b + ".seekthumbs")
+        eb.mkdir(parents=True)
+        (eb / "index.json").write_text(json.dumps({"v": 2, "alias_of": a, "target_made": "m1", "size": 1}))
+        f = lambda rel, t: seekpack.frame(str(store), str(lib), str(lib / rel), t)
+        self.assertEqual(f(a, 12), b"\xff\xd8two")
+        self.assertEqual(f(b, 4), b"\xff\xd8one")
+        self.assertIsNone(f(b, 25))                       # no picture stored there
+        (eb / "index.json").write_text(json.dumps({"v": 2, "alias_of": a, "target_made": "old", "size": 1}))
+        self.assertIsNone(f(b, 4))                        # the target was rebuilt since: the link isn't trusted
+        self.assertIsNone(seekpack.frame(str(store), str(lib), "/elsewhere/x.mkv", 4))
+
+
 if __name__ == "__main__":
     unittest.main()

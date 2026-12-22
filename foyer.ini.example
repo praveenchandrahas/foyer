@@ -22,6 +22,11 @@ port = 8686
 player = mpv-object-audio
 ipc_socket =
 ffprobe =
+
+# Optional: a seekthumbs store (github.com/praveenchandrahas/seekthumbs). Scene pictures are taken from it when it has the film,
+# so the film itself isn't read. seekthumbs_library is the library it was built from, if not the main one.
+seekthumbs_store =
+seekthumbs_library =
 # How the best version is chosen.
 prefer_original_audio = yes
 prefer_imax = yes

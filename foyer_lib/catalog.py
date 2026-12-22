@@ -11,7 +11,7 @@ import subprocess
 import threading
 import time
 
-from . import names, probe, rank, scan, store, tmdb
+from . import names, probe, rank, scan, seekpack, store, tmdb
 from .player import Player
 
 INDIAN = {"te", "hi", "ta", "ml", "kn", "bn", "mr", "pa", "gu"}
@@ -690,6 +690,16 @@ class Catalog:
         fail = dest + ".fail"
         if os.path.exists(fail) and time.time() - os.path.getmtime(fail) < 86400:
             return None                     # this file couldn't be read lately; don't make the page wait on it again
+        if at is not None and self.cfg.get("seekthumbs_store"):
+            store = os.path.expanduser(self.cfg["seekthumbs_store"])
+            lib = os.path.expanduser(self.cfg.get("seekthumbs_library") or self.cfg["library"])
+            data = seekpack.frame(store, lib, r["path"], at)
+            if data:
+                tmp = dest + f".{threading.get_ident()}.tmp.jpg"
+                with open(tmp, "wb") as f:
+                    f.write(data)
+                os.replace(tmp, dest)
+                return dest
         p = self.prober.get(r) or {}
         dur = p.get("dur") or 0
         if at is None:

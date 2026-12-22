@@ -37,6 +37,9 @@ DEFAULTS = {
     "intros_title": "Intros",            # the section's name, e.g. your own studio or project
     "intro_skip": "\\.(cer|csv|zip|md|png|txt|json)$",   # regexes: never listed
     "intro_tests": "rigtest",            # regexes: listed under Showcase > Test and calibrate instead
+    # Optional: a seekthumbs store; scene pictures come from it when it has the film, instead of reading the file.
+    "seekthumbs_store": "",
+    "seekthumbs_library": "",            # the library that store was built from (default: the main library)
 }
 
 
@@ -55,7 +58,7 @@ def load():
     s = dict(DEFAULTS)
     if cp.has_section("foyer"):
         s.update({k: v.strip() for k, v in cp.items("foyer")})
-    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe"):
+    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library"):
         s[k] = os.path.expanduser(s[k])
     if s["ffprobe"]:
         from . import probe
