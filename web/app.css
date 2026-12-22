@@ -361,3 +361,11 @@ body.playing main { padding-bottom: 170px; }
   color: var(--gold2); border: 1px solid rgba(232,182,90,.35); background: var(--goldbg); }
 .ep-scene span { color: var(--muted); font-variant-numeric: tabular-nums; }
 .ep-scene:hover { background: rgba(232,182,90,.25); }
+
+/* ---------------------------------------------------------------- copies of a film you don't have */
+.copy { display: flex; gap: 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line2); }
+.cp-main { flex: 1; min-width: 0; }
+.cp-name { font-size: 14px; overflow-wrap: anywhere; }
+.cp-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; color: var(--dim); font-size: 12.5px; }
+.cp-state:not(:empty) { margin-top: 6px; color: var(--gold2); font-size: 13px; }
+.copy .btn { flex: none; }

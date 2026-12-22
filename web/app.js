@@ -595,7 +595,56 @@ function vSearch(r) {
     ${ppl.length ? `<div class="filters">${ppl.map(([p, n]) => `<a class="chip" href="#/p/${encodeURIComponent(p)}">${esc(p)}<span class="n">${n}</span></a>`).join("")}</div>` : ""}
     ${scenes.length ? `<h2 class="group-title">Scenes · ${scenes.length}</h2><div class="grid wide">${scenes.map((x) => sceneCard(x)).join("")}</div>` : ""}
     ${groups.map(([title, fn, render, cls]) => { const g = res.filter(fn); return g.length ? `<h2 class="group-title">${title} · ${g.length}</h2><div class="grid${cls}">${g.slice(0, 120).map(render).join("")}</div>` : ""; }).join("")}
-    ${q.trim() && !res.length && !scenes.length ? `<div class="empty">Nothing found for “${esc(q)}”.</div>` : ""}</div>`;
+    ${q.trim() && !res.length && !scenes.length ? `<div class="empty">Nothing found for “${esc(q)}”.</div>` : ""}<div id="findnew"></div></div>`;
+  findNew(words.join(" "));
+}
+
+// ---- films you don't have: TMDB finds them, your addons know copies, Real-Debrid fetches one
+let findT, findSeq = 0;
+const FOUND = new Map();
+function findNew(q) {
+  clearTimeout(findT); const seq = ++findSeq;
+  if (!S.labels.find || q.length < 2) return;
+  const show = (list) => { const box = $("#findnew"); if (!box || seq !== findSeq) return;
+    box.innerHTML = list.length ? `<h2 class="group-title">Not in your library · ${list.length}</h2><div class="grid">${list.map((c) => `<div class="card" data-find="${c.id}" tabindex="0">
+      <div class="art">${ph({ t: c.title, y: c.year })}${imgTag(img(c.poster), c.title)}</div><div class="cap"><div class="t">${esc(c.title)}</div><div class="s">${esc(c.year || "")}</div></div></div>`).join("")}</div>` : ""; };
+  if (FOUND.has(q)) { show(FOUND.get(q)); return; }
+  findT = setTimeout(async () => {
+    try { const l = await api(`/api/find?q=${encodeURIComponent(q)}`); l.forEach((c) => FOUND.set(c.id, c)); FOUND.set(q, l); show(l); } catch {}
+  }, 450);
+}
+async function copiesModal(tmdb) {
+  const c = FOUND.get(tmdb); if (!c) return;
+  openModal(`<h3>${esc(c.title)}${c.year ? ` <span style="color:var(--dim)">(${c.year})</span>` : ""}</h3><p>${esc(c.overview)}</p>
+    <div id="copies" data-for="${tmdb}"><p>Asking your addons…</p></div><div style="margin-top:16px"><button class="btn small ghost" id="cpclose">Close</button></div>`);
+  $("#cpclose").onclick = closeModal;
+  const box = $("#copies");
+  let r; try { r = await api(`/api/copies?tmdb=${tmdb}`); } catch (e) { box.innerHTML = `<p>${esc(e.message)}</p>`; return; }
+  const errs = r.errors.map((e) => `<p>${esc(e)}</p>`).join("");
+  box.innerHTML = errs + (r.copies.length ? r.copies.map((x, i) => `<div class="copy"><div class="cp-main"><div class="cp-name">${esc(x.name)}</div>
+      <div class="cp-sub">${x.chips.slice(0, 7).map((b) => `<span class="badge">${esc(b)}</span>`).join("")}<span>${[x.size ? fmtSize(x.size) : "", x.seeds != null ? `${x.seeds} seeders` : "", x.addon].filter(Boolean).map(esc).join(" · ")}</span></div>
+      <div class="cp-state" id="cps-${x.hash}"></div></div><button class="btn small" data-i="${i}">${x.mine ? "On your account" : "Add"}</button></div>`).join("")
+    : errs ? "" : `<p>Your addons don't know a copy of this film.</p>`);
+  box.onclick = (e) => { const b = e.target.closest("button[data-i]"); if (b) addCopy(r.copies[+b.dataset.i], b, b.dataset.wait === "1"); };
+}
+async function addCopy(x, btn, wait) {
+  const say = (t) => { const el = $(`#cps-${x.hash}`); if (el) el.textContent = t; };
+  btn.disabled = true; say("Adding to Real-Debrid…");
+  let j; try { j = await api("/api/add", { hash: x.hash, name: x.name, file: x.file, idx: x.idx, wait }); } catch (e) { j = { state: "failed", error: e.message }; }
+  let lost = 0;
+  for (;;) {
+    if (j.state === "not_ready") { say("Real-Debrid doesn't have this one ready, so it was taken off again."); btn.disabled = false; btn.dataset.wait = "1"; btn.textContent = "Download anyway"; return; }
+    if (j.state === "failed") { say(j.error || "It didn't work."); toast("Couldn't add it: " + (j.error || "unknown error")); btn.disabled = false; return; }
+    if (j.state === "done") {
+      await loadLibrary().catch(() => {}); S.detailCache.clear(); FOUND.clear(); toast(`Added: ${x.name}`);
+      if (btn.isConnected) { say("In your library."); btn.disabled = false; btn.textContent = "Open"; btn.onclick = (e) => { e.stopPropagation(); closeModal(); location.hash = `#/t/${j.id}`; }; }
+      return;
+    }
+    say(j.state === "downloading" ? `Real-Debrid is downloading it: ${Math.round(j.progress || 0)} %. You can close this; Foyer keeps following it.` : "Ready on Real-Debrid; waiting for it to appear on the mount…");
+    await new Promise((ok) => setTimeout(ok, 3000));
+    try { j = (await api("/api/adding"))[x.hash] || { state: "failed", error: "Foyer restarted; look for it after a rescan" }; lost = 0; }
+    catch (e) { if (++lost > 20) j = { state: "failed", error: "Foyer isn't answering" }; }
+  }
 }
 
 // ---- a title
@@ -854,7 +903,7 @@ async function settings() {
 
 // one listener for every click
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("#np-mark,[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
+  const t = e.target.closest("#np-mark,[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
   if (!t) return;
   if (t.matches(".np button[data-a]")) { e.preventDefault(); await api("/api/control", { action: t.dataset.a, value: t.dataset.v }).catch(() => {}); setTimeout(pollNow, 300); return; }
   if (t.dataset.play) { e.preventDefault(); e.stopPropagation(); play(t.dataset.play, t.dataset.args ? JSON.parse(t.dataset.args) : {}); return; }
@@ -893,12 +942,14 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.toggle !== undefined) { t.closest(".ver").classList.toggle("open"); return; }
   if (t.dataset.ins) { const q = $("#q"); q.value = (q.value.trim() + " " + t.dataset.ins).trim(); q.focus(); onSearch(); return; }
   if (t.classList.contains("rail-btn")) { const rail = t.parentElement.querySelector(".rail"); rail.scrollBy({ left: (t.classList.contains("r") ? 1 : -1) * rail.clientWidth * 0.85, behavior: "smooth" }); return; }
+  if (t.dataset.find) { copiesModal(+t.dataset.find); return; }
   if (t.matches(".card[data-id]")) { location.hash = `#/t/${t.dataset.id}`; }
 });
 document.addEventListener("change", (e) => { const s = e.target.closest("[data-sel]"); if (s) setQuery({ [s.dataset.sel]: s.value }); });
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && document.activeElement !== $("#q") && !e.target.matches("input,textarea,select")) { e.preventDefault(); $("#q").focus(); }
   else if (e.key === "Escape") { if (!$("#modal").hidden) closeModal(); else if (document.activeElement === $("#q")) { $("#q").blur(); } else history.back(); }
+  else if (e.key === "Enter" && e.target.matches(".card[data-find]")) copiesModal(+e.target.dataset.find);
   else if (e.key === "Enter" && e.target.matches(".card[data-id]")) location.hash = `#/t/${e.target.dataset.id}`;
   else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && $("#hero") && S.heroStep && !e.target.matches("input,textarea,select,.card")
            && $("#hero").getBoundingClientRect().bottom > innerHeight * 0.4) { e.preventDefault(); S.heroStep(e.key === "ArrowLeft" ? -1 : 1); S.heroAuto?.(); }

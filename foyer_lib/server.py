@@ -13,7 +13,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import autoscene, tmdb, webdav
+from . import autoscene, sources, tmdb, webdav
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 
@@ -152,6 +152,17 @@ def make_handler(cat):
                     y = q.get("year")
                     return self.send_json(cat.tmdb.find(q.get("q", ""), int(y) if (y or "").isdigit() else None,
                                                         "tv" if q.get("kind") == "tv" else "movie"))
+                if p in ("/api/find", "/api/copies", "/api/adding"):
+                    if not cat.adder or not cat.tmdb.ok():
+                        return self.send_json({"error": "set sources, rd_token and a TMDB key in foyer.ini first"}, 400)
+                    if p == "/api/find":
+                        return self.send_json(cat.find_new(q["q"]) if q.get("q", "").strip() else [])
+                    if p == "/api/copies":
+                        try:
+                            return self.send_json(cat.find_copies(q.get("tmdb") or 0))
+                        except (sources.SourceError, ValueError) as e:
+                            return self.send_json({"error": str(e)}, 502)
+                    return self.send_json(cat.adder.status())
                 m = re.fullmatch(r"/img/(w185|w300|w342|w500|w780|w1280|original)(/[A-Za-z0-9_\-]+\.(?:jpg|png|svg|webp))", p)
                 if m:
                     f = tmdb.image(cfg["cache_dir"], m.group(1), m.group(2))
@@ -225,6 +236,14 @@ def make_handler(cat):
                         cat.store.edit_scene(b["id"], sid, b.get("name"), b.get("pos"), delete=(a == "delete"))
                     cat.assemble()
                     return self.send_json({"ok": True, "sid": sid})
+                if p == "/api/add":
+                    if not cat.adder:
+                        return self.send_json({"error": "not set up"}, 400)
+                    try:
+                        return self.send_json(cat.adder.add(b["hash"], str(b.get("name") or ""), str(b.get("file") or ""), b.get("idx"),
+                                                            b.get("wait") is True))
+                    except sources.SourceError as e:
+                        return self.send_json({"error": str(e)}, 400)
                 if p == "/api/rescan":
                     threading.Thread(target=cat.rescan, daemon=True).start()
                     return self.send_json({"ok": True})

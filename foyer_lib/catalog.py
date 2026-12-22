@@ -13,7 +13,7 @@ import threading
 import time
 import urllib.parse
 
-from . import autoscene, fingerprint, names, probe, rank, scan, seekpack, store, tmdb, webdav
+from . import autoscene, fingerprint, names, probe, rank, scan, seekpack, sources, store, tmdb, webdav
 from .player import Player
 
 INDIAN = {"te", "hi", "ta", "ml", "kn", "bn", "mr", "pa", "gu"}
@@ -74,6 +74,7 @@ class Catalog:
         self.player.on_mark = self._mark_from_player
         self.player.relayed = self.relayed_path
         self.dav = webdav.from_config(cfg)
+        self.adder = sources.from_config(self)
         self._chapters = {}
         self._disc_durs = {}
         self.bd3d = None
@@ -296,6 +297,15 @@ class Catalog:
         self.assemble()
         return True
 
+    def find_new(self, q):
+        """TMDB's films for these words, without the ones already here."""
+        have = {(t.get("meta") or {}).get("tmdb_id") for t in self.titles.values() if t["kind"] in ("film", "concert")}
+        return [c for c in self.tmdb.find(q, None, "movie") if c["id"] not in have]
+
+    def find_copies(self, tmdb_id):
+        ids = self.tmdb.get(f"/movie/{int(tmdb_id)}/external_ids") or {}
+        return self.adder.copies(ids.get("imdb_id"))
+
     # ------------------------------------------------------------ assembling
     def _assembler(self):
         while True:
@@ -392,7 +402,7 @@ class Catalog:
             self.by_path = by_path
             index = {"items": [self.summary(t, hist) for t in titles.values()],
                      "settings": self.store.s["settings"], "scenes": self.scene_list(),
-                     "labels": {"intros": self.cfg["intros_title"]}}
+                     "labels": {"intros": self.cfg["intros_title"], "find": bool(self.adder and self.tmdb.ok())}}
             # title pages are cached against the version too, so it covers everything they are made from
             state = {k: v for k, v in self.store.s.items() if k != "scene_attempts"}
             seen = json.dumps([index, titles, probes, state], separators=(",", ":"), default=str)
