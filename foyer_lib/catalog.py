@@ -46,6 +46,7 @@ def derived_groups(m):
 
 class Catalog:
     def __init__(self, cfg):
+        self._thumb_locks, self._thumb_locks_lock = {}, threading.Lock()
         self.cfg = cfg
         self.store = store.Store(cfg)
         self.tmdb = tmdb.Tmdb(cfg["tmdb_key"], cfg["region"])
@@ -678,6 +679,14 @@ class Catalog:
         dest = os.path.join(d, rid + (f"-{int(at)}" if at is not None else "") + ".jpg")
         if os.path.exists(dest):
             return dest
+        with self._thumb_locks_lock:                   # two requests for the same new frame: the second waits for the first
+            lock = self._thumb_locks.setdefault(dest, threading.Lock())
+        with lock:
+            return self._make_thumb(r, dest, at)
+
+    def _make_thumb(self, r, dest, at):
+        if os.path.exists(dest):
+            return dest
         fail = dest + ".fail"
         if os.path.exists(fail) and time.time() - os.path.getmtime(fail) < 86400:
             return None                     # this file couldn't be read lately; don't make the page wait on it again
@@ -690,10 +699,10 @@ class Catalog:
         if hdr:
             vf = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,"
                   "zscale=t=bt709:m=bt709:r=tv,format=yuv420p,scale=640:-2")
-        tmp = dest + ".tmp.jpg"
+        tmp = dest + f".{threading.get_ident()}.tmp.jpg"
         try:
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{at:.1f}", "-i", r["path"], "-frames:v", "1", "-vf", vf,
-                            "-q:v", "4", tmp], timeout=60, capture_output=True)
+                            "-q:v", "4", tmp], timeout=150, capture_output=True)
         except subprocess.TimeoutExpired:
             pass
         if os.path.exists(tmp) and os.path.getsize(tmp) > 0:
