@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from foyer_lib import autoscene, server, store  # noqa: E402
+from foyer_lib import autoscene, catalog, server, store  # noqa: E402
 
 
 class _FakeResp:
@@ -306,6 +306,32 @@ class GeminiAutoSceneTests(unittest.TestCase):
 
 
 class ServerGuardTests(unittest.TestCase):
+    def test_best_playable_release_supports_3d_iso(self):
+        iso_rel = {"id": "iso1", "path": "/lib/Tron.iso", "is3d": True, "disc": True}
+        flat_rel = {"id": "f1", "path": "/lib/Tron.mkv", "is3d": False, "disc": False}
+        sbs_rel = {"id": "sbs1", "path": "/lib/Tron.SBS.mkv", "is3d": True, "disc": False}
+        self.assertEqual(autoscene.best_playable_release({"releases": [iso_rel]})[0]["id"], "iso1")
+        self.assertEqual(autoscene.best_playable_release({"releases": [iso_rel, sbs_rel]})[0]["id"], "sbs1")
+        self.assertEqual(autoscene.best_playable_release({"releases": [iso_rel, sbs_rel, flat_rel]})[0]["id"], "f1")
+
+    def test_catalog_play_passes_start_sec_for_3d_disc(self):
+        with tempfile.TemporaryDirectory() as td:
+            iso_rel = {"id": "iso1", "path": "/lib/Tron.iso", "is3d": True, "disc": True, "hist": {"pos": 1823.7, "dur": 7500.0, "watched": False}}
+            cat = object.__new__(catalog.Catalog)
+            cat.titles = {"t1": {"id": "t1", "kind": "film", "meta": {"lang": "en"}, "releases": [iso_rel]}}
+            cat.store = store.Store({"library": td, "data_dir": td, "cache_dir": td, "shelf_history": os.path.join(td, "shelf.json")})
+            launched = []
+            cat.player = mock.Mock(launch=lambda args, path, info: (launched.append(list(args)) or (["cmd"] + list(args))))
+            cat.play("t1", mode="3d", at=1800.4)
+            self.assertIn("--3d", launched[0])
+            self.assertIn("--start-sec", launched[0])
+            self.assertEqual(launched[0][launched[0].index("--start-sec") + 1], "1800")
+
+            cat.play("t1", mode="3d", start="resume")
+            self.assertIn("--3d", launched[1])
+            self.assertIn("--start-sec", launched[1])
+            self.assertEqual(launched[1][launched[1].index("--start-sec") + 1], "1823")
+
     def test_scene_auto_requires_x_foyer_header(self):
         with tempfile.TemporaryDirectory() as td:
             cat = _FakeCat(Path(td), {})

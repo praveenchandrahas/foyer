@@ -69,6 +69,7 @@ class Catalog:
         self.player = Player(cfg, self.store, self.lookup_path)
         self.player.on_mark = self._mark_from_player
         self._chapters = {}
+        self._disc_durs = {}
         self.bd3d = None
         p3d = shutil.which("mpv-object-audio-3d")
         if p3d:
@@ -76,6 +77,7 @@ class Catalog:
             self.bd3d = cand if os.path.exists(cand) else None
         self.meta_queue = []
         self.meta_cv = threading.Condition()
+        self._readable_cache = {}                 # path -> (unreadable, checked at)
         self.autoscene_status = {
             "enabled": bool(cfg["auto_scenes"]),
             "gemini": bool(cfg["gemini_key"]),
@@ -653,6 +655,23 @@ class Catalog:
         self.assemble()
         return f"Foyer: scene marked at {stamp} — rename it on the film's page"
 
+    def disc_duration(self, path):
+        """Cached duration (seconds) of the longest 3D playlist on a Blu-ray disc/ISO."""
+        if not path or not self.bd3d:
+            return None
+        if path in self._disc_durs:
+            return self._disc_durs[path]
+        dur = None
+        try:
+            out = subprocess.run(["python3", "-I", self.bd3d, "dur", path],
+                                 capture_output=True, text=True, timeout=30)
+            if out.returncode == 0 and out.stdout.strip():
+                dur = float(out.stdout.strip())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            dur = None
+        self._disc_durs[path] = dur
+        return dur
+
     def chapters(self, rid):
         """The chapter list of one version (read on demand, kept in memory): jump points the disc's authors made."""
         if rid in self._chapters:
@@ -734,6 +753,15 @@ class Catalog:
             r = next((x for x in rels if x.get("is3d")), rels[0])
         else:
             r = next((x for x in rels if not x.get("is3d")), rels[0])
+        note = None
+        if not r.get("disc") and self._unreadable(r["path"]):
+            alt = self._readable_alternative(rels, r, at)
+            if not alt:
+                raise ValueError("this file can't be read right now (input/output error on the mount), and no other copy of the same cut can")
+            if at is not None and r.get("dur") and alt.get("dur"):
+                at = float(at) * float(alt["dur"]) / float(r["dur"])
+            note = f"That copy can't be read right now; playing {alt['name']} instead"
+            r = alt
         args = ["--force-window=yes"]
         if mode == "3d" or (r.get("is3d") and mode != "2d"):
             args.append("--3d")
@@ -752,12 +780,16 @@ class Catalog:
             else:
                 per_file.append("--slang=eng,en")
         h = r.get("hist") or {}
-        if at is not None and not r.get("disc"):
-            per_file.append(f"--start={max(0, int(float(at)))}")
-            start, intro = "scene", False
+        if at is not None:
+            if r.get("disc") and three:
+                args += ["--start-sec", str(max(0, int(float(at))))]
+                start, intro = "scene", False
+            elif not r.get("disc"):
+                per_file.append(f"--start={max(0, int(float(at)))}")
+                start, intro = "scene", False
         elif start == "resume" and h.get("pos") and not h.get("watched"):
-            if r.get("disc") and three and h.get("dur"):
-                args += ["--start", str(int(h["pos"] / h["dur"] * 100))]
+            if r.get("disc") and three:
+                args += ["--start-sec", str(int(h["pos"]))]
             elif not r.get("disc"):
                 per_file.append(f"--start={int(h['pos'])}")
         intro_path = None
@@ -771,7 +803,43 @@ class Catalog:
             cmd = self.player.launch(args + files, r["path"], {"id": tid})
         else:
             cmd = self.player.launch(args + per_file + [r["path"]], r["path"], {"id": tid})
-        return {"release": r["id"], "cmd": cmd[1:], "intro": bool(intro_path)}
+        return {"release": r["id"], "cmd": cmd[1:], "intro": bool(intro_path), "note": note}
+
+    def _unreadable(self, path, timeout=20.0):
+        """True only when reading the file's first bytes fails outright (a dead debrid link gives EIO). A slow read is not
+        a failure: on timeout the file is tried as it is. Remembered for ten minutes."""
+        now = time.time()
+        hit = self._readable_cache.get(path)
+        if hit and now - hit[1] < 600:
+            return hit[0]
+        box = {}
+
+        def probe():
+            try:
+                with open(path, "rb") as f:
+                    f.read(65536)
+                box["bad"] = False
+            except OSError:
+                box["bad"] = True
+        th = threading.Thread(target=probe, daemon=True)
+        th.start()
+        th.join(timeout)
+        bad = box.get("bad", False)
+        if "bad" in box:
+            self._readable_cache[path] = (bad, now)
+        return bad
+
+    def _readable_alternative(self, rels, r, at):
+        """The best-ranked other copy that reads, of the same picture kind; for a scene, also the same cut (running time
+        within 30 s), so the moment lands in the same place."""
+        for x in rels:
+            if x is r or x.get("disc") or bool(x.get("is3d")) != bool(r.get("is3d")):
+                continue
+            if at is not None and not (x.get("dur") and r.get("dur") and abs(float(x["dur"]) - float(r["dur"])) <= 30):
+                continue
+            if not self._unreadable(x["path"]):
+                return x
+        return None
 
     def _intro_path(self, pick):
         intros = [t for t in self.titles.values() if t["kind"] == "intro" and t.get("releases")]
@@ -801,7 +869,7 @@ class Catalog:
             if r:
                 sibs = [x for x in self._all_releases(t) if x is not r and not x.get("disc")]
                 break
-        if not r or r.get("disc"):
+        if not r or (r.get("disc") and not self.bd3d):
             return None
         d = os.path.join(self.cfg["cache_dir"], "thumb")
         dest = os.path.join(d, rid + (f"-{int(at)}" if at is not None else "") + ".jpg")
@@ -836,6 +904,24 @@ class Catalog:
         fail = dest + ".fail"
         if os.path.exists(fail) and time.time() - os.path.getmtime(fail) < 86400:
             return None                     # this file couldn't be read lately; don't make the page wait on it again
+        if r.get("disc"):
+            if not self.bd3d:
+                return None
+            if at is None:
+                dur = self.disc_duration(r["path"]) or 0
+                at = min(max(dur * 0.35, 3), 25) if dur else 8
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            tmp = dest + f".{threading.get_ident()}.tmp.jpg"
+            try:
+                subprocess.run(["python3", "-I", self.bd3d, "frame", r["path"], f"{float(at):.1f}", tmp, "640"],
+                               timeout=60, capture_output=True)
+            except subprocess.TimeoutExpired:
+                pass
+            if os.path.exists(tmp) and os.path.getsize(tmp) > 0:
+                os.replace(tmp, dest)
+                return dest
+            open(fail, "w").close()
+            return None
         if at is not None and self.cfg.get("seekthumbs_store"):
             data = self._store_frame(r, at, sibs)
             if data:

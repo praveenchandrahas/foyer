@@ -14,38 +14,64 @@ def _index(store, rel):
         return None
 
 
+def _rel_candidates(library, path):
+    """Candidate relative keys in the seekthumbs store (deduplicated, ordered most-specific first)."""
+    out = []
+    seen = set()
+
+    def _add(rel):
+        if rel and not rel.startswith("..") and rel != "." and rel not in seen:
+            seen.add(rel)
+            out.append(rel)
+
+    real_p = os.path.realpath(path)
+    real_lib = os.path.realpath(library)
+    _add(os.path.relpath(real_p, real_lib))
+
+    abs_p = os.path.abspath(path)
+    abs_lib = os.path.abspath(library)
+    _add(os.path.relpath(abs_p, abs_lib))
+
+    # Fallback for symlinks pointing outside the library (e.g. a curated folder of links into a debrid mount)
+    parent = os.path.basename(os.path.dirname(real_p))
+    base = os.path.basename(real_p)
+    if parent and base:
+        _add(os.path.join(parent, base))
+    return out
+
+
 def frame(store, library, path, at, hops=4):
     """The JPEG bytes nearest to `at` seconds of the film at `path`, or None (not under the library, no entry, or no picture there)."""
     if not store or not library or not path:
         return None
-    rel = os.path.relpath(os.path.realpath(path), os.path.realpath(library))
-    if rel.startswith(".."):
-        return None
-    expect = None
-    for _ in range(hops + 1):
-        ix = _index(store, rel)
-        if not isinstance(ix, dict):
-            return None
-        if expect and ix.get("made") != expect:          # the target was rebuilt after the alias was written: don't trust the link
-            return None
-        if ix.get("v") == 2 and isinstance(ix.get("alias_of"), str):
-            rel, expect = ix["alias_of"], ix.get("target_made")
-            continue
-        if ix.get("v") != 1:
-            return None
-        try:
-            step, count = float(ix["interval"]), int(ix["count"])
-            i = min(max(int(round(at / step)), 0), count - 1)
-            off, n = int(ix["offsets"][i]), int(ix["lengths"][i])
-        except (KeyError, ValueError, TypeError, IndexError, ZeroDivisionError):
-            return None
-        if n <= 0:
-            return None
-        try:
-            with open(os.path.join(store, rel + ".seekthumbs", "thumbs.pack"), "rb") as f:
-                f.seek(off)
-                data = f.read(n)
-        except OSError:
-            return None
-        return data if len(data) == n and data[:2] == b"\xff\xd8" else None
+    for rel in _rel_candidates(library, path):
+        expect = None
+        for _ in range(hops + 1):
+            ix = _index(store, rel)
+            if not isinstance(ix, dict):
+                break
+            if expect and ix.get("made") != expect:          # the target was rebuilt after the alias was written: don't trust the link
+                break
+            if ix.get("v") == 2 and isinstance(ix.get("alias_of"), str):
+                rel, expect = ix["alias_of"], ix.get("target_made")
+                continue
+            if ix.get("v") != 1:
+                break
+            try:
+                step, count = float(ix["interval"]), int(ix["count"])
+                i = min(max(int(round(at / step)), 0), count - 1)
+                off, n = int(ix["offsets"][i]), int(ix["lengths"][i])
+            except (KeyError, ValueError, TypeError, IndexError, ZeroDivisionError):
+                break
+            if n <= 0:
+                break
+            try:
+                with open(os.path.join(store, rel + ".seekthumbs", "thumbs.pack"), "rb") as f:
+                    f.seek(off)
+                    data = f.read(n)
+            except OSError:
+                break
+            if len(data) == n and data[:2] == b"\xff\xd8":
+                return data
+            break
     return None

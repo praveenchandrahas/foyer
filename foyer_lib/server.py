@@ -89,7 +89,11 @@ def make_handler(cat):
                                            "scan": cat.scan_status, "now": cat.player.now, "tmdb": cat.tmdb.ok(),
                                            "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status})
                 if p == "/api/now":
-                    return self.send_json(cat.player.now)
+                    now = dict(cat.player.now)
+                    f = cat.player.failed
+                    if f and not now.get("playing") and time.time() - f["at"] < 120:
+                        now["failed"] = {"at": f["at"], "msg": f["msg"]}
+                    return self.send_json(now)
                 m = re.fullmatch(r"/api/title/([0-9a-f]{12})", p)
                 if m:
                     d = cat.detail(m.group(1))

@@ -44,6 +44,7 @@ class Player:
         self.lock = threading.Lock()
         self.cur = None                     # {"path", "pos", "dur", "saved"}
         self.on_mark = None                 # on_mark(path, pos, info): a key pressed in mpv (script-message foyer-mark)
+        self.failed = None                  # {"at", "msg", "path"}: the last start that ended without playing anything
         threading.Thread(target=self._watch, daemon=True).start()
 
     # ------------------------------------------------------------ talking to mpv
@@ -108,10 +109,42 @@ class Player:
         logf = open(self.log, "ab")
         logf.write(f"\n--- {time.strftime('%F %T')} {' '.join(cmd)}\n".encode())
         env = session_env()
-        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, env=env, start_new_session=True,
-                         cwd=os.path.expanduser("~"))
+        start = os.path.getsize(self.log)
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, env=env, start_new_session=True,
+                                cwd=os.path.expanduser("~"))
         logf.close()
+        self.failed = None
+        threading.Thread(target=self._check_start, args=(proc, path, start), daemon=True).start()
         return cmd
+
+    def _check_start(self, proc, path, log_from):
+        """A player that ends within a few minutes without having played the file: keep its reason for the page to show."""
+        played = False
+        end = time.time() + 300
+        while time.time() < end:
+            if proc.poll() is not None:
+                break
+            if self.cur and self.cur.get("path") == path and (self.cur.get("pos") or 0) > 0:
+                played = True
+                break
+            time.sleep(0.5)
+        if played or proc.poll() is None:
+            return
+        if self.cur and self.cur.get("path") == path:
+            return
+        try:
+            with open(self.log, "rb") as f:
+                f.seek(log_from)
+                tail = f.read().decode("utf-8", "replace")
+        except OSError:
+            tail = ""
+        if "Playing:" in tail and "Errors when loading file" not in tail:
+            return
+        reason = next((ln.strip() for ln in tail.splitlines() if any(k in ln for k in (
+            "Failed to recognize file format", "Failed to open", "Input/output error", "No such file", "Cannot open"))), "")
+        self.failed = {"at": time.time(), "path": path,
+                       "msg": "The player couldn't open this file" + (f" ({reason})" if reason else "") +
+                              ". It may be unreadable on the mount right now; try another version."}
 
     # ------------------------------------------------------------ following
     def _finish(self, ended_hint=False):

@@ -68,6 +68,28 @@ class SeekPack(unittest.TestCase):
         self.assertIsNone(f(b, 4))                        # the target was rebuilt since: the link isn't trusted
         self.assertIsNone(seekpack.frame(str(store), str(lib), "/elsewhere/x.mkv", 4))
 
+    def test_frame_follows_external_symlink(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from foyer_lib import seekpack
+        tmp = Path(tempfile.mkdtemp())
+        store, lib, ext = tmp / "store", tmp / "lib", tmp / "ext"
+        real_file = ext / "Show.2020" / "Show.mkv"
+        real_file.parent.mkdir(parents=True, exist_ok=True)
+        real_file.write_bytes(b"x")
+        sym = lib / "Movies" / "Show.mkv"
+        sym.parent.mkdir(parents=True, exist_ok=True)
+        sym.symlink_to(real_file)
+        ea = store / "Show.2020" / "Show.mkv.seekthumbs"
+        ea.mkdir(parents=True)
+        jpg = b"\xff\xd8ext-frame"
+        (ea / "thumbs.pack").write_bytes(jpg)
+        (ea / "index.json").write_text(json.dumps({"v": 1, "interval": 10, "count": 1, "offsets": [0],
+                                                    "lengths": [len(jpg)], "made": "m1"}))
+        self.assertEqual(seekpack.frame(str(store), str(lib), str(sym), 4), jpg)
+        self.assertIsNone(seekpack.frame(str(store), str(lib), "/elsewhere/x.mkv", 4))
+
 
 class Packs(unittest.TestCase):
     def test_collection_folder_files_name_their_own_film(self):
@@ -83,6 +105,28 @@ class Packs(unittest.TestCase):
         items = scan.build(cfg, recs=recs, rules=rules)["items"]
         got = sorted((i.get("title"), i.get("year")) for i in items if i.get("kind") == "film")
         self.assertEqual(got, [("The Matrix", 1999), ("The Matrix Reloaded", 2003), ("The Matrix Revolutions", 2003)])
+
+
+class ReadableFallback(unittest.TestCase):
+    def test_scene_moves_to_a_readable_copy_of_the_same_cut(self):
+        import tempfile, types
+        from foyer_lib.catalog import Catalog
+        with tempfile.TemporaryDirectory() as d:
+            good = os.path.join(d, "good.mkv"); other_cut = os.path.join(d, "theatrical.mkv")
+            for f in (good, other_cut):
+                with open(f, "wb") as fh:
+                    fh.write(b"x" * 1000)
+            dead = os.path.join(d, "dead.mkv")          # a folder stands in for a file that fails to read (EIO)
+            os.mkdir(dead)
+            fake = types.SimpleNamespace(_readable_cache={})
+            fake._unreadable = lambda path, timeout=5.0: Catalog._unreadable(fake, path, timeout)
+            r = {"path": dead, "dur": 14125}
+            rels = [r, {"path": other_cut, "dur": 10700}, {"path": good, "dur": 14138}, {"path": good, "dur": 14130, "disc": True}]
+            self.assertTrue(fake._unreadable(dead))
+            self.assertFalse(fake._unreadable(good))
+            alt = Catalog._readable_alternative(fake, rels, r, at=3420)
+            self.assertEqual(alt["path"], good)                      # not the other cut, not the disc
+            self.assertEqual(Catalog._readable_alternative(fake, rels, r, at=None)["path"], other_cut)   # no scene: best readable
 
 
 if __name__ == "__main__":

@@ -345,6 +345,10 @@ body.playing main { padding-bottom: 170px; }
   backdrop-filter: blur(6px); color: var(--text); opacity: 0; transition: opacity .2s; }
 .card.scene:hover .scene-edit { opacity: 1; }
 .card.scene .scene-edit:hover { background: var(--gold); color: #1a1205; }
+.card.scene .play-3d-pill { position: absolute; right: 8px; bottom: 8px; z-index: 3; height: 24px; padding: 0 9px; border-radius: 999px;
+  border: 1px solid rgba(111,195,255,.55); background: rgba(10,18,28,.82); backdrop-filter: blur(6px); color: #9bd4ff;
+  font-size: 11px; font-weight: 700; letter-spacing: .04em; cursor: pointer; transition: background .2s, color .2s; }
+.card.scene .play-3d-pill:hover { background: #6fc3ff; color: #06131f; }
 .chapters { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 18px; margin-top: 16px; }
 .chap { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg2); font-size: 13.5px; }
 .chap .ct { color: var(--gold2); font-variant-numeric: tabular-nums; width: 62px; }

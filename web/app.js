@@ -116,9 +116,11 @@ function wideCard(s, opt = {}) {
 function sceneCard(x, opt = {}) {
   const s = S.byId.get(x.tid) || { t: "", id: x.tid };
   const args = { release: x.release, at: x.pos };
+  const p3d = s.is3d ? `<button class="play-3d-pill" data-play="${s.id}" data-args='${esc(JSON.stringify({ mode: "3d", at: x.pos }))}' title="Jump to this scene in 3D">▶ 3D</button>` : "";
   return `<div class="card wide scene" data-id="${s.id}" tabindex="0">
     <div class="art">${ph(s, x.name)}${imgTag(`/thumb/${x.release}-${Math.floor(x.pos)}.jpg`, x.name, img(s.b, "w780"))}
       <div class="tags"><span class="badge gold">${fmtTime(x.pos)}</span>${x.same ? "" : `<span class="badge warn" title="Set on a version that's gone; times can differ between versions">OTHER VERSION</span>`}</div>
+      ${p3d}
       ${opt.edit ? `<button class="scene-edit" data-scene="${x.sid}" data-tid="${x.tid}" title="Rename, move or delete">✎</button>` : ""}
       <div class="hover-play"><span class="play-orb" data-play="${s.id}" data-args='${esc(JSON.stringify(args))}' title="Jump to this scene">${PLAY}</span></div></div>
     <div class="cap"><div class="t">${esc(x.name)}</div><div class="s">${esc(sceneWhere(x, s, opt.film === false))}</div></div></div>`;
@@ -644,7 +646,7 @@ async function vTitle(r) {
   else if (d.seasons) html += `<div class="section" id="scenes"><h2>Scenes<span class="why">check the built-in scene book for this series</span></h2>
     <div class="btns"><button class="btn small ghost" data-scene-auto="${d.summary.id}">✦ Auto-find scenes</button></div></div>`;
   if (d.seasons) html += seasonsHtml(d, r.q.s);
-  if (["film", "concert"].includes(d.kind) && rels.some((x) => !x.disc)) html += scenesHtml(d, best && !best.disc ? best : rels.find((x) => !x.disc));
+  if (["film", "concert"].includes(d.kind) && rels.length) html += scenesHtml(d, best || rels[0]);
   if (d.clips?.length) html += `<div class="section"><h2>Reference clips<span class="why">from your Movie-Demos</span></h2><div class="rail-wrap"><div class="rail" style="padding-left:0">${d.clips.map((c) => wideCard(c, { sub: c.fmt })).join("")}</div></div></div>`;
   if (rels.length) html += versionsHtml(d, flat, three);
   if (m.cast?.length) html += `<div class="section"><h2>Cast</h2><div class="cast">${m.cast.map((c) => `<a class="person" href="#/p/${encodeURIComponent(c.name)}">
@@ -661,7 +663,7 @@ function scenesHtml(d, base) {
     ${list.length ? `<div class="grid wide" style="margin-bottom:16px">${list.map((x) => sceneCard(x, { edit: true, film: false })).join("")}</div>` : ""}
     <div class="btns"><button class="btn small" data-scene-add="${d.summary.id}" data-rel="${base.id}">＋ Add a scene</button>
       <button class="btn small ghost" data-scene-auto="${d.summary.id}">✦ Auto-find scenes</button>
-      <button class="btn small ghost" data-chapters="${base.id}" data-tid="${d.summary.id}">Chapters in this version</button></div>
+      ${base.disc ? "" : `<button class="btn small ghost" data-chapters="${base.id}" data-tid="${d.summary.id}">Chapters in this version</button>`}</div>
     <div id="chapters"></div>
     <p style="color:var(--dim);font-size:13px;margin-top:12px">While watching, press <b style="color:var(--muted)">M</b> in the player to mark the moment; it lands here as “Scene at …” for you to rename.</p></div>`;
 }
@@ -783,8 +785,9 @@ async function play(id, args = {}) {
   try {
     const j = await api("/api/play", { id, ...args });
     const s = S.byId.get(id);
-    toast(`Starting ${s ? s.t : ""}${j.intro ? " (after the intro)" : ""}…`);
+    toast(j.note ? `${j.note}…` : `Starting ${s ? s.t : ""}${j.intro ? " (after the intro)" : ""}…`);
     setTimeout(pollNow, 2500);
+    for (const ms of [8000, 20000, 45000]) setTimeout(pollNow, ms);
   } catch (e) { toast("Couldn't start: " + e.message); }
 }
 async function refreshAfter(fn) {
@@ -921,6 +924,7 @@ function wireRails() {
 async function pollNow() {
   let n; try { n = await api("/api/now"); } catch { return; }
   S.now = n;
+  if (n.failed && n.failed.at !== S.failShown) { S.failShown = n.failed.at; toast(n.failed.msg); }
   const bar = $("#np");
   if (!n.playing) { bar.hidden = true; document.body.classList.remove("playing"); return; }
   bar.hidden = false; document.body.classList.add("playing");

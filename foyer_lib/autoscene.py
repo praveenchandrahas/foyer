@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import re
+import subprocess
 import tempfile
 import time
 import urllib.error
@@ -72,6 +73,17 @@ def best_flat_release(title_rec):
     non_disc = [r for r in rels if not r.get("disc")]
     if non_disc:
         return non_disc[0], [r for r in non_disc[1:]]
+    return None, []
+
+
+def best_playable_release(title_rec):
+    """Best playable release: flat 2D file -> 3D non-disc file -> 3D/2D disc/ISO."""
+    rel, sibs = best_flat_release(title_rec)
+    if rel:
+        return rel, sibs
+    discs = [r for r in (title_rec.get("releases") or []) if r.get("disc")]
+    if discs:
+        return discs[0], discs[1:]
     return None, []
 
 
@@ -166,19 +178,33 @@ def has_seekthumbs(path, seekthumbs_store="", seekthumbs_lib="", sib_paths=()):
     return False
 
 
+def _is_disc_path(path):
+    return bool(path) and (path.lower().endswith(".iso") or os.path.isdir(os.path.join(path, "BDMV")))
+
+
+def _grab_disc_frame(bd3d_path, disc_path, t, dest, width=320, timeout=60):
+    try:
+        r = subprocess.run(["python3", "-I", bd3d_path, "frame", disc_path, f"{float(t):.1f}", dest, str(int(width))],
+                           capture_output=True, timeout=timeout)
+        return r.returncode == 0 and os.path.isfile(dest) and os.path.getsize(dest) > 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def extract_frames(path, times, seekthumbs_store="", seekthumbs_lib="", sib_paths=(), hdr=True, workers=4,
-                   allow_ffmpeg=True, ffmpeg_timeout=60, ffmpeg_tries=1):
-    """Return sorted `[(t, jpeg_bytes), ...]` using seekthumbs first and `scenefind.grab` as fallback."""
+                   allow_ffmpeg=True, ffmpeg_timeout=60, ffmpeg_tries=1, bd3d_path=""):
+    """Return sorted `[(t, jpeg_bytes), ...]` using seekthumbs first and `scenefind.grab` (or `bd3d.py frame` for discs) as fallback."""
     store = os.path.expanduser(seekthumbs_store) if seekthumbs_store else ""
     lib = os.path.expanduser(seekthumbs_lib) if seekthumbs_lib else ""
     candidates = [path] + [p for p in sib_paths if p and p != path]
     found = {}
     missing = []
 
+    is_disc = _is_disc_path(path)
     for raw_t in times:
         t = round(float(raw_t), 1)
         data = None
-        if store and lib:
+        if not is_disc and store and lib:
             for p in candidates:
                 data = seekpack.frame(store, lib, p, t)
                 if data:
@@ -188,13 +214,16 @@ def extract_frames(path, times, seekthumbs_store="", seekthumbs_lib="", sib_path
         else:
             missing.append(t)
 
-    if missing and path and allow_ffmpeg:
+    if missing and path and allow_ffmpeg and (not is_disc or bd3d_path):
         tmp = tempfile.mkdtemp(prefix="foyer-scene-")
         try:
             def _grab_one(item):
                 idx, t = item
                 dest = os.path.join(tmp, f"{idx:04d}.jpg")
-                ok = scenefind.grab(path, t, dest, width=320, hdr=hdr, timeout=ffmpeg_timeout, tries=ffmpeg_tries)
+                if is_disc:
+                    ok = _grab_disc_frame(bd3d_path, path, t, dest, width=320, timeout=ffmpeg_timeout)
+                else:
+                    ok = scenefind.grab(path, t, dest, width=320, hdr=hdr, timeout=ffmpeg_timeout, tries=ffmpeg_tries)
                 if not ok:
                     return t, None
                 try:
@@ -451,7 +480,7 @@ class GeminiClient:
         }
 
 
-def _refine_scene(client, title_rec, rel, sib_paths, cfg, scene_name, cue, approx_pos, dur, window=90.0, allow_ffmpeg=True):
+def _refine_scene(client, title_rec, rel, sib_paths, cfg, scene_name, cue, approx_pos, dur, window=90.0, allow_ffmpeg=True, bd3d_path=""):
     m = title_rec.get("meta") or {}
     t_name = m.get("title") or title_rec.get("title") or ""
     year = m.get("year") or title_rec.get("year")
@@ -467,6 +496,7 @@ def _refine_scene(client, title_rec, rel, sib_paths, cfg, scene_name, cue, appro
         sib_paths=sib_paths,
         hdr=hdr,
         allow_ffmpeg=allow_ffmpeg,
+        bd3d_path=bd3d_path,
     )
     if not frames:
         return None
@@ -495,12 +525,15 @@ def discover_for_title(cat, tid, force=False, client=None, allow_ffmpeg=True):
     book = load_scenebook(cfg.get("scenebook", ""))
     rel, sibs = (None, [])
     dur = None
+    bd3d_path = getattr(cat, "bd3d", "") or ""
     if t["kind"] != "show":
-        rel, sibs = best_flat_release(t)
+        rel, sibs = best_playable_release(t)
         if not rel:
-            return {"ok": True, "added": [], "method": "none", "message": "No playable 2D file found"}
+            return {"ok": True, "added": [], "method": "none", "message": "No playable file found"}
         p = cat.prober.get(rel) or {}
         dur = rel.get("dur") or p.get("dur")
+        if not dur and rel.get("disc") and hasattr(cat, "disc_duration"):
+            dur = cat.disc_duration(rel["path"])
     sib_paths = [s["path"] for s in sibs]
 
     if client is None and cfg.get("gemini_key"):
@@ -514,7 +547,7 @@ def discover_for_title(cat, tid, force=False, client=None, allow_ffmpeg=True):
             pos = sc["pos"]
             if sc.get("needs_refine"):
                 if client and rel:
-                    refined = _refine_scene(client, t, rel, sib_paths, cfg, sc["name"], sc["name"], pos, dur, window=90.0, allow_ffmpeg=allow_ffmpeg)
+                    refined = _refine_scene(client, t, rel, sib_paths, cfg, sc["name"], sc["name"], pos, dur, window=90.0, allow_ffmpeg=allow_ffmpeg, bd3d_path=bd3d_path)
                     if refined is not None:
                         pos = refined
                 elif sc.get("diff_frac", 1.0) > 0.03:
@@ -597,6 +630,7 @@ def discover_for_title(cat, tid, force=False, client=None, allow_ffmpeg=True):
         frames_a = extract_frames(
             rel["path"], times_a, store_dir, store_lib, sib_paths=sib_paths, hdr=hdr,
             workers=ff_workers, allow_ffmpeg=allow_ffmpeg, ffmpeg_timeout=ff_timeout, ffmpeg_tries=1,
+            bd3d_path=bd3d_path,
         )
         if not frames_a:
             continue
@@ -611,6 +645,7 @@ def discover_for_title(cat, tid, force=False, client=None, allow_ffmpeg=True):
             frames_b = extract_frames(
                 rel["path"], times_b, store_dir, store_lib, sib_paths=sib_paths, hdr=hdr,
                 workers=ff_workers, allow_ffmpeg=allow_ffmpeg, ffmpeg_timeout=ff_timeout, ffmpeg_tries=1,
+                bd3d_path=bd3d_path,
             )
             if frames_b:
                 res_b = client.locate_scene(t_name, year, prop["name"], prop["visual_cue"], frames_b)
