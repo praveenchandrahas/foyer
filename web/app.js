@@ -791,8 +791,8 @@ async function vTitle(r) {
   const going = d.resume && best && d.resume.release !== best.id && rels.find((x) => x.id === d.resume.release);
   const resumes = going ? `<p class="plays-as">Resume goes on with the copy you were watching: <b>${esc(going.name)}</b></p>` : "";
   // unreadable here: your addons may know a copy that works. It joins this page once the mount shows it
-  const seek = sm.dead && S.labels.find && m.tmdb_id ? `${d.kind === "show" ? "tv" : "movie"}-${m.tmdb_id}` : "";
-  if (seek) FOUND.set(seek, { id: m.tmdb_id, kind: d.kind === "show" ? "tv" : "movie", title: sm.t, year: sm.y, overview: m.overview || "" });
+  const seek = sm.dead && S.labels.find && m.tmdb_id ? `${m.kind === "tv" ? "tv" : "movie"}-${m.tmdb_id}` : "";
+  if (seek) FOUND.set(seek, { id: m.tmdb_id, kind: m.kind === "tv" ? "tv" : "movie", title: sm.t, year: sm.y, overview: m.overview || "" });
   const again = seek ? `<div class="btns" style="margin-top:12px"><button class="btn small gold" data-find="${seek}">Find another copy</button></div>` : "";
   const gone = sm.dead ? `<p class="plays-as">None of the copies here can be read right now. Foyer tries them again every day.</p>${again}` : "";
   const info = `<div class="detail-info">
@@ -933,7 +933,7 @@ function factsHtml(d) {
   if (m.status) f.push(["Status", esc(m.status)]);
   if (m.budget) f.push(["Budget", "$" + (m.budget / 1e6).toFixed(0) + "M"]);
   if (m.revenue) f.push(["Box office", "$" + (m.revenue / 1e6).toFixed(0) + "M"]);
-  if (m.imdb_id) f.push(["Elsewhere", `<a href="https://www.imdb.com/title/${esc(m.imdb_id)}/" target="_blank" rel="noopener noreferrer">IMDb ↗</a> · <a href="https://www.themoviedb.org/${d.kind === "show" ? "tv" : "movie"}/${m.tmdb_id}" target="_blank" rel="noopener noreferrer">TMDB ↗</a>`]);
+  if (m.imdb_id) f.push(["Elsewhere", `<a href="https://www.imdb.com/title/${esc(m.imdb_id)}/" target="_blank" rel="noopener noreferrer">IMDb ↗</a> · <a href="https://www.themoviedb.org/${m.kind === "tv" ? "tv" : "movie"}/${m.tmdb_id}" target="_blank" rel="noopener noreferrer">TMDB ↗</a>`]);
   if (!f.length) return "";
   return `<div class="section"><h2>Details</h2><div class="facts">${f.map(([k, v]) => `<div class="fact"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("")}</div></div>`;
 }

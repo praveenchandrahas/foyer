@@ -19,6 +19,13 @@ IMG_SIZES = {"w185", "w300", "w342", "w500", "w780", "w1280", "original"}
 UA = "Foyer (local film catalogue)"
 
 
+def key(t):
+    """(is a series, TMDB id) for a catalogue title. Film and series ids overlap, so the id alone isn't enough; a series
+    joined into one file is a film to play but carries the series' details."""
+    m = t.get("meta") or {}
+    return t["kind"] == "show" or m.get("kind") == "tv", m.get("tmdb_id")
+
+
 class Offline(Exception):
     pass
 

@@ -61,8 +61,10 @@ def _tmdb_key(title_rec):
     tid = m.get("tmdb_id")
     if not tid:
         return None
-    kind = "tv" if title_rec.get("kind") == "show" else "movie"
-    return f"{kind}:{tid}"
+    show = title_rec.get("kind") == "show"
+    if m.get("kind") == "tv" and not show:
+        return None                                # a series joined into one file: the book's times are per episode
+    return f"{'tv' if show else 'movie'}:{tid}"
 
 
 def best_flat_release(title_rec):

@@ -256,9 +256,11 @@ class Catalog:
 
     def _fetch_title(self, t):
         k = self.meta_key(t)
-        kind = "tv" if t["kind"] == "show" else "movie"
         m = self.store.s["match"].get(t["id"])
         tid = m["id"] if m and m.get("id") else None
+        # a single file can be a whole series joined into one: it's matched to the series but still plays as one title
+        joined = t["kind"] != "show" and bool(tid) and m.get("kind") == "tv"
+        kind = "tv" if t["kind"] == "show" or joined else "movie"
         if not tid:
             old = self.meta.get(k)
             tid = old.get("tmdb_id") if old and not old.get("miss") else None
@@ -274,6 +276,8 @@ class Catalog:
             self.meta[k] = {"miss": True, "at": int(time.time())}
             return
         d = self.tmdb.movie(tid) if kind == "movie" else self.tmdb.tv(tid, sorted(t.get("seasons_raw", {}), key=int))
+        if d and joined:
+            d["runtime"] = None                    # TMDB gives one episode's length; the file's own is the right one
         self.meta[k] = d or {"miss": True, "at": int(time.time())}
 
     def _shelf_seed(self, t):
@@ -336,7 +340,7 @@ class Catalog:
                 m = self.meta.get(self.meta_key(t)) if t["kind"] in ("film", "show", "concert") else None
                 t["meta"] = m if m and not m.get("miss") else None
                 if t["meta"] and t["kind"] != "show":
-                    tk = (t["kind"] == "show", t["meta"]["tmdb_id"])
+                    tk = tmdb.key(t)
                     if tk in by_tmdb:
                         host = by_tmdb[tk]
                         host["releases"] += t["releases"]
@@ -451,8 +455,7 @@ class Catalog:
                 if not self._eligible_for_autoscene(tid, t, force=force, now=now):
                     continue
                 m = t.get("meta") or {}
-                tk = f"{'tv' if t['kind'] == 'show' else 'movie'}:{m.get('tmdb_id')}"
-                in_book = tk in book
+                in_book = autoscene._tmdb_key(t) in book
                 if in_book:
                     wave = 0
                 elif not has_gemini or t["kind"] == "show":

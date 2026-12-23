@@ -4,6 +4,8 @@ import datetime
 import threading
 import time
 
+from . import tmdb
+
 KEEP_S = 3 * 3600
 MAX_PAGE = 25                       # 20 titles each
 TALK = "10763,10764,10766,10767"    # news, reality, soap, talk: they fill "popular" by airing daily
@@ -66,7 +68,7 @@ class Browse:
             if genre:
                 p["with_genres"] = genre
             j = self._get(f"/discover/{kind}", **{"sort_by": "popularity.desc", **p, "page": n})
-        have = {(t["kind"] == "show", (t.get("meta") or {}).get("tmdb_id")): t["id"] for t in list(self.cat.titles.values())
+        have = {tmdb.key(t): t["id"] for t in list(self.cat.titles.values())
                 if t["kind"] in ("film", "concert", "show") and t.get("meta")}
         items = [{**self.cat.tmdb._cand(x), "kind": kind, "date": x.get("release_date") or x.get("first_air_date") or "",
                   "rating": round(x.get("vote_average") or 0, 1) if (x.get("vote_count") or 0) >= 20 else None,

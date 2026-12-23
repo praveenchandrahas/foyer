@@ -21,7 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import names, stremio, webdav
+from . import names, stremio, tmdb, webdav
 
 UA = "Foyer/0.1"
 UNITS = {"M": 2 ** 20, "G": 2 ** 30, "T": 2 ** 40}          # addons write GB and mean GiB
@@ -184,7 +184,7 @@ class Online:
     def find(self, q):
         """Films that aren't in the library, and series (one you have may lack episodes). TMDB wants exact spelling, so Stremio's
         own catalogue is asked as well, and what it finds under a nearly equal name comes first."""
-        have = {(t["kind"] == "show", (t.get("meta") or {}).get("tmdb_id")): t["id"] for t in list(self.cat.titles.values())
+        have = {tmdb.key(t): t["id"] for t in list(self.cat.titles.values())
                 if t["kind"] in ("film", "concert", "show") and t.get("meta")}
         kinds = ("movie", "tv")
         with concurrent.futures.ThreadPoolExecutor(9) as ex:
