@@ -619,7 +619,7 @@ def discover_for_title(cat, tid, force=False, client=None, allow_ffmpeg=True):
             cat.assemble()
             return {"ok": True, "added": added, "method": "scenebook",
                     "message": f"Added {len(added)} scene{'s' if len(added) != 1 else ''} from scene book"}
-        if existing and not force:
+        if existing and (not client or t["kind"] == "show"):    # nothing more to ask
             cat.store.record_scene_attempt(tid, "ok", method="scenebook", count=0)
             return {"ok": True, "added": [], "method": "scenebook",
                     "message": "All scene book moments are already saved"}

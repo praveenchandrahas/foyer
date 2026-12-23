@@ -101,6 +101,20 @@ class SceneBookTests(unittest.TestCase):
         self.assertEqual([(x["name"], x["season"], x["episode"], x["release"]) for x in m], [("The siege", 5, 8, "ep58")])
 
 
+class AlreadySaved(unittest.TestCase):
+    def test_a_film_whose_scenes_are_all_saved_is_not_called_missing_from_the_book(self):
+        with tempfile.TemporaryDirectory() as td:
+            book = Path(td) / "book.json"
+            book.write_text(json.dumps(SceneBookTests.BOOK))
+            film = {"id": "f", "kind": "film", "title": "A Film", "meta": {"tmdb_id": 1},
+                    "releases": [{"id": "r1", "path": "/lib/film.mkv", "dur": 10000.0, "is3d": False, "disc": False}]}
+            cat = _FakeCat(Path(td), {"f": film})
+            cat.cfg["scenebook"] = str(book)
+            self.assertEqual(len(autoscene.discover_for_title(cat, "f", force=True)["added"]), 2)
+            again = autoscene.discover_for_title(cat, "f", force=True)
+            self.assertEqual((again["added"], again["message"]), ([], "All scene book moments are already saved"))
+
+
 class ExtractFramesTests(unittest.TestCase):
     def test_reads_from_seekthumbs_without_ffmpeg(self):
         with tempfile.TemporaryDirectory() as td:
