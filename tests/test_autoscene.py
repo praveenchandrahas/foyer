@@ -74,46 +74,31 @@ class _FakeCat:
 
 
 class SceneBookTests(unittest.TestCase):
-    def test_builtin_scenebook_loads_and_matches(self):
-        book = autoscene.load_scenebook()
-        self.assertIn("movie:157336", book)   # Interstellar
-        self.assertIn("tv:1399", book)        # Game of Thrones
-        self.assertGreaterEqual(len(book), 30)
+    BOOK = {"movie:1": {"title": "A Film", "dur": 10000, "scenes": [{"name": "The chase", "pos": 1830}, {"name": "The storm", "pos": 5405.5}]},
+            "tv:2": {"title": "A Series", "scenes": [{"name": "The siege", "season": 5, "episode": 8, "pos": 2100},
+                                                     {"name": "Not here", "season": 6, "episode": 1, "pos": 60}]}}
 
-        rel = {"id": "r1", "path": "/lib/Interstellar.mkv", "dur": 10144.0, "is3d": False, "disc": False}
-        rec = {"id": "t1", "kind": "film", "meta": {"tmdb_id": 157336, "title": "Interstellar"}, "releases": [rel]}
+    def test_the_book_is_the_file_you_point_to(self):
+        self.assertEqual(autoscene.load_scenebook(""), {})
+        self.assertEqual(autoscene.load_scenebook("/nowhere.json"), {})
+        example = autoscene.load_scenebook(str(Path(__file__).resolve().parent.parent / "scenebook.example.json"))
+        self.assertEqual(sorted(example), ["movie:1", "tv:2"])
 
-        # Exact duration match
-        m_exact = autoscene.match_scenebook(book, rec, rel=rel, dur=10144.0)
-        self.assertTrue(m_exact)
-        self.assertFalse(m_exact[0]["needs_refine"])
-        self.assertEqual(m_exact[0]["pos"], book["movie:157336"]["scenes"][0]["pos"])
+    def test_film_times_by_length(self):
+        rel = {"id": "r1", "path": "/lib/film.mkv", "dur": 10000.0, "is3d": False, "disc": False}
+        rec = {"id": "t1", "kind": "film", "meta": {"tmdb_id": 1, "title": "A Film"}, "releases": [rel]}
+        exact = autoscene.match_scenebook(self.BOOK, rec, rel=rel, dur=10000.0)
+        self.assertEqual([(s["pos"], s["needs_refine"]) for s in exact], [(1830, False), (5405.5, False)])
+        scaled = autoscene.match_scenebook(self.BOOK, rec, rel=rel, dur=10400.0)         # a slightly different cut (4 %)
+        self.assertTrue(scaled[0]["needs_refine"])
+        self.assertAlmostEqual(scaled[0]["pos"], 1903.2, places=1)
+        self.assertIsNone(autoscene.match_scenebook(self.BOOK, rec, rel=rel, dur=12500.0))   # a very different one
 
-        # Slightly different cut (~4%): scaled and marked needs_refine
-        scaled_dur = round(10144.0 * 1.04)
-        m_scaled = autoscene.match_scenebook(book, rec, rel=rel, dur=scaled_dur)
-        self.assertTrue(m_scaled)
-        self.assertTrue(m_scaled[0]["needs_refine"])
-        self.assertAlmostEqual(m_scaled[0]["pos"], round(book["movie:157336"]["scenes"][0]["pos"] * scaled_dur / 10144.0, 1), places=1)
-
-        # Wildly different cut (>8%): rejected
-        self.assertIsNone(autoscene.match_scenebook(book, rec, rel=rel, dur=10144.0 * 1.25))
-
-    def test_tv_scenebook_match(self):
-        book = autoscene.load_scenebook()
-        rec = {
-            "id": "got",
-            "kind": "show",
-            "meta": {"tmdb_id": 1399, "title": "Game of Thrones"},
-            "seasons": {
-                "5": {
-                    "8": [{"id": "ep58", "path": "/lib/GoT.S05E08.mkv", "dur": 3600, "is3d": False, "disc": False}],
-                }
-            },
-        }
-        m = autoscene.match_scenebook(book, rec)
-        self.assertTrue(m)
-        self.assertTrue(all(x["season"] == 5 and x["episode"] == 8 and x["release"] == "ep58" for x in m))
+    def test_series_scenes_only_for_episodes_you_have(self):
+        rec = {"id": "s", "kind": "show", "meta": {"tmdb_id": 2, "title": "A Series"},
+               "seasons": {"5": {"8": [{"id": "ep58", "path": "/lib/s05e08.mkv", "dur": 3600, "is3d": False, "disc": False}]}}}
+        m = autoscene.match_scenebook(self.BOOK, rec)
+        self.assertEqual([(x["name"], x["season"], x["episode"], x["release"]) for x in m], [("The siege", 5, 8, "ep58")])
 
 
 class ExtractFramesTests(unittest.TestCase):

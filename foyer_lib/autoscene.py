@@ -1,6 +1,6 @@
 """Hybrid auto-scene engine for Foyer.
 
-Layer 1: built-in TMDB-keyed scene book (foyer_lib/scenebook.json, optionally extended by `scenebook = ...`),
+Layer 1: your own TMDB-keyed scene book (`scenebook = ...`; none ships with Foyer),
 matching movies by exact/near runtime and TV series by (season, episode).
 Layer 2: optional Gemini Vision auto-placer using stdlib HTTP (`urllib.request`) and frames read from the
 local seekthumbs store (zero debrid reads) or `scenefind.grab` as a fallback.
@@ -20,7 +20,6 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import fingerprint, scenefind, seekpack
 
-BUILTIN_SCENEBOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scenebook.json")
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 
@@ -40,20 +39,14 @@ class ModelError(ApiError):
     """HTTP 404 (configured model unavailable) from Gemini API."""
 
 
-def load_scenebook(extra_path=""):
-    """Load the built-in scene book and merge an optional extra JSON file on top."""
-    book = {}
-    for p in (BUILTIN_SCENEBOOK, extra_path):
-        if not p or not os.path.isfile(p):
-            continue
-        try:
-            with open(p, encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                book.update(data)
-        except (OSError, ValueError):
-            continue
-    return book
+def load_scenebook(path):
+    """The scene book at `path` (the `scenebook` setting), or {} without one. scenebook.example.json shows the format."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _tmdb_key(title_rec):
@@ -593,7 +586,7 @@ def discover_for_title(cat, tid, force=False, client=None, allow_ffmpeg=True):
     if client is None and cfg.get("gemini_key"):
         client = GeminiClient(cfg["gemini_key"], cfg.get("gemini_model") or "gemini-flash-lite-latest")
 
-    # ---------------- Layer 1: built-in TMDB scene book
+    # ---------------- Layer 1: TMDB scene book
     matched = match_scenebook(book, t, rel=rel, dur=dur, align=make_aligner(cfg, rel, dur) if t["kind"] != "show" else None)
     if matched:
         added = []
@@ -634,14 +627,14 @@ def discover_for_title(cat, tid, force=False, client=None, allow_ffmpeg=True):
     # ---------------- Layer 2: Gemini Vision auto-placer (films & concerts)
     if t["kind"] == "show":
         cat.store.record_scene_attempt(tid, "empty", method="scenebook", count=0)
-        return {"ok": True, "added": [], "method": "none", "message": "Series not in built-in scene book"}
+        return {"ok": True, "added": [], "method": "none", "message": "Series not in the scene book"}
 
     if not client:
         return {
             "ok": True,
             "added": [],
             "method": "none",
-            "message": "Not in built-in scene book; set gemini_key in foyer.ini to auto-find with Gemini Vision.",
+            "message": "Not in the scene book; set gemini_key in foyer.ini to auto-find with Gemini Vision.",
         }
 
     if not dur or dur < 300:

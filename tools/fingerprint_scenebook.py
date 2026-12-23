@@ -17,16 +17,19 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from foyer_lib import autoscene, config, fingerprint, scan, seekpack  # noqa: E402
+from foyer_lib import config, fingerprint, scan, seekpack  # noqa: E402
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--book", default=autoscene.BUILTIN_SCENEBOOK)
+    ap.add_argument("--book", help="default: the `scenebook` setting")
     ap.add_argument("--redo", action="store_true", help="replace fingerprints that are already there")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     cfg = config.load()
+    a.book = a.book or cfg.get("scenebook")
+    if not a.book:
+        sys.exit("no scene book: set `scenebook` in foyer.ini or pass --book")
     base = f"http://127.0.0.1:{cfg['port']}"
     get = lambda p: json.load(urllib.request.urlopen(base + p, timeout=60))  # noqa: E731
     store = os.path.expanduser(cfg.get("seekthumbs_store") or "")

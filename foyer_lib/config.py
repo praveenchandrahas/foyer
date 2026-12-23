@@ -49,12 +49,12 @@ DEFAULTS = {
     # Optional: a seekthumbs store; scene pictures come from it when it has the film, instead of reading the file.
     "seekthumbs_store": "",
     "seekthumbs_library": "",            # the library that store was built from (default: the main library)
-    # Hybrid auto-scene engine: built-in TMDB scene book + optional Gemini Vision auto-placer.
+    # Hybrid auto-scene engine: your TMDB scene book + optional Gemini Vision auto-placer.
     "auto_scenes": "no",
     "gemini_key": "",                    # or set GEMINI_API_KEY / GOOGLE_API_KEY
     "gemini_key_from": "",               # optional path to an ini ([gemini] api_key) or plain key file
     "gemini_model": "gemini-flash-lite-latest",
-    "scenebook": "",                     # optional extra scene-book JSON merged over foyer_lib/scenebook.json
+    "scenebook": "",                     # your scene-book JSON (the format: scenebook.example.json); none ships
 }
 
 

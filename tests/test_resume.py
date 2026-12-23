@@ -423,15 +423,17 @@ class Offsite(unittest.TestCase):
             with open(os.path.join(d, "state.json"), "w") as f:
                 f.write("{}")
             st = types.SimpleNamespace(notice=None)
-            o = offsite.Offsite({"backup_to": "r:x", "data_dir": d}, st)
+            o = offsite.Offsite({"backup_to": "r:x", "data_dir": d, "scenebook": os.path.join(d, "book.json")}, st)
             ini = os.path.join(d, "foyer.ini")
             with open(ini, "w") as f:
                 f.write("[foyer]")
+            with open(os.path.join(d, "book.json"), "w") as f:
+                f.write("{}")
             with mock.patch.object(offsite.config, "CONFIG", ini), mock.patch.object(offsite.shutil, "which", return_value="/bin/rclone"), mock.patch.object(offsite.subprocess, "run") as run:
                 run.return_value = types.SimpleNamespace(returncode=0, stderr="")
                 self.assertTrue(o.run() and o.run())
-                self.assertEqual([c[0][0][1] for c in run.call_args_list], ["copy", "copyto"])       # never sync, which deletes
-                self.assertEqual(run.call_args[0][0][3], "r:x/foyer.ini")
+                self.assertEqual([c[0][0][1] for c in run.call_args_list], ["copy", "copyto", "copyto"])       # never sync, which deletes
+                self.assertEqual([c[0][0][3] for c in run.call_args_list[1:]], ["r:x/foyer.ini", "r:x/scenebook.json"])
                 os.utime(os.path.join(d, "state.json"), (1, 1))
                 run.return_value = types.SimpleNamespace(returncode=1, stderr="no network")
                 self.assertFalse(o.run())

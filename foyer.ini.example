@@ -23,7 +23,7 @@ player = mpv-object-audio
 # seconds of film to buffer before it starts, and again if it ever runs dry; 0 starts at once
 buffer = 5
 ipc_socket =
-# Also copy your lists, history, scenes and this file off this disk: an rclone remote and folder, such as "gdrive:Foyer backup".
+# Also copy your lists, history, scenes, scene book and this file off this disk: an rclone remote and folder, such as "gdrive:Foyer backup".
 # Use a private one if this file holds keys. Empty = off.
 backup_to =
 ffprobe =
@@ -32,12 +32,12 @@ ffprobe =
 # so the film itself isn't read. seekthumbs_library is the library it was built from, if not the main one.
 seekthumbs_store =
 seekthumbs_library =
-# Hybrid auto-scene engine: built-in TMDB scene book + optional Gemini Vision auto-placer.
+# Hybrid auto-scene engine: your own TMDB scene book + optional Gemini Vision auto-placer.
 # auto_scenes = yes
 # gemini_key =
 # gemini_key_from =
 # gemini_model = gemini-flash-lite-latest
-# scenebook =
+# scenebook = ~/.config/foyer/scenebook.json     (the format: scenebook.example.json)
 # Play films and episodes you don't have, from Stremio addons. Foyer comes with none; use ones you're allowed to use where you live.
 # Either their manifest addresses, separated by ; or the Chrome profile Stremio's web app runs in, to use what is installed there.
 # sources = https://addon.example.com/manifest.json

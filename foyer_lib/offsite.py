@@ -1,5 +1,5 @@
 """Copy the saved state (lists, history, scenes) and its daily copies off this disk with rclone: soon after a start, then every
-hour if something changed; foyer.ini goes along, so the other end should be private if it holds keys. Nothing is ever deleted there."""
+hour if something changed; foyer.ini and the scene book go along, so the other end should be private if it holds keys. Nothing is ever deleted there."""
 import os
 import shutil
 import subprocess
@@ -16,6 +16,7 @@ LATE_S = 3 * 24 * 3600              # no copy for this long: the page says so
 class Offsite:
     def __init__(self, cfg, store):
         self.to, self.src, self.store = cfg.get("backup_to") or "", cfg["data_dir"], store
+        self.book = cfg.get("scenebook") or ""
         self.ok_at, self.error, self.sent, self.since = 0, None, None, time.time()
 
     def start(self):
@@ -32,7 +33,8 @@ class Offsite:
         """One copy, if the state changed since the last one. True when the other end is up to date."""
         try:
             ini = config.CONFIG
-            mtime = (os.path.getmtime(os.path.join(self.src, "state.json")), os.path.getmtime(ini) if os.path.exists(ini) else 0)
+            mtime = (os.path.getmtime(os.path.join(self.src, "state.json")), os.path.getmtime(ini) if os.path.exists(ini) else 0,
+                     os.path.getmtime(self.book) if self.book and os.path.exists(self.book) else 0)
         except OSError:
             return False
         if mtime == self.sent:
@@ -45,6 +47,8 @@ class Offsite:
             jobs = [["copy", self.src, self.to, "--include", "/state.json", "--include", "/backups/state-*.json"]]
             if mtime[1]:
                 jobs.append(["copyto", os.path.realpath(ini), self.to.rstrip("/") + "/foyer.ini"])
+            if mtime[2]:
+                jobs.append(["copyto", os.path.realpath(self.book), self.to.rstrip("/") + "/scenebook.json"])
             for job in jobs:
                 r = subprocess.run([exe] + job + ["--contimeout", "20s", "--timeout", "60s", "--retries", "2"], capture_output=True, text=True, timeout=600,
                                    stdin=subprocess.DEVNULL)

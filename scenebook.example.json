@@ -1,0 +1,16 @@
+{
+  "movie:1": {
+    "title": "An Example Film",
+    "dur": 7200,
+    "scenes": [
+      {"name": "The chase", "pos": 1830},
+      {"name": "The storm", "pos": 5405.5}
+    ]
+  },
+  "tv:2": {
+    "title": "An Example Series",
+    "scenes": [
+      {"name": "The siege", "season": 1, "episode": 3, "pos": 2100}
+    ]
+  }
+}

@@ -809,7 +809,7 @@ async function vTitle(r) {
   if (d.seasons && d.scenes?.length) html += `<div class="section" id="scenes"><h2>Scenes<span class="why">the episodes' showpiece moments — play starts right there</span></h2>
     <div class="rail-wrap"><div class="rail" style="padding-left:0">${d.scenes.map((x) => sceneCard(x, { edit: true, film: false })).join("")}</div></div>
     <div class="btns" style="margin-top:12px"><button class="btn small ghost" data-scene-auto="${d.summary.id}">✦ Auto-find scenes</button></div></div>`;
-  else if (d.seasons) html += `<div class="section" id="scenes"><h2>Scenes<span class="why">check the built-in scene book for this series</span></h2>
+  else if (d.seasons) html += `<div class="section" id="scenes"><h2>Scenes<span class="why">check your scene book for this series</span></h2>
     <div class="btns"><button class="btn small ghost" data-scene-auto="${d.summary.id}">✦ Auto-find scenes</button></div></div>`;
   if (d.seasons) html += seasonsHtml(d, r.q.s);
   if (["film", "concert"].includes(d.kind) && rels.length) html += scenesHtml(d, best || rels[0]);
