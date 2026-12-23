@@ -85,6 +85,7 @@ class Prober:
         self.path = os.path.join(data_dir, "probes.json")
         self.lock = threading.Lock()
         self.on_change = on_change
+        self.other_way = lambda path: False         # can a file the mount refuses still be read another way (WebDAV)?
         try:
             with open(self.path) as f:
                 self.db = json.load(f)
@@ -130,6 +131,11 @@ class Prober:
                 rel = self.queue.pop(0)
                 self.active += 1
             res = probe_file(rel["path"])
+            if not res["ok"]:
+                try:
+                    res["elsewhere"] = bool(self.other_way(rel["path"]))
+                except Exception as e:              # a failed check must not end this thread
+                    print("foyer: checking another way to read a file:", repr(e), flush=True)
             res.update(size=rel["size"], mtime=rel["mtime"], at=int(time.time()))
             with self.lock:
                 self.db[rel["path"]] = res

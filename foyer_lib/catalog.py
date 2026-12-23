@@ -17,7 +17,7 @@ from . import autoscene, browse, fingerprint, names, probe, rank, scan, seekpack
 from .player import Player
 
 INDIAN = {"te", "hi", "ta", "ml", "kn", "bn", "mr", "pa", "gu"}
-SCAN_FORMAT = 1                 # raise it when scan.build() changes what it returns
+SCAN_FORMAT = 2                 # raise it when scan.build() changes what it returns
 OBJECT_CHIPS = ("Atmos", "DTS:X", "Auro-3D")
 
 
@@ -74,6 +74,8 @@ class Catalog:
         self.player.on_mark = self._mark_from_player
         self.player.relayed = self.relayed_path
         self.dav = webdav.from_config(cfg)
+        if self.dav:
+            self.prober.other_way = self.dav.available
         self.online = sources.Online(self)
         self.browse = browse.Browse(self)
         self._chapters = {}
@@ -615,6 +617,8 @@ class Catalog:
                 s["sec"] = r0["dur"]
         s["q"] = self.quality(t)
         s["is3d"] = bool(s["q"].get("d3"))
+        if self.unreadable_title(t):
+            s["dead"] = True
         # watch state: the most recently touched release of this title
         best_h, any_watched = None, False
         for r in self._all_releases(t):
@@ -634,6 +638,20 @@ class Catalog:
         if t["id"] in self.store.s["watchlist"]:
             s["wl"] = self.store.s["watchlist"][t["id"]]
         return s
+
+    def unreadable_title(self, t):
+        """True when every copy was tried and gave an error, on the mount and over WebDAV. A read that only timed out doesn't count."""
+        rels = list(self._all_releases(t))
+        if t["kind"] == "show":                   # one file per season folder is tried; it speaks for the folder
+            tried = {}
+            for r in rels:
+                p = self.prober.get(r)
+                if p:
+                    tried[os.path.dirname(r["path"])] = p
+            found = [tried.get(os.path.dirname(r["path"])) for r in rels]
+        else:
+            found = [self.prober.get(r) for r in rels]
+        return bool(found) and all(p and not p.get("ok") and not p.get("elsewhere") and p.get("err") != "timed out" for p in found)
 
     def show_progress(self, t):
         eps = []
@@ -677,6 +695,10 @@ class Catalog:
         clean = lambda r: {k: r[k] for k in pub if k in r}
         if t.get("releases"):
             out["releases"] = [clean(r) for r in t["releases"]]
+            for k, mode in (("resume", None), ("resume3d", "3d")):
+                r, pos = self._resume_point(tid, t["releases"], mode)
+                if r:
+                    out[k] = {"release": r["id"], "pos": pos, "is3d": bool(r.get("is3d"))}
         if t["kind"] == "show":
             seasons = []
             sm_all = m.get("seasons") or {}
@@ -781,6 +803,32 @@ class Catalog:
         return out
 
     # ------------------------------------------------------------ playing
+    def _resume_point(self, tid, rels, mode=None):
+        """(the copy to go on with, the time in it), or (None, None) when there is nothing to resume. It is the copy watched
+        last, whatever its rank, as the card's progress bar shows; or a version made the default since, at the same moment."""
+        rels = [r for r in rels if mode is None or bool(r.get("is3d")) == (mode == "3d")]
+        seen = [r for r in rels if r.get("hist")]
+        if not seen:
+            return None, None
+        r = max(seen, key=lambda x: x["hist"].get("updated") or 0)
+        h = r["hist"]
+        if not h.get("pos") or h.get("watched"):
+            return None, None
+        pin = self.store.s.get("pins", {}).get(tid) or {}
+        p = next((x for x in rels if x["id"] == pin.get("release")), None)
+        if p and p is not r and (pin.get("at") or 0) > (h.get("updated") or 0) and not p.get("disc"):
+            return p, self._carry_time(r, h["pos"], p)
+        return r, h["pos"]
+
+    def _carry_time(self, r, at, x):
+        """The moment `at` of copy `r`, in copy `x`: by matching thumbnails when both have them, else scaled by running time
+        (right for the same cut, near for another)."""
+        mapped = self._map_scene_time(r, float(at), x)
+        if mapped is not None:
+            return mapped
+        a, b = r.get("dur") or (r.get("hist") or {}).get("dur"), x.get("dur")
+        return float(at) * float(b) / float(a) if a and b else float(at)
+
     def play(self, tid, release=None, start="resume", mode=None, aid=None, season=None, episode=None, intro=True, at=None):
         t = self.titles.get(tid)
         if not t:
@@ -802,8 +850,15 @@ class Catalog:
             rels = t["seasons"][str(season)][str(episode)]
         else:
             rels = t["releases"]
+        pos = None                                 # where to go on from
+        going_on, went = self._resume_point(tid, rels, mode) if start == "resume" and at is None and not release else (None, None)
         if release:
             r = next(x for x in rels if x["id"] == release)
+            h = r.get("hist") or {}
+            if start == "resume" and h.get("pos") and not h.get("watched"):
+                pos = h["pos"]
+        elif going_on:
+            r, pos = going_on, went
         elif mode == "3d":
             r = next((x for x in rels if x.get("is3d")), rels[0])
         else:
@@ -817,11 +872,19 @@ class Catalog:
             source = self.relay_url(r)
             note = "The mount can't read this file right now; playing it over WebDAV instead"
         elif state == "bad":
-            alt, mapped = self._readable_alternative(rels, r, at)
+            alt, mapped = self._readable_alternative(rels, r, at if at is not None else pos)
+            if not alt and pos is not None:        # no copy known to be the same cut: the best that reads, at about the same place
+                alt, _ = self._readable_alternative(rels, r, None)
+                mapped = self._carry_time(r, pos, alt) if alt else None
+            if not alt and mode is None and not release and r.get("is3d"):       # watched in 3D, and no 3D copy reads: flat, then
+                alt = next((x for x in rels if not x.get("is3d") and not x.get("disc") and not self._unreadable(x["path"])), None)
+                mapped = self._carry_time(r, pos, alt) if alt and pos is not None else None
             if not alt:
                 raise ValueError("this file can't be read right now (input/output error on the mount), and no other copy can take its place")
             if at is not None:
                 at = mapped
+            elif pos is not None:
+                pos = mapped
             note = f"That copy can't be read right now; playing {alt['name']} instead"
             r = alt
             source = r["path"]
@@ -842,7 +905,6 @@ class Catalog:
                 per_file.append(f"--sid={eng['sid']}")
             else:
                 per_file.append("--slang=eng,en")
-        h = r.get("hist") or {}
         if at is not None:
             if r.get("disc") and three:
                 args += ["--start-sec", str(max(0, int(float(at))))]
@@ -850,17 +912,16 @@ class Catalog:
             elif not r.get("disc"):
                 per_file.append(f"--start={max(0, int(float(at)))}")
                 start, intro = "scene", False
-        elif start == "resume" and h.get("pos") and not h.get("watched"):
+        elif pos is not None:
             if r.get("disc") and three:
-                args += ["--start-sec", str(int(h["pos"]))]
+                args += ["--start-sec", str(int(pos))]
             elif not r.get("disc"):
-                per_file.append(f"--start={int(h['pos'])}")
+                per_file.append(f"--start={int(pos)}")
         if source != r["path"]:                    # if Foyer restarts mid-film, the player waits and reconnects
             per_file.append(webdav.RECONNECT)
         intro_path = None
         pick = self.store.s["settings"].get("intro") or ""
-        resuming = start == "resume" and h.get("pos") and not h.get("watched")
-        if intro and pick and not resuming:
+        if intro and pick and pos is None:
             if not three and t["kind"] in ("film", "show", "concert"):
                 intro_path = self._intro_path(pick)
         if intro_path:

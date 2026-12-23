@@ -4,11 +4,13 @@ plays: per file, the newer entry wins, so Continue Watching agrees whichever way
 import hashlib
 import json
 import os
+import shutil
 import threading
 import time
 
 WATCHED_PCT = 0.92
 RESUME_MIN_S = 60
+KEEP_BACKUPS = 30              # one a day
 
 
 class Store:
@@ -18,21 +20,80 @@ class Store:
         self.library = cfg["library"].rstrip("/")
         self.lock = threading.RLock()
         self._shelf, self._shelf_mtime = {}, None
-        try:
-            with open(self.path) as f:
-                self.s = json.load(f)
-        except (OSError, ValueError):
-            self.s = {}
+        self.backups = os.path.join(cfg["data_dir"], "backups")
+        self.notice = None                  # something about the saved state the page should tell once
+        self.s = self._load()
         for k in ("watchlist", "pins", "match", "history", "settings", "scenes", "scene_attempts"):
             self.s.setdefault(k, {})
         self.s["settings"].setdefault("intro", "")
         self.changed = 0
 
+    # ------------------------------------------------------------ the file, and its daily copies
+    @staticmethod
+    def _read(path):
+        with open(path, encoding="utf-8") as f:
+            s = json.load(f)
+        if not isinstance(s, dict) or not all(isinstance(v, dict) for v in s.values()):
+            raise ValueError("not Foyer's state")
+        return s
+
+    def _copies(self):
+        """The daily copies, newest first."""
+        try:
+            return [os.path.join(self.backups, n) for n in sorted(os.listdir(self.backups), reverse=True)
+                    if n.startswith("state-") and n.endswith(".json")]
+        except FileNotFoundError:
+            return []
+
+    def _load(self):
+        """The saved state. A damaged file is set aside, never overwritten, and the newest good daily copy takes its place. Any
+        other failure to read it (permissions, a disk error) stops Foyer: starting empty would replace it at the next save."""
+        aside = None
+        try:
+            s = self._read(self.path)
+            self._backup()
+            return s
+        except FileNotFoundError:
+            pass
+        except ValueError as e:
+            aside = f"{self.path}.damaged-{time.strftime('%Y%m%d-%H%M%S')}"
+            os.replace(self.path, aside)
+            print(f"foyer: {self.path} is damaged ({e}); kept as {aside}", flush=True)
+        for c in self._copies():
+            try:
+                s = self._read(c)
+            except (OSError, ValueError):
+                continue
+            shutil.copy2(c, self.path)
+            self.notice = f"Your lists, history and scenes couldn't be read, so Foyer went back to the copy {os.path.basename(c)}"
+            print("foyer:", self.notice, flush=True)
+            return s
+        if aside:
+            self.notice = f"Your lists, history and scenes couldn't be read, and there is no copy to go back to. The damaged file is kept: {aside}"
+        return {}
+
+    def _backup(self):
+        """Keep today's first good state.json. A failure here must not stop a save."""
+        dest = os.path.join(self.backups, f"state-{time.strftime('%Y-%m-%d')}.json")
+        if os.path.exists(dest) or not os.path.exists(self.path):
+            return
+        try:
+            os.makedirs(self.backups, exist_ok=True)
+            shutil.copy2(self.path, dest + ".tmp")
+            os.replace(dest + ".tmp", dest)
+            for old in self._copies()[KEEP_BACKUPS:]:
+                os.remove(old)
+        except OSError as e:
+            print("foyer: no daily copy of state.json:", e, flush=True)
+
     def save(self):
         with self.lock:
+            self._backup()
             tmp = self.path + ".tmp"
             with open(tmp, "w") as f:
                 json.dump(self.s, f, separators=(",", ":"))
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(tmp, self.path)
             self.changed = time.time()
 
@@ -100,7 +161,7 @@ class Store:
     def set_pin(self, tid, release=None, aid=None):
         with self.lock:
             if release:
-                self.s["pins"][tid] = {"release": release, "aid": aid}
+                self.s["pins"][tid] = {"release": release, "aid": aid, "at": int(time.time())}
             else:
                 self.s["pins"].pop(tid, None)
             self.save()

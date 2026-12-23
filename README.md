@@ -37,7 +37,7 @@ The first scan takes seconds. Posters and details then arrive from TMDB in the b
 
 To give Foyer its own window and icon, install it as an app: in Chrome or Edge, use the install button at the right of the address bar (or the menu's "Install Foyer"). The app opens at Home and shows a "Foyer isn't running" message, then connects by itself once the server is up.
 
-To keep Foyer running, run `./foyer service` once. It sets up a systemd user service that starts Foyer at login and restarts it if it stops (`./foyer service off` undoes it). Then, from any terminal:
+To keep Foyer running, run `./foyer service` once. A film keeps playing if Foyer is restarted or stopped: the player runs as a systemd unit of its own. It sets up a systemd user service that starts Foyer at login and restarts it if it stops (`./foyer service off` undoes it). Then, from any terminal:
 
 | Command | What it does |
 |---|---|
@@ -75,8 +75,12 @@ Size isn't quality. A release with an added Atmos remix can be bigger than the d
 1. **Your choice:** a version (and track) you made the default.
 2. **Playable:** a release that can't be read sinks to the bottom.
 3. **The original sound, in the film's language.** A track labelled original wins first. Otherwise it's the track that matches what the plain disc remuxes of the film agree on. An object mix (Atmos, DTS:X) that only appears in hybrid releases counts as added. So a film whose disc carries DTS-HD MA 5.1 plays that track (Foyer passes the right `--aid`), not the added Atmos, while a film with native Atmos plays its Atmos.
-4. **Picture:** UHD remux, then Dolby Vision, HDR10+, HDR, and IMAX expanded aspect (configurable), then resolution.
+4. **Picture:** resolution, then IMAX expanded aspect (configurable: the taller picture shows on any screen), then remux over encode, Dolby Vision, HDR10+ and HDR. A file under half the film's running time, such as a prologue, never beats the film.
 5. **Bitrate**, as the tie-break.
+
+**Resume** goes on with the copy you were watching, even if another ranks higher. If that copy can't be read, or you made another version the default since, it starts that one at the same moment (found by matching thumbnails, or by running time when there are none, which is only near when the cuts differ).
+
+A title none of whose copies can be read is marked "Can't be read" and kept off Home. Foyer tries it again every day.
 
 Each title page says why the top version won (for example "Original audio: DTS-HD MA 5.1 (labelled original) · 4K remux Dolby Vision IMAX"), and flags added mixes on the rest. Films in another language play with their own audio and English subtitles.
 
@@ -110,6 +114,7 @@ Optional, off until you set `sources` or `sources_from` in `foyer.ini`. Search t
 
 - **Settings:** `~/.config/foyer/foyer.ini`.
 - **State:** `~/.local/share/foyer/` holds watch history, My List, pins, match fixes, scenes (and which titles were already searched for them) and the TMDB and track caches.
+- **Daily copies of the state:** `~/.local/share/foyer/backups/`, one a day, the last 30. If `state.json` is ever damaged, Foyer sets it aside, goes back to the newest good copy and says so. They are on the same disk, so they don't replace a real backup.
 - **Images:** `~/.cache/foyer/` holds posters, backdrops and frame grabs.
 
 Watch history is shared with [mpv-shelf](https://github.com/praveenchandrahas/mpv-shelf) when it's installed: the newest position wins, so Continue Watching agrees with the player's own shelf.

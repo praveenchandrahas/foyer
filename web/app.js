@@ -35,9 +35,9 @@ async function loadLibrary() {
   for (const x of S.scenes) { if (!S.scenesBy.has(x.tid)) S.scenesBy.set(x.tid, []); S.scenesBy.get(x.tid).push(x); }
   S.hay = new Map();
 }
-function toast(msg) {
+function toast(msg, ms = 2600) {
   const t = $("#toast"); t.textContent = msg; t.classList.add("on");
-  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 2600);
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), ms);
 }
 
 // ---------------------------------------------------------------- images and small helpers
@@ -72,6 +72,7 @@ function badgesOf(s, max = 6) {
   if (q.d3) out.push(`<span class="badge d3">3D</span>`);
   return out.slice(0, max).join("");
 }
+const DEAD = `<span class="badge warn" title="No copy could be read. Foyer tries again every day.">CAN'T BE READ</span>`;
 function cardTags(s) {
   const q = s.q || {}; const t = [];
   if (q.res === "4K") t.push("4K");
@@ -93,9 +94,9 @@ function subLine(s) {
 function posterCard(s) {
   const src = img(s.p) || thumb(s);
   const prog = s.pr ? `<div class="prog"><i style="width:${Math.round(s.pr * 100)}%"></i></div>` : "";
-  const corner = s.w ? `<div class="corner w" title="Watched">✓</div>` : s.wl ? `<div class="corner" title="In My List">＋</div>` : "";
-  return `<div class="card" data-id="${s.id}" tabindex="0">
-    <div class="art">${ph(s)}${imgTag(src, s.t)}<div class="tags">${cardTags(s)}</div>${corner}${prog}
+  const corner = s.dead ? "" : s.w ? `<div class="corner w" title="Watched">✓</div>` : s.wl ? `<div class="corner" title="In My List">＋</div>` : "";
+  return `<div class="card${s.dead ? " dead" : ""}" data-id="${s.id}" tabindex="0">
+    <div class="art">${ph(s)}${imgTag(src, s.t)}<div class="tags">${s.dead ? DEAD : cardTags(s)}</div>${corner}${prog}
       <div class="hover-play"><span class="play-orb" data-play="${s.id}" title="Play">${PLAY}</span></div></div>
     <div class="cap"><div class="t">${esc(s.t)}</div><div class="s">${esc(subLine(s))}</div></div></div>`;
 }
@@ -108,8 +109,8 @@ function wideCard(s, opt = {}) {
   const sub = opt.sub ?? subLine(s);
   const fmt = opt.fmt ?? s.fmt ?? "";
   const big = opt.feature ? " feature" : "";
-  return `<div class="card wide${big}" data-id="${s.id}" tabindex="0">
-    <div class="art">${ph(s, title)}${imgTag(src, title, fb)}<div class="tags">${opt.tags ?? cardTags(s)}</div>${s.w ? `<div class="corner w">✓</div>` : ""}
+  return `<div class="card wide${big}${s.dead ? " dead" : ""}" data-id="${s.id}" tabindex="0">
+    <div class="art">${ph(s, title)}${imgTag(src, title, fb)}<div class="tags">${s.dead ? DEAD : opt.tags ?? cardTags(s)}</div>${s.w ? `<div class="corner w">✓</div>` : ""}
       ${fmt ? `<div class="fmt">${esc(fmt)}</div>` : ""}${prog}
       <div class="hover-play"><span class="play-orb" data-play="${s.id}"${opt.playArgs ? ` data-args='${esc(JSON.stringify(opt.playArgs))}'` : ""}>${PLAY}</span></div></div>
     <div class="cap"><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div></div>`;
@@ -288,8 +289,8 @@ function vHome() {
   const cw = continueWatching();
   const nu = nextUp();
   const list = S.items.filter((s) => s.wl).sort((a, b) => b.wl - a.wl);
-  const recent = S.items.filter((s) => ["film", "show", "concert"].includes(s.k)).sort(byAdded).slice(0, 24);
-  const f = films();
+  const recent = S.items.filter((s) => ["film", "show", "concert"].includes(s.k) && !s.dead).sort(byAdded).slice(0, 24);
+  const f = films().filter((s) => !s.dead);          // Home only suggests what can play
   const reference = S.items.filter((s) => (s.cur || []).includes("Reference Scenes"));
   const native = f.filter((s) => s.q?.obj && s.q?.res === "4K").sort(byRating).slice(0, 30);
   const imax = f.filter((s) => s.q?.imax).sort(byRating).slice(0, 30);
@@ -327,14 +328,14 @@ function vHome() {
     ${dirRows.slice(1).map(([d, n]) => row(`Directed by ${d}`, f.filter((s) => hasDir(s, d)).sort((a, b) => (a.y || 0) - (b.y || 0)), posterCard, { why: `${n} films`, more: `#/p/${encodeURIComponent(d)}` })).join("")}
     ${row("Under 100 minutes", short, posterCard)}
     ${collRows.slice(1).map(([c, v]) => row(c, v, posterCard, { more: `#/c/${encodeURIComponent(c)}` })).join("")}
-    ${row("Series", shows().sort(byAdded), posterCard, { more: "#/series" })}
+    ${row("Series", shows().filter((s) => !s.dead).sort(byAdded), posterCard, { more: "#/series" })}
   </div>`;
   startHero();
 }
 
 function heroPick(cw) {
   if (!S.heroOrder) {
-    const withArt = (s) => s.b && (s.lg || s.ov);
+    const withArt = (s) => s.b && (s.lg || s.ov) && !s.dead;
     const a = cw.filter(withArt).slice(0, 2);
     const pool = films().concat(shows()).filter((s) => withArt(s) && s.lg && (s.r || 0) >= 7 && !s.w && !a.includes(s));
     const seed = Math.floor(Date.now() / 3.6e6);
@@ -402,7 +403,7 @@ const PICTURE = { "4k": ["4K", (s) => s.q?.res === "4K"], dv: ["Dolby Vision", (
 const SOUND = { atmos: ["Native Atmos", (s) => s.q?.obj === "Atmos"], dtsx: ["Native DTS:X", (s) => s.q?.obj === "DTS:X"],
   dtshd: ["DTS-HD MA", (s) => /DTS-HD MA/.test(s.q?.a || "")], truehd: ["TrueHD", (s) => /TrueHD/.test(s.q?.a || "")],
   upmix: ["Has an added mix", (s) => !!s.q?.up] };
-const WATCH = { unwatched: ["Unwatched", (s) => !s.w], watched: ["Watched", (s) => !!s.w], progress: ["In progress", (s) => !!s.pr], list: ["My List", (s) => !!s.wl] };
+const WATCH = { unwatched: ["Unwatched", (s) => !s.w], watched: ["Watched", (s) => !!s.w], progress: ["In progress", (s) => !!s.pr], dead: ["Can't be read", (s) => !!s.dead], list: ["My List", (s) => !!s.wl] };
 
 function filterBar(r, base, opts = {}) {
   const q = r.q;
@@ -722,18 +723,22 @@ async function vTitle(r) {
     const nx = sm.nx; const label = nx ? `${sm.pr ? "Resume" : "Play"} S${nx.s} E${nx.e}` : "Play S1 E1";
     primary = `<button class="btn primary" data-play="${id}">${PLAY}${label}</button>`;
   } else if (best) {
-    const h = best.hist || {};
-    if (h.pos && !h.watched) {
-      primary = `<button class="btn primary" data-play="${id}">${PLAY}Resume <span class="sub">${fmtTime(h.pos)}</span></button>`;
-      secondary = `<button class="btn" data-play="${id}" data-args='${esc(JSON.stringify({ start: "begin" }))}'>Start over</button>`;
+    const go = d.resume;                             // the copy watched last, which may be neither the best one nor flat
+    if (go) {
+      primary = `<button class="btn primary" data-play="${id}">${PLAY}Resume${go.is3d && flat.length ? " in 3D" : ""} <span class="sub">${fmtTime(go.pos)}</span></button>`;
+      secondary = `<button class="btn" data-play="${id}" data-args='${esc(JSON.stringify({ start: "begin", mode: go.is3d ? "3d" : undefined }))}'>Start over</button>`;
     } else primary = `<button class="btn primary" data-play="${id}" data-args='${esc(JSON.stringify({ start: "begin" }))}'>${PLAY}Play</button>`;
   }
-  const play3d = three.length && flat.length ? `<button class="btn" data-play="${id}" data-args='${esc(JSON.stringify({ mode: "3d", release: three[0].id, start: "begin" }))}'><span class="badge d3">3D</span>Play in 3D</button>` : "";
+  const in3d = d.resume?.is3d;                       // then the main button is the 3D one, and this one offers the flat film
+  const other = three.length && flat.length ? `<button class="btn" data-play="${id}" data-args='${esc(JSON.stringify({ mode: in3d ? "2d" : "3d" }))}'>${in3d ? "Play in 2D"
+    : `<span class="badge d3">3D</span>${d.resume3d ? `Resume in 3D <span class="sub">${fmtTime(d.resume3d.pos)}</span>` : "Play in 3D"}`}</button>` : "";
   const trailer = m.trailer ? `<a class="btn" href="https://www.youtube.com/watch?v=${esc(m.trailer)}" target="_blank" rel="noopener noreferrer">Trailer ↗</a>` : "";
   const wl = `<button class="btn${sm.wl ? " on" : ""}" data-wl="${id}">${sm.wl ? CHECK : PLUS}My List</button>`;
   const watched = d.kind !== "show" ? `<button class="btn${sm.w ? " on" : ""}" data-watched="${id}" data-on="${sm.w ? 0 : 1}">${CHECK}${sm.w ? "Watched" : "Mark watched"}</button>` : "";
   const fix = ["film", "show", "concert"].includes(d.kind) ? `<button class="btn ghost small" data-fix="${id}">Wrong film? Fix match</button>` : "";
   const playsAs = best && d.kind !== "show" && best.reasons?.length ? `<p class="plays-as">Plays: <b>${esc(best.reasons.join(" · "))}</b></p>` : "";
+  const going = d.resume && best && d.resume.release !== best.id && rels.find((x) => x.id === d.resume.release);
+  const resumes = going ? `<p class="plays-as">Resume goes on with the copy you were watching: <b>${esc(going.name)}</b></p>` : "";
   const info = `<div class="detail-info">
       ${m.logo ? `<img class="hero-logo" src="${esc(img(m.logo, "w500"))}" alt="${esc(sm.t)}">` : `<h1>${esc(sm.t)}</h1>`}
       ${m.original_title && m.original_title !== sm.t ? `<div class="ot">${esc(m.original_title)}</div>` : ""}
@@ -741,7 +746,7 @@ async function vTitle(r) {
       <div class="badges">${badgesOf(sm, 8)}${sm.q?.up ? `<span class="badge warn" title="Some versions carry an added Atmos/DTS:X remix">ADDED MIX IN SOME VERSIONS</span>` : ""}</div>
       ${m.tagline ? `<p class="tagline">${esc(m.tagline)}</p>` : ""}
       <p class="overview">${esc(m.overview || sm.tg || "")}</p>
-      <div class="btns">${primary}${secondary}${play3d}${wl}${watched}${trailer}</div>${playsAs}
+      <div class="btns">${primary}${secondary}${other}${wl}${watched}${trailer}</div>${resumes}${going ? playsAs.replace("Plays:", "Best version:") : playsAs}
       <div style="margin-top:14px">${fix}</div></div>`;
   let html = `<div class="detail-hero"><div class="bg" style="background-image:url('${esc(bg)}')"></div>
     <div class="detail-body">${poster ? `<div class="detail-poster"><img src="${esc(poster)}" alt=""></div>` : ""}${info}</div></div>`;
@@ -878,7 +883,7 @@ function factsHtml(d) {
 }
 function similar(s) {
   if (!["film", "concert", "show"].includes(s.k)) return [];
-  const pool = S.items.filter((x) => x.id !== s.id && x.k === s.k);
+  const pool = S.items.filter((x) => x.id !== s.id && x.k === s.k && !x.dead);
   const score = (x) => (s.c && x.c === s.c ? 50 : 0) + (s.d || []).filter((d) => (x.d || []).includes(d)).length * 25 +
     (s.sh || []).filter((g) => (x.sh || []).includes(g)).length * 6 + (s.g || []).filter((g) => (x.g || []).includes(g)).length * 3 +
     (s.ca || []).slice(0, 5).filter((c) => (x.ca || []).includes(c)).length * 4 + (x.r || 0) * 0.5;
@@ -1064,6 +1069,7 @@ $("#settings-btn").addEventListener("click", settings);
 async function pollStatus() {
   try {
     const st = await api("/api/status");
+    if (st.notice && st.notice !== S.notice) { S.notice = st.notice; toast(st.notice, 15000); }
     if (st.version !== S.version) {
       const typing = document.activeElement === $("#q");
       await loadLibrary(); S.detailCache.clear();

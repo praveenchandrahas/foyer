@@ -3,6 +3,7 @@ $XDG_RUNTIME_DIR/theater-mpv.sock): what is on, where it is, pause/seek/stop fro
 every 15 seconds and when it ends, so Continue Watching is right even for films started outside Foyer."""
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -32,6 +33,32 @@ def session_env():
         if k in DESKTOP_VARS and v:
             env.setdefault(k, v)
     return env
+
+
+def own_unit(env):
+    """The command prefix that starts the player as a systemd unit of its own, or [] when Foyer isn't a service itself.
+    Inside Foyer's service, stopping or restarting Foyer would end the film, and the service's NoNewPrivileges would stop
+    the 3D player from switching the projector (it uses sudo). The unit gets this environment by name, so no value (a key,
+    say) shows in a command line."""
+    try:
+        with open("/proc/self/cgroup") as f:
+            service = f.read().strip().endswith(".service")
+    except OSError:
+        return []
+    run = shutil.which("systemd-run")
+    if not service or not run:
+        return []
+    base = [run, "--user", "--quiet", "--collect", "--wait"]
+    try:
+        if subprocess.run(base + ["--expand-environment=no", "true"], capture_output=True, timeout=5, env=env).returncode:
+            return []
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    ours = re.compile(r"INVOCATION_ID|JOURNAL_STREAM|SYSTEMD_\w+|MANAGERPID\w*|NOTIFY_SOCKET|LISTEN_\w+|MEMORY_PRESSURE_\w+|WATCHDOG_\w+|_")
+    keep = [f"--setenv={k}" for k in env if re.fullmatch(r"[A-Za-z_]\w*", k) and not ours.fullmatch(k)]
+    # KillMode=process: what the player's wrapper leaves running behind it is left alone, as when started from a terminal
+    return base + ["--pipe", "--expand-environment=no", "--property=KillMode=process", "--description=Foyer's player",
+                   "--working-directory=" + os.path.expanduser("~")] + keep + ["--"]
 
 
 class Player:
@@ -111,7 +138,7 @@ class Player:
         logf.write(f"\n--- {time.strftime('%F %T')} {' '.join(cmd)}\n".encode())
         env = session_env()
         start = os.path.getsize(self.log)
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, env=env, start_new_session=True,
+        proc = subprocess.Popen(own_unit(env) + cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, env=env, start_new_session=True,
                                 cwd=os.path.expanduser("~"))
         logf.close()
         self.failed = None

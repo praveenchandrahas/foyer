@@ -4,7 +4,9 @@ The best version is not the biggest file. In order:
   1. your pin (one click on the title page) always wins;
   2. a release that can be read beats one that cannot (a dead debrid link);
   3. one that carries the ORIGINAL sound, in the film's original language, beats one that does not;
-  4. then the picture: UHD > 1080p, remux > encode, Dolby Vision, HDR10+, IMAX expanded aspect (a preference);
+  4. then the picture: UHD > 1080p, IMAX expanded aspect (a preference: a taller picture shows on any screen, HDR formats
+     don't on an SDR projector), remux > encode, Dolby Vision, HDR10+. Something under half the film's running time (a
+     prologue, a preview) never beats the film;
   5. then a lossless original over a lossy one, then bitrate (not size).
 
 What counts as the original track, per release, in order of evidence:
@@ -167,8 +169,9 @@ def rank_title(title, probes, pins, prefs, orig_lang=None, runtime_min=None):
                      r.get("dur") or 0)
             key = (r["id"] == pin.get("release"), r["available"] is not False, grade, r["size"])
         else:
-            key = (r["id"] == pin.get("release"), r["available"] is not False, has_orig,
-                   res, remux, dv, hdr10p, hdr, imax if prefs.get("prefer_imax", True) else False,
+            whole = not (r.get("dur") and runtime_min and r["dur"] < runtime_min * 30)
+            key = (r["id"] == pin.get("release"), r["available"] is not False, whole, has_orig,
+                   res, imax if prefs.get("prefer_imax", True) else False, remux, dv, hdr10p, hdr,
                    bool(orig and orig.get("lossless")), bitrate)
         r["_key"] = key
         r["_v"] = (res, remux, dv, hdr10p, hdr, imax)

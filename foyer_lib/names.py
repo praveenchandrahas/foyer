@@ -9,10 +9,12 @@ SITE_TAG = re.compile(r"^\s*(?:www\.)?[\w-]+\.(?:org|com|net|to|me|cc|ru|io|tv|i
 LEAD_BRACKET = re.compile(r"^\s*(?:\[[^\]]*\]\s*)+")
 YEAR = re.compile(r"(?<![\w])\(?((?:19|20)\d{2})(?![\d]|[x×]\d)", re.I)
 TV = re.compile(r"(?<![a-z0-9])s(\d{1,2})[ ._-]?e(\d{1,3})(?:[ ._-]?e?(\d{1,3}))?(?![a-z0-9])|(?<![a-z0-9])(\d{1,2})x(\d{2,3})(?![a-z0-9])", re.I)
+TV_WORDS = re.compile(r"(?<![a-z0-9])(?:season|series)[ ._-]*(\d{1,2})[ ._-]+(?:episode|part|ep)[ ._-]*(\d{1,3})(?![a-z0-9])", re.I)
 SEASON_ONLY = re.compile(r"(?<![a-z0-9])(?:s(\d{1,2})(?![a-z0-9e])|season[ ._-]?(\d{1,2}))", re.I)
 QUALITY_START = re.compile(
     r"(?<![a-z0-9])(2160p|4k|uhd|1080[pi]|720p|576p|480[pi]|blu[- ]?ray|bdrip|brrip|web[- ]?dl|web[- ]?rip|webrip|remux|hdtv|dvdrip|dvd|"
     r"hdr10\+?|hdr|dovi|x26[45]|h[ .]?26[45]|hevc|multi|repack|proper|imax|hybrid|internal|3d|hsbs|sbs|hou|mvc)(?![a-z0-9])", re.I)
+NUMBERED = re.compile(r"^\s*(\d{1,2})(?:\.\s*|\)\s*|\s+-\s+)(?=\S)")          # "06.The Avengers": its place in a pack
 IMDB = re.compile(r"tt\d{7,10}")
 BAD_GROUPS = {"dl", "hd", "ray", "rip", "ma", "x", "264", "265", "5", "1", "0", "3", "7", "10", "hdr", "dv", "atmos", "mkv"}
 B = r"(?<![a-z0-9])"
@@ -133,7 +135,7 @@ def parse_name(stem, folder=""):
     s = re.sub(r"[._]+", " ", strip_tags(stem))
     out = {"kind": "film", "title": "", "year": None, "key": "", "season": None, "episode": None, "chips": chips_of(s),
            "group": release_group(stem), "imdb": found.group(0) if found else None}
-    m = TV.search(s)
+    m = TV.search(s) or TV_WORDS.search(s)
     if m and m.start() > 0:
         before = s[:m.start()]
         ym = list(YEAR.finditer(before))

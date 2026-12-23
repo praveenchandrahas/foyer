@@ -145,6 +145,8 @@ main { padding-bottom: 120px; outline: none; }
 .card .tags .badge { font-size: 10px; padding: 3px 6px; background: rgba(0,0,0,.62); backdrop-filter: blur(6px); }
 .card .corner { position: absolute; right: 8px; top: 8px; z-index: 2; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
   font-size: 13px; background: rgba(0,0,0,.6); backdrop-filter: blur(6px); }
+.card.dead .art img, .card.dead .art .ph { filter: grayscale(1) brightness(.4); }
+.card.dead .hover-play { display: none; }
 .card .corner.w { background: var(--green); color: #04150c; font-weight: 800; }
 .card .prog { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.2); z-index: 2; }
 .card .prog i { display: block; height: 100%; background: var(--gold); }

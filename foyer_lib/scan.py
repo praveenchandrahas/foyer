@@ -9,7 +9,7 @@ import time
 from . import names
 
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".webm", ".wmv", ".iso"}
-JUNK = re.compile(r"(^|[\s._-])sample([\s._-]|$)|_sample\.|teaser.trailer|(^|[\s._-])promo([\s._-]|$)|imax_tlr|更多无水印", re.I)
+JUNK = re.compile(r"(^|[\s._-])sample([\s._-]|$)|_sample\.|teaser.trailer|(^|[\s._-])promo([\s._-]|$)|imax_tlr|更多无水印|desktop[-_.]amd64", re.I)
 EXTRA = re.compile(r"featurette|behind.the.scenes|deleted.scenes|making.of|interview|bonus|(^|[\s._-])extras?([\s._-]|$)|gag.reel|trailer", re.I)
 EDITION = [
     (re.compile(r"director'?s[ ._-]?cut|\bdc\b", re.I), "Director's Cut"),
@@ -211,12 +211,14 @@ def kind_of(rec, rules, cfg=None):
         return "music"
     if top == "Movie-Demos" or (names.parse_clip(stem) and rec["size"] < 4e9):
         return "clip"
+    p = names.parse_name(stem, rec["folder"])
+    if rec["size"] > 10e9 and p["year"] and names.parse_branded(stem):     # "[Group] Film (2023) [UHD Remux]", not "[Dolby] Leaf"
+        return "film"
     if top == "Demos" or names.parse_branded(stem) or DEMO_HINT.search(name) or DEMO_HINT.search(rec["folder"]):
         return "demo"
     for pat, _t, _y in rules["concert"]:
         if pat.search(top) or pat.search(name):
             return "concert"
-    p = names.parse_name(stem, rec["folder"])
     if p["kind"] == "episode":
         return "episode"
     for pat, _ in rules["tv"]:
@@ -227,10 +229,16 @@ def kind_of(rec, rules, cfg=None):
     return "film"
 
 
+def stem_of(rec):
+    """The file's name without its extension, and without its number when the whole folder is numbered (see build)."""
+    stem = os.path.splitext(os.path.basename(rec["path"]))[0]
+    return names.NUMBERED.sub("", stem) if rec.get("numbered") else stem
+
+
 def film_identity(rec, rules):
     """(title, year, groups, franchise, from_rules) for a film file, using the owner's rules first."""
     name = os.path.basename(rec["path"])
-    stem = os.path.splitext(name)[0]
+    stem = stem_of(rec)
     top = rec["top"] or ""
     pack = rec.get("pack")                    # a folder of several different films: each file names its own film
     for text in ((name,) if pack else (top, name)):
@@ -291,7 +299,11 @@ def build(cfg, recs=None, rules=None):
                 r["kind"] = "extra"
                 extras_of.setdefault(folder, []).append(r)
         feats = [r for r in rs if r["kind"] in ("film", "disc")]
-        titles = {names.parse_name(os.path.splitext(os.path.basename(r["path"]))[0])["key"] for r in feats}
+        nums = [names.NUMBERED.match(os.path.basename(r["path"])) for r in feats]
+        if feats and all(nums) and len({m.group(1) for m in nums}) > 1:          # every file has a number: not "12.Angry.Men"
+            for r in feats:
+                r["numbered"] = bool(names.parse_name(os.path.splitext(os.path.basename(r["path"]))[0])["year"])   # else it may be a part, not a film
+        titles = {names.parse_name(stem_of(r))["key"] for r in feats}
         if len(feats) > 1 and len(titles - {""}) > 1:          # a collection pack (four Matrix films in one folder), not one film's versions
             for r in feats:
                 r["pack"] = True

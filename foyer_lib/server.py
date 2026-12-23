@@ -135,7 +135,7 @@ def make_handler(cat):
                 if p == "/api/status":
                     return self.send_json({"version": cat.version, "meta": cat.meta_status, "probe": cat.prober.status(),
                                            "scan": cat.scan_status, "now": cat.player.now, "tmdb": cat.tmdb.ok(),
-                                           "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status})
+                                           "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status, "notice": cat.store.notice})
                 if p == "/api/now":
                     now = dict(cat.player.now)
                     f = cat.player.failed
