@@ -329,6 +329,8 @@ body.playing .act { bottom: 96px; }
 .act.bad { border-color: rgba(239,91,91,.5); }
 .act.bad .act-say { color: #ffc9c9; }
 .act.bad .act-bar i { background: var(--red); }
+.tr-btns { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+.near { color: var(--gold2); font-size: 15px; margin: 4px 0 18px; }
 body.acting .toast { bottom: 170px; }
 body.acting.playing .toast { bottom: 236px; }
 .card.scene { cursor: pointer; }

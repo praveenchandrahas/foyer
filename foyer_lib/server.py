@@ -135,7 +135,7 @@ def make_handler(cat):
                 if p == "/api/status":
                     return self.send_json({"version": cat.version, "meta": cat.meta_status, "probe": cat.prober.status(),
                                            "scan": cat.scan_status, "now": cat.player.now, "tmdb": cat.tmdb.ok(),
-                                           "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status, "notice": cat.store.notice})
+                                           "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status, "notice": cat.store.notice, "backup": cat.offsite.status()})
                 if p == "/api/progress":
                     return self.send_json(cat.playback.progress(q.get("job")))
                 if p == "/api/now":
@@ -143,6 +143,10 @@ def make_handler(cat):
                     f = cat.player.failed
                     if f and not now.get("playing") and time.time() - f["at"] < 120:
                         now["failed"] = {"at": f["at"], "msg": f["msg"]}
+                    bad = cat.player.trouble
+                    if bad and (now.get("playing") or time.time() - bad["at"] < 3600):
+                        about = cat.by_path.get(bad["path"]) or {}
+                        now["trouble"] = {"at": bad["at"], "msg": bad["msg"], "id": about.get("id"), "title": about.get("title")}
                     return self.send_json(now)
                 m = re.fullmatch(r"/api/title/([0-9a-f]{12})", p)
                 if m:
@@ -210,6 +214,8 @@ def make_handler(cat):
                 if p == "/api/play":
                     return self.send_json(cat.playback.play(b["id"], b.get("release"), b.get("start", "resume"), b.get("mode"), b.get("aid"),
                                                    b.get("season"), b.get("episode"), b.get("intro", True), b.get("at"), b.get("job")))
+                if p == "/api/go-on":
+                    return self.send_json(cat.playback.go_on(bool(b.get("same")), b.get("at"), b.get("job")))
                 if p == "/api/control":
                     ok = cat.player.control(b["action"], b.get("value"))
                     return self.send_json({"ok": ok, "say": cat.player.say(b["action"], b.get("value")) if ok else "Nothing is playing"})

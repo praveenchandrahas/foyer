@@ -8,12 +8,15 @@ Links and addon addresses can hold account keys. They stay in this process (and 
 you played): the page gets a made-up key per copy, and the player gets an address on Foyer itself, relayed as in webdav.py.
 """
 import concurrent.futures
+import difflib
 import hashlib
+import http.client
 import json
 import os
 import re
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -24,6 +27,11 @@ UA = "Foyer/0.1"
 UNITS = {"M": 2 ** 20, "G": 2 ** 30, "T": 2 ** 40}          # addons write GB and mean GiB
 KEEP_PLAYED = 30
 LAND_WAIT_S, LAND_EVERY_S = 900, 15
+
+
+CINEMETA = "https://v3-cinemeta.strem.io"
+CINEMETA_S = 5
+NEAR = {"movie": 4, "tv": 2}         # how many of its answers are looked up on TMDB
 
 
 class SourceError(ValueError):
@@ -59,6 +67,35 @@ def parse_stream(s, addon=""):
     ready = False if re.search(r"download|⬇|⏳|uncached", tag, re.I) else True if re.search(r"\+\]|⚡", text) else None
     return {"url": s["url"], "name": (file or top or tag or "Unnamed")[:240], "size": int(size), "seeds": int(seeds.group(1)) if seeds else None,
             "chips": chips, "res": names.res_rank(chips), "ready": ready, "addon": addon}
+
+
+def alike(q, title):
+    """True when some run of words in `title` is spelled nearly like `q`; spaces, accents and punctuation don't matter."""
+    def words(x):
+        x = "".join(c for c in unicodedata.normalize("NFD", x.lower()) if not unicodedata.combining(c))
+        return re.findall(r"[^\W_]+", re.sub(r"['’]", "", x))
+    want, t = "".join(words(q)), words(title)
+    runs = ("".join(t[a:b]) for a in range(len(t)) for b in range(a + 1, len(t) + 1))
+    if len(want) < 6:                                      # in a short word, one other letter makes another word
+        return want in runs
+    return any(difflib.SequenceMatcher(None, want, r, autojunk=False).ratio() >= 0.8 for r in runs if abs(len(r) - len(want)) <= 4)
+
+
+def spelled_like(q, kind):
+    """[(title, year, IMDb id)] from Cinemeta, the catalogue Stremio searches, which forgives typos. No answer: an empty list."""
+    try:
+        rq = urllib.request.Request(f"{CINEMETA}/catalog/{'series' if kind == 'tv' else 'movie'}/top/search={urllib.parse.quote(q, safe='')}.json", headers={"User-Agent": UA})
+        with urllib.request.urlopen(rq, timeout=CINEMETA_S) as r:
+            metas = json.loads(r.read(4_000_000)).get("metas") or []
+        out = []
+        for m in metas:
+            y = re.match(r"\d{4}", str(m.get("releaseInfo") or ""))
+            imdb = str(m.get("imdb_id") or m.get("id") or "")
+            if y and re.fullmatch(r"tt\d+", imdb) and alike(q, str(m.get("name") or "")):
+                out.append((m["name"], int(y[0]), imdb))
+        return out
+    except (OSError, ValueError, AttributeError, TypeError, http.client.HTTPException):
+        return []
 
 
 def ask(name, address, kind, vid):
@@ -112,6 +149,7 @@ class Direct(webdav.WebDav):
 
 class Online:
     def __init__(self, cat):
+        self.by_imdb = {}                       # IMDb id -> TMDB's short details, for search
         self.cat, self.cfg = cat, cat.cfg
         self.copies, self.lock = {}, threading.Lock()        # key -> copy, for this run of Foyer
         self.saved = os.path.join(self.cfg["cache_dir"], "streams.json")
@@ -144,11 +182,27 @@ class Online:
 
     # ------------------------------------------------------------ finding
     def find(self, q):
-        """TMDB's films that aren't in the library, and series (one you have may lack episodes)."""
+        """Films that aren't in the library, and series (one you have may lack episodes). TMDB wants exact spelling, so Stremio's
+        own catalogue is asked as well, and what it finds under a nearly equal name comes first."""
         have = {(t["kind"] == "show", (t.get("meta") or {}).get("tmdb_id")): t["id"] for t in list(self.cat.titles.values())
                 if t["kind"] in ("film", "concert", "show") and t.get("meta")}
-        films = [{**c, "kind": "movie"} for c in self.cat.tmdb.find(q, None, "movie") if (False, c["id"]) not in have]
-        shows = [{**c, "kind": "tv", "have": (True, c["id"]) in have} for c in self.cat.tmdb.find(q, None, "tv")]
+        kinds = ("movie", "tv")
+        with concurrent.futures.ThreadPoolExecutor(9) as ex:
+            exact = {k: ex.submit(self.cat.tmdb.find, q, None, k) for k in kinds}
+            close = {k: ex.submit(spelled_like, q, k) for k in kinds}
+            listed = {k: f.result() for k, f in exact.items()}
+
+            def same(kind, title, year, imdb):
+                c = next((x for x in listed[kind] if x["title"] == title and x["year"] == year), None) or self.by_imdb.get(imdb)
+                if not c:
+                    c = self.by_imdb[imdb] = next(iter(self.cat.tmdb.find(title, year, kind, imdb=imdb)), None)
+                return c
+            near = {k: [ex.submit(same, k, *m) for m in f.result()[:NEAR[k]]] for k, f in close.items()}
+            for k in kinds:
+                merged = {c["id"]: c for c in [f.result() for f in near[k]] + listed[k] if c}      # the near ones first, each once
+                listed[k] = list(merged.values())
+        films = [{**c, "kind": "movie"} for c in listed["movie"] if (False, c["id"]) not in have]
+        shows = [{**c, "kind": "tv", "have": (True, c["id"]) in have} for c in listed["tv"]]
         return films + shows
 
     def seasons(self, tmdb):

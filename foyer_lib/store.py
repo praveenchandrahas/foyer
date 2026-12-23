@@ -10,6 +10,7 @@ import time
 
 WATCHED_PCT = 0.92
 RESUME_MIN_S = 60
+SAMPLE_OPEN_S = 12 * 3600       # a scene left open longer than this was cut off by a crash
 KEEP_BACKUPS = 30              # one a day
 
 
@@ -23,7 +24,7 @@ class Store:
         self.backups = os.path.join(cfg["data_dir"], "backups")
         self.notice = None                  # something about the saved state the page should tell once
         self.s = self._load()
-        for k in ("watchlist", "pins", "match", "history", "settings", "scenes", "scene_attempts"):
+        for k in ("watchlist", "pins", "match", "history", "settings", "scenes", "scene_attempts", "samples"):
             self.s.setdefault(k, {})
         self.s["settings"].setdefault("intro", "")
         self.changed = 0
@@ -116,11 +117,42 @@ class Store:
     def history(self):
         """{absolute path: {pos, dur, watched, updated}}, newest of Foyer's and mpv-shelf's per file."""
         with self.lock:
-            out = dict(self._shelf_history())
+            samples = self.s["samples"]             # what mpv-shelf noted while only a scene was on doesn't count
+            out = {p: h for p, h in self._shelf_history().items() if not (p in samples and self._sampled(samples[p], h))}
             for p, h in self.s["history"].items():
                 if p not in out or (h.get("updated") or 0) >= (out[p].get("updated") or 0):
                     out[p] = h
             return out
+
+    @staticmethod
+    def _sampled(w, h):
+        return w["from"] <= (h.get("updated") or 0) <= (w.get("until") or float("inf"))
+
+    def begin_sample(self, path):
+        """A scene or chapter starts: until end_sample(), where the file is doesn't count as your place in the film."""
+        with self.lock:
+            now, w, real = int(time.time()), self.s["samples"].get(path), self.history().get(path)
+            if real:                                # the shelf is about to write over its own note of it
+                self.s["history"][path] = real
+            old = self._shelf_history().get(path)
+            self.s["samples"][path] = {"from": w["from"] if w and old and self._sampled(w, old) else now}
+            self.save()
+
+    def sampling(self, path):
+        w = self.s["samples"].get(path)
+        return bool(w and "until" not in w and time.time() - w["from"] < SAMPLE_OPEN_S)
+
+    def end_sample(self, path, keep=False):
+        """The scene is over; or, with `keep`, it turned into watching the film, and the place counts from here on."""
+        with self.lock:
+            w = self.s["samples"].get(path)
+            if not w or "until" in w:
+                return
+            if keep:
+                del self.s["samples"][path]
+            else:
+                w["until"] = int(time.time()) + 5       # the shelf writes its last note as the player closes
+            self.save()
 
     def record(self, path, pos, dur, ended=False):
         if not path:

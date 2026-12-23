@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from foyer_lib import names, player, rank, scan, store  # noqa: E402
+from foyer_lib import names, offsite, player, rank, scan, store  # noqa: E402
 from foyer_lib.catalog import Catalog  # noqa: E402
 from foyer_lib.playback import CantPlay, Playback  # noqa: E402
 from foyer_lib.player import Player  # noqa: E402
@@ -290,6 +290,155 @@ class Library(unittest.TestCase):
         self.assertTrue(dead(bad, bad))
         for other in ({"ok": True}, None, {"ok": False, "err": "timed out"}, dict(bad, elsewhere=True)):
             self.assertFalse(dead(bad, other))
+
+
+class Scenes(unittest.TestCase):
+    """Playing a scene leaves your place in the film alone, in Foyer's history and in mpv-shelf's."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.shelf = os.path.join(tmp.name, "shelf.json")
+        self.st = store.Store({"data_dir": tmp.name, "library": "/lib", "shelf_history": self.shelf})
+
+    def shelf_says(self, pos, ago=0):
+        with open(self.shelf, "w") as f:
+            json.dump({"a.mkv": {"pos": pos, "dur": 9000, "updated": int(time.time()) - ago, "watched": False}}, f)
+        self.st._shelf_mtime = None
+
+    def pos(self):
+        return (self.st.history().get("/lib/a.mkv") or {}).get("pos")
+
+    def test_the_place_survives_scenes(self):
+        self.shelf_says(4434, ago=500)                       # known to the shelf only
+        for scene in (2720, 8900):
+            self.st.begin_sample("/lib/a.mkv")
+            self.shelf_says(scene)
+            self.assertEqual(self.pos(), 4434)
+            self.st.end_sample("/lib/a.mkv")
+            self.assertEqual(self.pos(), 4434)
+        self.st.s["samples"]["/lib/a.mkv"]["until"] = int(time.time()) - 1
+        self.shelf_says(5000)                                  # watched from mpv's own shelf later: that counts
+        self.assertEqual(self.pos(), 5000)
+
+    def test_a_film_only_sampled_is_not_in_progress(self):
+        self.st.begin_sample("/lib/a.mkv")
+        self.shelf_says(2720)
+        self.st.end_sample("/lib/a.mkv")
+        self.assertIsNone(self.pos())
+
+    def test_a_scene_watched_on_becomes_the_film(self):
+        self.st.begin_sample("/lib/a.mkv")
+        self.assertTrue(self.st.sampling("/lib/a.mkv"))
+        self.st.end_sample("/lib/a.mkv", keep=True)
+        self.assertFalse(self.st.sampling("/lib/a.mkv"))
+        self.st.record("/lib/a.mkv", 3400, 9000)
+        self.assertEqual(self.pos(), 3400)
+
+
+class BrokeOff(unittest.TestCase):
+    """A film that stops arriving midway, and going on from somewhere else."""
+    def setUp(self):
+        self.rels = [rel("a"), rel("longer", dur=10800), rel("same", dur=9010), rel("three", is3d=True)]
+        t = {"id": "t", "kind": "film", "releases": self.rels}
+        self.launched, self.ok = [], {"/x/a.mkv", "/x/longer.mkv", "/x/same.mkv"}
+        pl = self.player = Player.__new__(Player)
+        pl.trouble, pl.expect, pl.failed, pl.command = None, None, None, lambda c, timeout=0: self.sent.append(c)
+        self.sent = []
+        pl.launch = lambda args, path, info: self.launched.append((args, path, info)) or ["mpv"] + args
+        dav = types.SimpleNamespace(available=lambda p: p in self.dav)
+        self.dav = set()
+        cat = types.SimpleNamespace(cfg={"port": 1}, dav=dav, player=pl, titles={"t": t}, by_path={r["path"]: {"id": "t", "release": r["id"]} for r in self.rels},
+                                    release=lambda i: next(((t, r) for r in self.rels if r["id"] == i), (None, None)), store=mock.Mock(s={"settings": {}, "pins": {}}))
+        cat.store.sampling.return_value = False
+        self.p = Playback(cat)
+        self.p.mount_state = lambda path, timeout=0: "ok" if path in self.ok else "slow"
+
+    def breaks(self, i="a", pos=3005):
+        self.player.trouble = {"at": time.time(), "how": "ended", "path": f"/x/{i}.mkv", "pos": pos, "aid": 2, "msg": ""}
+
+    def went(self):
+        args, path, _ = self.launched[-1]
+        return path, next(int(a[8:]) for a in args if a.startswith("--start=")), args[-1].startswith("http")
+
+    def test_webdav_then_the_same_cut_then_the_rest(self):
+        self.dav = {"/x/a.mkv"}
+        self.breaks()
+        self.p.go_on()
+        self.assertEqual(self.went(), ("/x/a.mkv", 3000, True))
+        self.assertIn("--aid=2", self.launched[-1][0])
+        self.breaks()                                          # that broke off too
+        self.p.go_on()
+        self.assertEqual(self.went(), ("/x/same.mkv", 3003, False))
+        self.breaks("same")
+        self.p.go_on()
+        self.assertEqual(self.went()[0], "/x/longer.mkv")
+        self.breaks("longer")
+        with self.assertRaises(CantPlay):
+            self.p.go_on()
+
+    def test_the_same_copy_again(self):
+        self.breaks()
+        self.p.go_on(same=True)
+        self.assertEqual(self.went(), ("/x/a.mkv", 3000, False))
+
+    def test_an_old_card_does_nothing(self):
+        self.breaks()
+        with self.assertRaises(CantPlay):
+            self.p.go_on(at=5)
+        self.assertEqual(self.launched, [])
+
+    def test_a_stall_is_noticed_and_forgotten(self):
+        pl = self.player
+        pl.cur = {"path": "/x/a.mkv", "intro": False}
+        now = {"buffering": True, "buffered": 0}
+        with mock.patch.object(player.time, "time") as clock:
+            clock.return_value = 1000.0
+            pl._watch_stall("/x/a.mkv", 60.0, now)
+            clock.return_value = 1015.0
+            pl._watch_stall("/x/a.mkv", 60.0, now)
+            self.assertIsNone(pl.trouble)
+            clock.return_value = 1021.0
+            pl._watch_stall("/x/a.mkv", 60.0, now)
+            self.assertIn("stopped arriving", pl.trouble["msg"])
+            self.assertTrue(any(c[0] == "keybind" for c in self.sent))
+            pl._watch_stall("/x/a.mkv", 61.0, {"buffering": False})
+            self.assertIsNone(pl.trouble)
+            for t in range(1100, 1150, 5):                    # slow, but coming
+                clock.return_value = float(t)
+                pl._watch_stall("/x/a.mkv", 61.0, {"buffering": True, "buffered": (t - 1100) / 10})
+            self.assertIsNone(pl.trouble)
+
+    def test_how_the_player_ended(self):
+        pl = self.player
+        pl.proc, pl.log_from, pl.expect = types.SimpleNamespace(wait=lambda s: 0), 0, {"path": "/x/a.mkv"}
+        for end, pos, bad in (("Exiting... (Quit)", 3000, False), ("Exiting... (End of file)", 3000, True), ("Exiting... (End of file)", 8900, False), ("", 3000, False)):
+            pl.trouble, pl._log_since = None, lambda start, end=end: end
+            pl._check_end({"path": "/x/a.mkv", "pos": pos, "dur": 9000}, 1)
+            self.assertEqual(bool(pl.trouble), bad, (end, pos))
+
+
+class Offsite(unittest.TestCase):
+    def test_copies_when_changed_and_tells_when_it_fails_for_days(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "state.json"), "w") as f:
+                f.write("{}")
+            st = types.SimpleNamespace(notice=None)
+            o = offsite.Offsite({"backup_to": "r:x", "data_dir": d}, st)
+            ini = os.path.join(d, "foyer.ini")
+            with open(ini, "w") as f:
+                f.write("[foyer]")
+            with mock.patch.object(offsite.config, "CONFIG", ini), mock.patch.object(offsite.shutil, "which", return_value="/bin/rclone"), mock.patch.object(offsite.subprocess, "run") as run:
+                run.return_value = types.SimpleNamespace(returncode=0, stderr="")
+                self.assertTrue(o.run() and o.run())
+                self.assertEqual([c[0][0][1] for c in run.call_args_list], ["copy", "copyto"])       # never sync, which deletes
+                self.assertEqual(run.call_args[0][0][3], "r:x/foyer.ini")
+                os.utime(os.path.join(d, "state.json"), (1, 1))
+                run.return_value = types.SimpleNamespace(returncode=1, stderr="no network")
+                self.assertFalse(o.run())
+                self.assertIsNone(st.notice)
+                o.ok_at -= 4 * 86400
+                o.run()
+                self.assertIn("no network", st.notice)
 
 
 if __name__ == "__main__":

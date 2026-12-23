@@ -28,7 +28,7 @@ jobs:
       - name: Unit tests
         run: bash tests/run.sh
       - name: JavaScript parses
-        run: node --check web/app.js && node --check web/sw.js
+        run: node --check web/app.js && node --check web/sw.js && node tests/match.test.js
       - name: Demo fonts and Pillow
         run: |
           sudo apt-get update -q

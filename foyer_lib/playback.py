@@ -13,6 +13,8 @@ import urllib.parse
 from . import fingerprint, webdav
 from .player import clock
 
+BACK_S = 5                          # how far back a film goes on after it broke off
+GIVE_UP_S = 3600                    # how long a copy that failed midway is passed over
 REMEMBER_S = 600                    # how long a file counts as readable, or not, before it is tried again
 
 
@@ -69,15 +71,70 @@ class Playback:
         self.cat, self.cfg = cat, cat.cfg
         self._read = {}                             # path -> (unreadable, checked at)
         self._job = None                            # the last thing asked for, as progress() reports it
+        self._on = {}                               # what play() started last: the path, over WebDAV or not, 3D or not
+        self._gave_up = {}                          # (path, over WebDAV) -> when it failed midway
         self._mine = threading.local()              # and this thread's own, which a newer one may have replaced
 
     def play(self, tid, release=None, start="resume", mode=None, aid=None, season=None, episode=None, intro=True, at=None, job=None):
         with self.job(job):
             p = self.plan(tid, release, start, mode, aid, season, episode, intro, at)
             self.tell(0.55, "Starting the 3D player; the projector switches to 3D" if p.three else "Starting the player")
-            cmd = self.cat.player.launch(options(p), p.release["path"], {"id": tid})
+            cmd = self.cat.player.launch(options(p), p.release["path"], {"id": tid, "sample": at is not None})
+            self._on = {"path": p.release["path"], "relayed": p.source != p.release["path"], "three": p.three, "sample": at is not None}
             self.launched(p.begin, p.note)
         return {"release": p.release["id"], "cmd": cmd[1:], "intro": bool(p.intro), "note": p.note}
+
+    def go_on(self, same=False, at=None, job=None):
+        """The film that is on, or was, stopped arriving: go on a few seconds earlier, in 2D over WebDAV if it came from the mount,
+        else from the next copy that reads; or, with `same`, try that very copy again. `at` names the trouble the page showed."""
+        with self.job(job):
+            bad = self.cat.player.trouble
+            if not bad or (at is not None and abs(at - bad["at"]) > 0.01):
+                raise CantPlay("That film is no longer waiting; press Resume on its page")
+            info = self.cat.by_path.get(bad["path"]) or {}
+            t, r = self.cat.release(info.get("release"))
+            if not r:
+                raise CantPlay("This one isn't in the library, so there is no other copy to go on with")
+            was = self._on if self._on.get("path") == bad["path"] else {}
+            relayed, three, now = was.get("relayed", False), was.get("three", bool(r.get("is3d"))), time.time()
+            pos = max(0.0, float(bad["pos"]) - BACK_S)
+            if same:
+                pick, over, when = r, relayed, pos
+            else:
+                self._gave_up[(r["path"], relayed)] = now
+                pick, over, when = self._next_copy(t, r, pos, three)
+            p = Plan(title=t, release=pick, source=self.relay_url(pick) if over else pick["path"], begin=float(when), three=three,
+                     flatten=bool(pick.get("is3d")) and not three, aid=bad.get("aid") if pick is r else pick.get("play_aid"),
+                     note=None if same else "The same file, over WebDAV" if pick is r else f"Now playing {pick['name']}")
+            self.tell(0.55, "Starting the player")
+            sample = was.get("sample", False) and self.cat.store.sampling(r["path"])
+            cmd = self.cat.player.launch(options(p), pick["path"], {"id": t["id"], "sample": sample})
+            self._on = {"path": pick["path"], "relayed": over, "three": three, "sample": sample}
+            self.launched(p.begin, p.note)
+        return {"release": pick["id"], "cmd": cmd[1:], "note": p.note}
+
+    def _next_copy(self, t, r, pos, three):
+        """(copy, over WebDAV or not, the time in it): the same file over WebDAV first, then the copies whose cut is known to match,
+        then the rest, best first."""
+        dav, now = self.cat.dav, time.time()
+
+        def fresh(x, over):
+            return now - self._gave_up.get((x["path"], over), 0) > GIVE_UP_S
+        self.tell(0.15, "Trying the same file over WebDAV")
+        if dav and not three and not r.get("disc") and fresh(r, True) and dav.available(r["path"]):
+            return r, True, pos
+        self.tell(0.3, "Looking for another copy, and the same moment in it")
+        rels = self._episode(t, r["id"], None, None) if t["kind"] == "show" else t["releases"]
+        others = [(x, self.map_time(r, pos, x)) for x in rels if x is not r and not x.get("disc") and bool(x.get("is3d")) == bool(r.get("is3d"))]
+        same_cut = [m for m in others if m[1] is not None or (m[0].get("dur") and r.get("dur") and abs(float(m[0]["dur"]) - float(r["dur"])) <= 30)]
+        for x, when in same_cut + [m for m in others if m not in same_cut]:
+            when = when if when is not None else self.carry_time(r, pos, x)
+            self._read.pop(x["path"], None)              # the mount has just failed: what it said before doesn't count
+            if fresh(x, False) and self.mount_state(x["path"], 8.0) == "ok":
+                return x, False, when
+            if dav and not three and fresh(x, True) and dav.available(x["path"]):
+                return x, True, when
+        raise CantPlay("No other copy of this can be read right now")
 
     # ------------------------------------------------------------ what is going on, for the page
     @contextlib.contextmanager

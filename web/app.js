@@ -221,14 +221,13 @@ const isTest = (s) => s.k === "test" || /test|tone|calibrat|channel check|quick 
 function hay(s) {
   let h = S.hay.get(s.id);
   if (!h) {
-    const q = s.q || {};
-    h = [s.t, s.ot, s.y, ...(s.ca || []), ...(s.d || []), s.c, ...(s.g || []), ...(s.sh || []), ...(s.kw || []), s.br, s.fm, s.fmt, s.tg,
-         q.res, q.hdr, q.a, q.obj, q.imax ? "imax" : "", q.d3 ? "3d" : "", LANGS[s.l], ...(S.scenesBy.get(s.id) || []).map((x) => x.name)].filter(Boolean).join(" ").toLowerCase();
+    const q = s.q || {}, names = [s.t, s.ot, s.c, s.fm, ...(s.ca || []), ...(s.d || [])];
+    h = matcher([...names, s.y, ...(s.g || []), ...(s.sh || []), ...(s.kw || []), s.br, s.fmt, s.tg,
+         q.res, q.hdr, q.a, q.obj, q.imax ? "imax" : "", q.d3 ? "3d" : "", LANGS[s.l], ...(S.scenesBy.get(s.id) || []).map((x) => x.name)].filter(Boolean).join(" "), names);
     S.hay.set(s.id, h);
   }
   return h;
 }
-const norm = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 function parseQuery(q) {
   const filters = [], words = [];
   const re = /(\w+):("[^"]+"|\S+)|"([^"]+)"|(\S+)/g; let m;
@@ -269,18 +268,20 @@ const FLAGS = {
   "dts-hd": (s) => /DTS-HD/.test(s.q?.a || ""), truehd: (s) => /TrueHD/.test(s.q?.a || ""), unwatched: (s) => !s.w, watched: (s) => !!s.w,
   "in-progress": (s) => !!s.pr, mylist: (s) => !!s.wl, upmix: (s) => !!s.q?.up,
 };
-function search(q) {
+// how = matches: as typed; near: spelled nearly like it, for when that finds nothing
+function search(q, how = matches) {
   const { filters, words } = parseQuery(q);
   const whole = norm(q.trim());
   const out = [];
   for (const s of S.items) {
     if (!filters.every((f) => f(s))) continue;
-    const h = norm(hay(s));
-    if (!words.every((w) => h.includes(w))) continue;
+    const h = hay(s);
+    if (!words.every((w) => how(h, w))) continue;
     const t = norm(s.t);
     let score = 0;
     if (words.length) {
       if (t === whole) score += 200; else if (t.startsWith(whole)) score += 120; else if (t.includes(whole)) score += 70;
+      else if (squash(whole).length >= 3 && (h.names[0].includes(squash(whole)) || h.initials.has(squash(whole)))) score += 60;
       for (const w of words) { if (t.includes(w)) score += 12; if ((s.ca || []).some((c) => norm(c).includes(w)) || (s.d || []).some((c) => norm(c).includes(w))) score += 25; }
     }
     score += (s.r || 0) + ({ film: 6, show: 6, concert: 4, intro: 5, demo: 1, music: 0, clip: 0, test: 0 }[s.k] || 0);
@@ -288,10 +289,10 @@ function search(q) {
   }
   return out.sort((a, b) => b[0] - a[0]).map((x) => x[1]);
 }
-function people(q) {
+function people(q, how = matches) {
   const w = norm(q.trim()); if (w.length < 3 || w.includes(":")) return [];
   const m = new Map();
-  for (const s of films().concat(shows())) for (const p of [...(s.ca || []), ...(s.d || [])]) if (norm(p).includes(w)) m.set(p, (m.get(p) || 0) + 1);
+  for (const s of films().concat(shows())) for (const p of [...(s.ca || []), ...(s.d || [])]) if (norm(p).includes(w) || (how === near && near(matcher(p, [p]), w))) m.set(p, (m.get(p) || 0) + 1);
   return [...m].sort((a, b) => b[1] - a[1]).slice(0, 12);
 }
 
@@ -627,16 +628,18 @@ function vCollection(r) {
 function vSearch(r) {
   const q = r.q.q || "";
   if ($("#q").value !== q && document.activeElement !== $("#q")) $("#q").value = q;
-  const res = q.trim() ? search(q) : [];
+  const words = parseQuery(q).words;
+  const find = (how) => [q.trim() ? search(q, how) : [], people(q, how),
+    words.length ? S.scenes.filter((x) => { const t = S.byId.get(x.tid)?.t || "", m = matcher(`${x.name} ${t} ${x.epname || ""}`, [x.name, t, x.epname]); return words.every((w) => how(m, w)); }) : []];
+  let [res, ppl, scenes] = find(matches), close = false;
+  if (words.length && !res.length && !ppl.length && !scenes.length) { [res, ppl, scenes] = find(near); close = !!(res.length || ppl.length || scenes.length); }
   const groups = [["Films", (s) => s.k === "film" || s.k === "concert", posterCard, ""], ["Series", (s) => s.k === "show", posterCard, ""],
     ["Intros", (s) => s.k === "intro", (s) => wideCard(s), " wide"], ["Showcase", (s) => ["demo", "test", "music"].includes(s.k), (s) => wideCard(s), " wide"],
     ["Movie scenes", (s) => s.k === "clip", (s) => wideCard(s), " wide"]];
-  const ppl = people(q);
-  const words = parseQuery(q).words;
-  const scenes = words.length ? S.scenes.filter((x) => { const h = norm(`${x.name} ${S.byId.get(x.tid)?.t || ""} ${x.epname || ""}`); return words.every((w) => h.includes(w)); }) : [];
   const help = `<div class="search-help">Type words, or narrow with
     ${["year:2010-2019", "rating:8", "dir:nolan", "actor:\"tom hardy\"", "genre:sci", "lang:te", "runtime:<100", "atmos", "dtsx", "dv", "imax", "4k", "3d", "unwatched", "is:scene", "in:\"Reference Scenes\""].map((x) => `<code data-ins="${esc(x)}">${esc(x)}</code>`).join(" ")}</div>`;
   view.innerHTML = `<div class="page"><div class="page-head"><h1>${q.trim() ? `Results for “${esc(q)}”` : "Search"}</h1>${q.trim() ? `<span class="count">${res.length}</span>` : ""}</div>${help}
+    ${close ? `<p class="near">Nothing matches “${esc(q)}” exactly. These are spelled nearly like it.</p>` : ""}
     ${ppl.length ? `<div class="filters">${ppl.map(([p, n]) => `<a class="chip" href="#/p/${encodeURIComponent(p)}">${esc(p)}<span class="n">${n}</span></a>`).join("")}</div>` : ""}
     ${scenes.length ? `<h2 class="group-title">Scenes · ${scenes.length}</h2><div class="grid wide">${scenes.map((x) => sceneCard(x)).join("")}</div>` : ""}
     ${groups.map(([title, fn, render, cls]) => { const g = res.filter(fn); return g.length ? `<h2 class="group-title">${title} · ${g.length}</h2><div class="grid${cls}">${g.slice(0, 120).map(render).join("")}</div>` : ""; }).join("")}
@@ -1021,6 +1024,7 @@ async function settings() {
       <span>Last scan</span><b>${st.scan?.at ? new Date(st.scan.at * 1000).toLocaleString() : "—"}${st.scan?.running ? " (scanning…)" : ""}</b>
       <span>Film details</span><b>${st.meta?.pending ? `${st.meta.pending} still to fetch` : "up to date"}${st.meta?.error ? ` · ${esc(st.meta.error)}` : ""}</b>
       <span>Track reading</span><b>${st.probe ? `${st.probe.known} read, ${st.probe.queued + st.probe.active} to go` : "—"}</b>
+      <span>Backup</span><b>${st.backup ? `${st.backup.at ? `copied to ${esc(st.backup.to)}, ${new Date(st.backup.at * 1000).toLocaleString()}` : `to ${esc(st.backup.to)}, not yet`}${st.backup.error ? ` · failed: ${esc(st.backup.error)}` : ""}` : "on this disk only"}</b>
       <span>Auto scenes</span><b>${st.scenes_auto ? `${st.scenes_auto.enabled ? "on" : "off"} · ${st.scenes_auto.gemini ? "scene book + Gemini" : "scene book only"}${st.scenes_auto.pending ? ` · ${st.scenes_auto.pending} queued` : ""}${st.scenes_auto.running ? ` (${esc(st.scenes_auto.running)})` : ""}${st.scenes_auto.error ? ` · ${esc(st.scenes_auto.error)}` : ""}` : "—"}</b>
     </div>
     <div style="margin-top:20px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small gold" id="rescan">Scan for new files now</button><button class="btn small ghost" id="auto-scenes-all">Find scenes for new films</button><button class="btn small ghost" id="sclose">Close</button></div>
@@ -1114,6 +1118,7 @@ async function pollNow() {
   let n; try { n = await api("/api/now"); } catch { return; }
   S.now = n;
   if (n.failed && n.failed.at !== S.failShown) { S.failShown = n.failed.at; if (!act) toast(n.failed.msg, 8000); }
+  showTrouble(n.trouble);
   const bar = $("#np");
   if (!n.playing) { bar.hidden = true; document.body.classList.remove("playing"); return; }
   bar.hidden = false; document.body.classList.add("playing");
@@ -1130,6 +1135,21 @@ async function pollNow() {
   $("#np-time").textContent = n.dur ? `${fmtTime(n.pos)} / ${fmtTime(n.dur)}` : fmtTime(n.pos);
   $("#np-pp").textContent = n.paused ? "▶" : "❚❚";
 }
+// a film that stopped arriving midway: say so, and offer to go on from another copy
+function showTrouble(t) {
+  const box = $("#trouble"), on = !!t && t.at !== S.troubleGone && !act;
+  box.hidden = !on;
+  if (!on) return;
+  S.trouble = t; $("#tr-title").textContent = t.title || "The film"; $("#tr-say").textContent = t.msg;
+  $("#tr-go").hidden = $("#tr-same").hidden = !t.id;
+}
+function goOn(same) {
+  const t = S.trouble; S.troubleGone = t.at; $("#trouble").hidden = true;
+  return follow(t.title || "The film", same ? "Trying this copy again" : "Looking for another copy", `go-on ${t.at} ${same}`, (job) => api("/api/go-on", { at: t.at, same, job }));
+}
+$("#tr-go").addEventListener("click", () => goOn(false));
+$("#tr-same").addEventListener("click", () => goOn(true));
+$("#tr-x").addEventListener("click", () => { S.troubleGone = S.trouble.at; $("#trouble").hidden = true; });
 function markNow() {
   const n = S.now; if (!n.playing || !n.id) { toast("This file isn't a film in the library"); return; }
   const s = S.byId.get(n.id);

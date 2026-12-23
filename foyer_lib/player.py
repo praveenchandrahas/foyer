@@ -5,10 +5,13 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import threading
 import time
+
+from .store import WATCHED_PCT
 
 PROPS = ["core-idle", "demuxer-cache-duration", "path", "time-pos", "duration", "pause", "media-title", "current-tracks/audio", "volume", "mute", "chapter",
          "chapters", "current-tracks/sub"]
@@ -35,10 +38,24 @@ def session_env():
     return env
 
 
+SAMPLE_S = 600                      # a scene watched this long has become watching the film
+STALL_S = 20                        # the picture waits, and nothing more of the file has come for this long
+SLOW_S = 60                         # it waits this long in one go, though something does come
+GO_ON_KEY = "F8"
+
+
 def clock(sec):
     """3725 -> "1:02:05"."""
     h, m, s = int(sec // 3600), int(sec % 3600 // 60), int(sec % 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def alive(pid):
+    try:
+        with open(f"/proc/{int(pid)}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, TypeError, ValueError, IndexError):
+        return False
 
 
 def own_unit(env):
@@ -79,6 +96,9 @@ class Player:
         self.on_mark = None                 # on_mark(path, pos, info): a key pressed in mpv (script-message foyer-mark)
         self.relayed = lambda url: None     # relayed(url) -> the library path behind one of Foyer's own /dav/ addresses
         self.proc, self.linked = None, 0    # what launch() started, and when the socket last answered
+        self.trouble = None                 # {"at", "path", "pos", "aid", "how", "msg"}: a film that stopped arriving midway
+        self.on_go_on = None                # on_go_on(): GO_ON_KEY pressed in mpv while it is stuck
+        self.log_from = 0
         self.failed = None                  # {"at", "msg", "path"}: the last start that ended without playing anything
         threading.Thread(target=self._watch, daemon=True).start()
 
@@ -177,16 +197,28 @@ class Player:
     # ------------------------------------------------------------ starting
     def launch(self, args, path, info):
         if self.running():
+            pid, stuck = (self.command(["get_property", "pid"]) or {}).get("data"), self.trouble
             self.command(["quit"])
             for _ in range(30):
                 time.sleep(0.1)
-                if not self.running():
+                if not (alive(pid) if stuck else self.running()):
                     break
+            else:
+                if stuck and pid:                   # blocked in a read that never returns: it can't quit by itself
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except OSError:
+                        pass
         exe = shutil.which(self.cfg["player"]) or self.cfg["player"]
         wait = self.cfg.get("buffer") or 0
         cmd = [exe] + ([f"--cache-pause-wait={wait:g}", "--cache-pause-initial=yes"] if wait else []) + args
         with self.lock:
             self.expect = {"path": path, "info": info, "at": time.time()}
+        self.trouble = None
+        if info.get("sample"):
+            self.store.begin_sample(path)
+        else:
+            self.store.end_sample(path)
         logf = open(self.log, "ab")
         logf.write(f"\n--- {time.strftime('%F %T')} {' '.join(cmd)}\n".encode())
         env = session_env()
@@ -194,7 +226,7 @@ class Player:
         proc = subprocess.Popen(own_unit(env) + cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, env=env, start_new_session=True,
                                 cwd=os.path.expanduser("~"))
         logf.close()
-        self.proc, self.failed = proc, None
+        self.proc, self.failed, self.log_from = proc, None, start
         threading.Thread(target=self._check_start, args=(proc, path, start), daemon=True).start()
         return cmd
 
@@ -213,12 +245,7 @@ class Player:
             return
         if self.cur and self.cur.get("path") == path:
             return
-        try:
-            with open(self.log, "rb") as f:
-                f.seek(log_from)
-                tail = f.read().decode("utf-8", "replace")
-        except OSError:
-            tail = ""
+        tail = self._log_since(log_from)
         if "Playing:" in tail and "Errors when loading file" not in tail:
             return
         reason = next((ln.strip() for ln in tail.splitlines() if any(k in ln for k in (
@@ -227,13 +254,67 @@ class Player:
                        "msg": "The player couldn't open this file" + (f" ({reason})" if reason else "") +
                               ". It may be unreadable on the mount right now; try another version."}
 
+    def _log_since(self, start):
+        try:
+            with open(self.log, "rb") as f:
+                f.seek(start)
+                return f.read().decode("utf-8", "replace")
+        except OSError:
+            return ""
+
+    # ------------------------------------------------------------ a film that stops arriving midway
+    def _watch_stall(self, path, pos, now):
+        """Called every second while a file is on: notice when the picture waits and no more of the file comes."""
+        c, t = self.cur, time.time()
+        if not now["buffering"] or pos is None or c["intro"]:
+            c.pop("wait", None)
+            if self.trouble and self.trouble["how"] == "stalled" and self.trouble["path"] == path:
+                self.trouble = None                  # it came back by itself
+                self.command(["keybind", GO_ON_KEY, "ignore"])
+                self.command(["show-text", "", 1])
+            return
+        have = now.get("buffered") or 0
+        w = c.setdefault("wait", {"since": t, "grew": t, "have": have})
+        if have > w["have"] + 0.3:
+            w.update(grew=t, have=have)
+        if t - w["grew"] < STALL_S and t - w["since"] < SLOW_S:
+            return
+        if not self.trouble:
+            self._trouble("stalled", path, pos, (now.get("audio") or {}).get("id"), f"The film stopped at {clock(pos)}: the file " +
+                          ("has stopped arriving" if t - w["grew"] >= STALL_S else "is arriving too slowly to play"))
+            self.command(["keybind", GO_ON_KEY, "script-message foyer-go-on"])
+        if self.trouble and t - w.get("told", 0) > 10:
+            w["told"] = t
+            self.command(["show-text", f"The film isn't arriving.  {GO_ON_KEY}: continue from another copy", 9500])
+
+    def _trouble(self, how, path, pos, aid, msg):
+        self.trouble = {"at": time.time(), "how": how, "path": path, "pos": pos, "aid": aid, "msg": msg}
+        print(f"foyer: {msg} ({os.path.basename(path)})", flush=True)
+
+    def _check_end(self, c, aid):
+        """The player has closed. mpv takes a read error for the end of the file, so an "end" well before the end is a failure."""
+        want, proc = self.expect or {}, self.proc
+        if not proc or c.get("path") != want.get("path") or c.get("intro") or not c.get("dur") or c["pos"] / c["dur"] >= WATCHED_PCT:
+            return
+        try:
+            proc.wait(5)
+        except subprocess.TimeoutExpired:
+            return
+        if self.expect is not want:                  # something newer was started meanwhile
+            return
+        why = re.findall(r"Exiting\.\.\. \((.*?)\)", self._log_since(self.log_from))
+        if why and why[-1] != "Quit":
+            self._trouble("ended", c["path"], c["pos"], aid, f"The film broke off at {clock(c['pos'])}: the rest of the file didn't arrive")
+
     # ------------------------------------------------------------ following
     def _finish(self, ended_hint=False):
         c = self.cur
         self.cur = None
         if not c or not c.get("path") or c.get("intro"):
             return
-        if c.get("dur") or c.get("pos"):
+        if self.store.sampling(c["path"]):
+            self.store.end_sample(c["path"])         # only a scene: your place in the film stays where it was
+        elif c.get("dur") or c.get("pos"):
             self.store.record(c["path"], c.get("pos") or 0, c.get("dur") or 0, ended=False)
 
     def _real_path(self, p):
@@ -268,7 +349,9 @@ class Player:
             except OSError:
                 pass
             if self.cur:
+                c, aid = self.cur, (self.now.get("audio") or {}).get("id")
                 self._finish()
+                self._check_end(c, aid)
             if self.now.get("playing"):
                 self.now = {"playing": False}
             time.sleep(1.5)
@@ -294,6 +377,11 @@ class Player:
                     if j.get("event") == "client-message" and (j.get("args") or [None])[0] == "foyer-mark":
                         self._mark()
                         continue
+                    if j.get("event") == "client-message" and (j.get("args") or [None])[0] == "foyer-go-on":
+                        if self.on_go_on and self.trouble:
+                            self.command(["show-text", "Looking for another copy…", 15000])
+                            threading.Thread(target=self.on_go_on, daemon=True).start()
+                        continue
                     rid = j.get("request_id")
                     if rid and 1 <= rid <= len(PROPS):
                         vals[PROPS[rid - 1]] = j.get("data") if j.get("error") == "success" else None
@@ -307,10 +395,16 @@ class Player:
                     self.cur = {"path": path, "pos": 0, "dur": 0, "saved": time.time(), "info": info,
                                 "intro": info.get("kind") == "intro"}
                 if pos is not None:
+                    if 0 < pos - self.cur["pos"] < 5:
+                        self.cur["seen"] = self.cur.get("seen", 0) + pos - self.cur["pos"]
                     self.cur["pos"] = pos
+                sample = self.store.sampling(path)
+                if sample and self.cur.get("seen", 0) >= SAMPLE_S:
+                    self.store.end_sample(path, keep=True)
+                    sample = False
                 if dur:
                     self.cur["dur"] = dur
-                if time.time() - self.cur["saved"] > 15 and not self.cur["intro"] and (self.cur["pos"] or 0) > 60:
+                if time.time() - self.cur["saved"] > 15 and not sample and not self.cur["intro"] and (self.cur["pos"] or 0) > 60:
                     self.store.record(path, self.cur["pos"], self.cur["dur"])
                     self.cur["saved"] = time.time()
                 a = vals.get("current-tracks/audio") or {}
@@ -329,4 +423,5 @@ class Player:
                     "volume": vals.get("volume"), "mute": vals.get("mute"), "chapter": vals.get("chapter"),
                     "chapters": vals.get("chapters"),
                 }
+                self._watch_stall(path, pos, self.now)
             time.sleep(1.0)

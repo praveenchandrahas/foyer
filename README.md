@@ -62,11 +62,13 @@ These work without the service too. For `foyer` to work outside the folder, link
 | **Intros** | Your own short films, which can play before a feature: none, a chosen one, or a different one each time |
 | **My List** | Your watchlist |
 
-**Search** works across everything as you type. Words match titles, cast, directors, genres, collections and scene names, and you can narrow with `year:2010-2019`, `rating:8`, `dir:nolan`, `actor:"tom hardy"`, `genre:sci`, `lang:te`, `runtime:<100`, `in:"Reference Scenes"`, `is:scene`, or flags such as `atmos dtsx dv imax 4k 3d remux unwatched`.
+**Search** works across everything as you type. Spaces and punctuation don't matter ("spiderman"), initials work ("lotr"), and when nothing matches, near spellings are shown ("interstelar"). Words match titles, cast, directors, genres, collections and scene names, and you can narrow with `year:2010-2019`, `rating:8`, `dir:nolan`, `actor:"tom hardy"`, `genre:sci`, `lang:te`, `runtime:<100`, `in:"Reference Scenes"`, `is:scene`, or flags such as `atmos dtsx dv imax 4k 3d remux unwatched`.
 
 **Title pages** show the details (cast with photos, crew, collection, where else it sits in your folders), every version with the reason the top one won, each version's audio tracks, the film's scenes and chapters, reference clips from your demo folders, and similar titles. A wrong TMDB match can be fixed from the page.
 
 **While something starts,** a card at the bottom says what Foyer is doing: checking the file, switching to WebDAV or another copy, starting the player, loading the film at the scene's time, buffering. Films start once 5 seconds are in hand (`buffer` in `foyer.ini`; 0 starts at once). The card says "Playing" only once the player reports it, and says why if it can't. Library scans and scene searches use the same card, and the player's buttons confirm what they did.
+
+**When a film stops arriving midway,** because the mount or a link fails, Foyer says so on the page and in the player, and offers to go on from another copy at the same moment (`F8` in mpv): the same file over WebDAV first, then the copies of the same cut, then the rest. For films started from Foyer it also notices when the player closes long before the end because the file broke off.
 
 **The now-playing bar** follows whatever mpv is playing, even a film started outside Foyer. It has pause, seek, chapters, volume, audio and subtitle switching, stop, and "Mark scene".
 
@@ -88,11 +90,11 @@ Each title page says why the top version won (for example "Original audio: DTS-H
 
 ### When the mount can't read a file
 
-Foyer checks the file before it starts the player. With `webdav_url` (or `webdav_from`, a seekthumbs config that already holds the address) set to the WebDAV address of the same library folder, a file that gives an error, or nothing within 10 seconds, plays over WebDAV instead: the same release, with the same resume point. The player opens an address on this computer and Foyer passes the bytes on, so your login never reaches the player or its log. If WebDAV doesn't have it either, another readable copy plays. This covers starting a film, not a mount that fails halfway through one; 3D playback always uses the mount.
+Foyer checks the file before it starts the player. With `webdav_url` (or `webdav_from`, a seekthumbs config that already holds the address) set to the WebDAV address of the same library folder, a file that gives an error, or nothing within 10 seconds, plays over WebDAV instead: the same release, with the same resume point. The player opens an address on this computer and Foyer passes the bytes on, so your login never reaches the player or its log. If WebDAV doesn't have it either, another readable copy plays. A mount that fails halfway through a film is handled as described [above](#whats-in-it). 3D playback always uses the mount.
 
 ## Scenes
 
-A scene is a named moment inside a full film or an episode, for example "the sandstorm" at 1:34:10. Its card shows the actual frame, and play starts right there, in the version it was set on, with the film's chosen audio track. You can add scenes:
+A scene is a named moment inside a full film or an episode, for example "the sandstorm" at 1:34:10. Its card shows the actual frame, and play starts right there, in the version it was set on, with the film's chosen audio track. Playing a scene doesn't move your place in the film, unless you watch on for ten minutes. You can add scenes:
 - **while watching:** press `M` in mpv (add `M script-message foyer-mark` to the player's `input.conf`), then rename the scene on the title page;
 - **on a title page:** with a name and a time, or from the file's chapter list;
 - **automatically:** click **✦ Auto-find scenes** on a title page, or **Find scenes for new films** in Settings (`foyer scenes` does the same from a terminal). With `auto_scenes = yes` in `foyer.ini`, new titles are queued by themselves after each scan. Two sources are tried in turn:
@@ -109,14 +111,15 @@ Optional, off until you set `sources` or `sources_from` in `foyer.ini`. Search t
 - **Foyer comes with no addons and recommends none.** Use ones you're allowed to use where you live, for things you're allowed to watch.
 - `sources_from` reads the addons installed in Stremio's web app from its Chrome profile, each time you search. Nothing in the profile is changed.
 - Addon addresses and links can hold account keys. They are never sent to the page or the player, which gets an address on Foyer itself. Links of what you played are kept in `streams.json` in the cache folder, readable only by you, so a film goes on after Foyer restarts.
-- **What is sent:** your search words to TMDB, and the IMDb id (with season and episode) to your addons.
+- **Misspelled titles** are found too: besides TMDB, Foyer asks Cinemeta, the catalogue Stremio itself searches.
+- **What is sent:** your search words to TMDB and Cinemeta, and the IMDb id (with season and episode) to your addons.
 - Only answers with a link are used, not bare torrents.
 
 ## Your data
 
 - **Settings:** `~/.config/foyer/foyer.ini`.
 - **State:** `~/.local/share/foyer/` holds watch history, My List, pins, match fixes, scenes (and which titles were already searched for them) and the TMDB and track caches.
-- **Daily copies of the state:** `~/.local/share/foyer/backups/`, one a day, the last 30. If `state.json` is ever damaged, Foyer sets it aside, goes back to the newest good copy and says so. They are on the same disk, so they don't replace a real backup.
+- **Daily copies of the state:** `~/.local/share/foyer/backups/`, one a day, the last 30. If `state.json` is ever damaged, Foyer sets it aside, goes back to the newest good copy and says so. They are on the same disk; set `backup_to` to an [rclone](https://rclone.org/) folder (such as `gdrive:Foyer backup`) and Foyer also copies the state and those copies there every hour when something changed. `foyer.ini` goes along, so use a private folder if it holds keys. Nothing is ever deleted there.
 - **Images:** `~/.cache/foyer/` holds posters, backdrops and frame grabs.
 
 Watch history is shared with [mpv-shelf](https://github.com/praveenchandrahas/mpv-shelf) when it's installed: the newest position wins, so Continue Watching agrees with the player's own shelf.

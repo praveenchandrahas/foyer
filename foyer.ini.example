@@ -23,6 +23,9 @@ player = mpv-object-audio
 # seconds of film to buffer before it starts, and again if it ever runs dry; 0 starts at once
 buffer = 5
 ipc_socket =
+# Also copy your lists, history, scenes and this file off this disk: an rclone remote and folder, such as "gdrive:Foyer backup".
+# Use a private one if this file holds keys. Empty = off.
+backup_to =
 ffprobe =
 
 # Optional: a seekthumbs store (github.com/praveenchandrahas/seekthumbs). Scene pictures are taken from it when it has the film,

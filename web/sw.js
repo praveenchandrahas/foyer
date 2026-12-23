@@ -2,7 +2,7 @@
 // window still opens with a "Foyer isn't running" message when the server is stopped. Library data, posters, thumbnails
 // and playback always go to the server.
 const SHELL = "foyer-shell-v2";
-const FILES = ["/", "/app.css", "/app.js", "/icon.svg", "/manifest.webmanifest", "/icon-192.png"];
+const FILES = ["/", "/app.css", "/match.js", "/app.js", "/icon.svg", "/manifest.webmanifest", "/icon-192.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

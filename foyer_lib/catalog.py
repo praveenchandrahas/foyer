@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import autoscene, browse, names, probe, rank, scan, seekpack, sources, store, tmdb, webdav
+from . import autoscene, browse, names, offsite, probe, rank, scan, seekpack, sources, store, tmdb, webdav
 from .playback import Playback
 from .player import Player, clock
 
@@ -74,6 +74,8 @@ class Catalog:
         self.player = Player(cfg, self.store, self.lookup_path)
         self.player.on_mark = self._mark_from_player
         self.playback = Playback(self)
+        self.player.on_go_on = self._go_on_from_player
+        self.offsite = offsite.Offsite(cfg, self.store)
         self.player.relayed = self.playback.relayed_path
         self.dav = webdav.from_config(cfg)
         if self.dav:
@@ -719,6 +721,12 @@ class Catalog:
             out["clips"] = [self.summary(self.titles[c], None) for c in t["clips"] if c in self.titles]
         out["scenes"] = [x for x in self.scene_list() if x["tid"] == tid]
         return out
+
+    def _go_on_from_player(self):
+        try:
+            self.playback.go_on()
+        except ValueError as e:
+            self.player.command(["show-text", str(e), 8000])
 
     def _mark_from_player(self, path, pos, info):
         if not info.get("id") or info.get("kind") not in ("film", "concert", "show"):

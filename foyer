@@ -108,6 +108,7 @@ def main(argv):
                 time.sleep(15 * 60)
                 cat.rescan()
         threading.Thread(target=periodic, daemon=True).start()
+        cat.offsite.start()
         server.serve(cat)
     elif cmd == "open":
         if not up(cfg):

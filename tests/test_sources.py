@@ -116,6 +116,27 @@ class Profile(unittest.TestCase):
         self.assertEqual(stremio.addons("/nowhere"), [])
 
 
+class Misspelled(unittest.TestCase):
+    def test_alike(self):
+        for q, t in (("interstelar", "Interstellar"), ("darkknight", "The Dark Knight"), ("shawshank redemtion", "The Shawshank Redemption"),
+                     ("spidreman", "Spider-Man: No Way Home"), ("schindlers list", "Schindler's List"), ("bahubli", "Bāhubali: The Epic"), ("heat", "Red Heat")):
+            self.assertTrue(S.alike(q, t), q)
+        for q, t in (("darkknight", "Highlander"), ("lotr", "Skarb trzech łotrów"), ("heat", "Heart"), ("lotr", "Meet the Parents"), ("parasit", "Slither"), ("", "Heat")):
+            self.assertFalse(S.alike(q, t), q)
+
+    def test_near_spellings_come_first_and_only_once(self):
+        def film(i, t, y):
+            return {"id": i, "title": t, "year": y}
+        by_id = {"tt1": film(1, "Interstellar", 2014), "tt3": film(3, "Mine Already", 2000)}
+        tmdb = mock.Mock(find=lambda q, y, k, imdb=None: [] if k == "tv" else [by_id[imdb]] if imdb else [film(2, "Interstelar", 2014), film(4, "Interstelar Wars", 2016)])
+        o = S.Online.__new__(S.Online)
+        o.by_imdb = {}
+        o.cat = mock.Mock(tmdb=tmdb, titles={"x": {"id": "x", "kind": "film", "meta": {"tmdb_id": 3}}})
+        near = [("Interstellar", 2014, "tt1"), ("Interstelar", 2014, "tt2"), ("Mine Already", 2000, "tt3")]
+        with mock.patch.object(S, "spelled_like", lambda q, k: near if k == "movie" else []):
+            self.assertEqual([c["id"] for c in o.find("interstelar")], [1, 2, 4])
+
+
 class Playing(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

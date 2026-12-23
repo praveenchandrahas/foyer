@@ -33,6 +33,7 @@ DEFAULTS = {
     "player": "mpv-object-audio",
     "buffer": "5",                       # seconds of film to have in hand before the picture moves (also after a stall); 0 = start at once
     "ffprobe": "",                       # default: ffprobe on PATH; an MVC-capable build reads 3D discs better
+    "backup_to": "",                     # an rclone remote folder ("gdrive:Foyer backup") that also gets the state and its daily copies
     "ipc_socket": "",                    # default: $XDG_RUNTIME_DIR/theater-mpv.sock, as the players use
     "min_film_mb": "300",                # smaller files are not films (samples, extras), unless they are demos
     # How the best version of a film is chosen (see rank.py). yes/no.
