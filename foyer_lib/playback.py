@@ -112,8 +112,10 @@ class Playback:
             return {k: j[k] for k in ("state", "part", "say")}
         player, begin = self.cat.player, j.get("begin")
         state, _ = player.started()
+        want = self.cfg.get("buffer") or 0
         part, say = {"starting": (0.6, j["say"]),
                      "loading": (0.8, "The player is open; loading the film" + (f" at {clock(begin)}" if begin else "")),
+                     "buffering": (0.9, f"Buffering: {min(player.now.get('buffered') or 0, want):.0f} of {want:g} s" if want else "Buffering"),
                      "intro": (1, "Playing the intro; the film follows"),
                      "playing": (1, f"Playing from {clock(begin)}" if begin else "Playing"),
                      "failed": (1, (player.failed or {}).get("msg", "")),

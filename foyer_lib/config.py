@@ -31,6 +31,7 @@ DEFAULTS = {
     "bind": "127.0.0.1",
     "port": "8686",
     "player": "mpv-object-audio",
+    "buffer": "5",                       # seconds of film to have in hand before the picture moves (also after a stall); 0 = start at once
     "ffprobe": "",                       # default: ffprobe on PATH; an MVC-capable build reads 3D discs better
     "ipc_socket": "",                    # default: $XDG_RUNTIME_DIR/theater-mpv.sock, as the players use
     "min_film_mb": "300",                # smaller files are not films (samples, extras), unless they are demos
@@ -107,6 +108,10 @@ def load():
     s["intro_titles"] = [(t.strip(), v.strip()) for t, v in cp.items("intros")] if cp.has_section("intros") else []
     s["port"] = int(s["port"])
     s["min_film_mb"] = float(s["min_film_mb"])
+    try:
+        s["buffer"] = max(0.0, float(s["buffer"] or 0))
+    except ValueError:
+        s["buffer"] = 5.0
     for k in ("prefer_original_audio", "prefer_imax", "probe", "auto_scenes"):
         s[k] = str(s[k]).lower() in ("yes", "true", "1", "on")
     if not s["tmdb_key"]:

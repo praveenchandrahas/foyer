@@ -10,7 +10,7 @@ import subprocess
 import threading
 import time
 
-PROPS = ["path", "time-pos", "duration", "pause", "media-title", "current-tracks/audio", "volume", "mute", "chapter",
+PROPS = ["core-idle", "demuxer-cache-duration", "path", "time-pos", "duration", "pause", "media-title", "current-tracks/audio", "volume", "mute", "chapter",
          "chapters", "current-tracks/sub"]
 
 
@@ -160,7 +160,7 @@ class Player:
 
     def started(self):
         """How far the last launch() has come: (state, where it plays). "starting": no answer from the player yet; "loading": it
-        is open, without a picture; "intro"; "playing"; "failed" (see self.failed); "closed": it ended before the film began."""
+        is open, without a picture; "buffering": the picture waits for more of the file; "intro"; "playing"; "failed" (see self.failed); "closed": it ended before the film began."""
         want, now = self.expect or {}, self.now
         if self.failed and self.failed["at"] >= want.get("at", 0):
             return "failed", None
@@ -168,7 +168,7 @@ class Player:
             if now.get("pos") is None:
                 return "loading", None
             if now.get("path") == want.get("path"):
-                return "playing", now["pos"]
+                return ("buffering" if now.get("buffering") else "playing"), now["pos"]
             return ("intro" if now.get("kind") == "intro" else "loading"), None
         if self.proc is not None and self.proc.poll() is not None and time.time() - want.get("at", 0) > 4:
             return "closed", None
@@ -183,7 +183,8 @@ class Player:
                 if not self.running():
                     break
         exe = shutil.which(self.cfg["player"]) or self.cfg["player"]
-        cmd = [exe] + args
+        wait = self.cfg.get("buffer") or 0
+        cmd = [exe] + ([f"--cache-pause-wait={wait:g}", "--cache-pause-initial=yes"] if wait else []) + args
         with self.lock:
             self.expect = {"path": path, "info": info, "at": time.time()}
         logf = open(self.log, "ab")
@@ -323,6 +324,8 @@ class Player:
                     "audio": {"id": a.get("id"), "codec": a.get("codec"), "title": a.get("title"), "lang": a.get("lang"),
                               "ch": a.get("demux-channel-count") or a.get("audio-channels")} if a else None,
                     "sub": {"id": sub.get("id"), "lang": sub.get("lang"), "title": sub.get("title")} if sub else None,
+                    "buffering": bool(vals.get("core-idle")) and not vals.get("pause"),      # the picture isn't moving, and nobody paused it
+                    "buffered": vals.get("demuxer-cache-duration"),
                     "volume": vals.get("volume"), "mute": vals.get("mute"), "chapter": vals.get("chapter"),
                     "chapters": vals.get("chapters"),
                 }

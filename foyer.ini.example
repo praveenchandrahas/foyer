@@ -20,6 +20,8 @@ bind = 127.0.0.1
 port = 8686
 # The command that plays a file; it must accept mpv options and expose mpv's IPC socket (below).
 player = mpv-object-audio
+# seconds of film to buffer before it starts, and again if it ever runs dry; 0 starts at once
+buffer = 5
 ipc_socket =
 ffprobe =
 

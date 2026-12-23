@@ -102,7 +102,7 @@ class Progress(unittest.TestCase):
             self.player.proc = types.SimpleNamespace(poll=lambda: None)
             return ["mpv"] + args
         self.player.launch = launch
-        cat = types.SimpleNamespace(cfg={"port": 1}, dav=None, player=self.player, titles={"t": {"id": "t", "kind": "film", "releases": [r]}},
+        cat = types.SimpleNamespace(cfg={"port": 1, "buffer": 5.0}, dav=None, player=self.player, titles={"t": {"id": "t", "kind": "film", "releases": [r]}},
                                     store=types.SimpleNamespace(s={"settings": {}, "pins": {}}))
         self.p, self.path = Playback(cat), r["path"]
         self.state = "ok"
@@ -119,7 +119,7 @@ class Progress(unittest.TestCase):
         parts = [x["part"] for x in self.said]
         for now, state, say in (({"playing": False}, "starting", "Starting the player"),
                                 ({"playing": True, "path": self.path, "pos": None}, "loading", "10:00"),
-                                ({"playing": True, "path": "/i", "pos": 3, "kind": "intro"}, "intro", "intro"),
+                                ({"playing": True, "path": self.path, "pos": 600, "buffering": True, "buffered": 2.2}, "buffering", "Buffering: 2 of 5 s"),
                                 ({"playing": True, "path": self.path, "pos": 600}, "playing", "Playing from 10:00")):
             self.player.now, self.player.linked = now, time.time() + 1
             got = self.p.progress("j")
@@ -127,6 +127,8 @@ class Progress(unittest.TestCase):
             self.assertIn(say, got["say"])
             parts.append(got["part"])
         self.assertEqual(parts, sorted(parts))                 # the bar never goes back
+        self.player.now = {"playing": True, "path": "/i", "pos": 3, "kind": "intro"}
+        self.assertEqual(self.p.progress("j")["state"], "intro")
         self.assertEqual(self.p.progress("older")["state"], "other")
 
     def test_the_film_before_does_not_count_as_playing(self):
