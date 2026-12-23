@@ -201,11 +201,11 @@ class Catalog:
             if (self.store.s["match"].get(t["id"]) or {}).get("none"):
                 continue
             k = self.meta_key(t)
-            m = self.meta.get(k)
+            m = self.meta.get(k)                   # "lite": only what a demo clip of this film needed; a film gets it all
             need_seasons = []
             if t["kind"] == "show" and m and m.get("tmdb_id"):
                 need_seasons = [s for s in t.get("seasons_raw", {}) if s not in (m.get("seasons") or {})]
-            if m is None or (m.get("miss") and time.time() - m.get("at", 0) > tmdb.RETRY_MISS_S) or need_seasons:
+            if m is None or m.get("lite") or (m.get("miss") and time.time() - m.get("at", 0) > tmdb.RETRY_MISS_S) or need_seasons:
                 jobs.append(("title", t["id"]))
         clip_films = {}
         for t in self.titles.values():

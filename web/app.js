@@ -736,9 +736,14 @@ async function vTitle(r) {
   const wl = `<button class="btn${sm.wl ? " on" : ""}" data-wl="${id}">${sm.wl ? CHECK : PLUS}My List</button>`;
   const watched = d.kind !== "show" ? `<button class="btn${sm.w ? " on" : ""}" data-watched="${id}" data-on="${sm.w ? 0 : 1}">${CHECK}${sm.w ? "Watched" : "Mark watched"}</button>` : "";
   const fix = ["film", "show", "concert"].includes(d.kind) ? `<button class="btn ghost small" data-fix="${id}">Wrong film? Fix match</button>` : "";
-  const playsAs = best && d.kind !== "show" && best.reasons?.length ? `<p class="plays-as">Plays: <b>${esc(best.reasons.join(" · "))}</b></p>` : "";
+  const playsAs = best && !sm.dead && d.kind !== "show" && best.reasons?.length ? `<p class="plays-as">Plays: <b>${esc(best.reasons.join(" · "))}</b></p>` : "";
   const going = d.resume && best && d.resume.release !== best.id && rels.find((x) => x.id === d.resume.release);
   const resumes = going ? `<p class="plays-as">Resume goes on with the copy you were watching: <b>${esc(going.name)}</b></p>` : "";
+  // unreadable here: your addons may know a copy that works. It joins this page once the mount shows it
+  const seek = sm.dead && S.labels.find && m.tmdb_id ? `${d.kind === "show" ? "tv" : "movie"}-${m.tmdb_id}` : "";
+  if (seek) FOUND.set(seek, { id: m.tmdb_id, kind: d.kind === "show" ? "tv" : "movie", title: sm.t, year: sm.y, overview: m.overview || "" });
+  const again = seek ? `<div class="btns" style="margin-top:12px"><button class="btn small gold" data-find="${seek}">Find another copy</button></div>` : "";
+  const gone = sm.dead ? `<p class="plays-as">None of the copies here can be read right now. Foyer tries them again every day.</p>${again}` : "";
   const info = `<div class="detail-info">
       ${m.logo ? `<img class="hero-logo" src="${esc(img(m.logo, "w500"))}" alt="${esc(sm.t)}">` : `<h1>${esc(sm.t)}</h1>`}
       ${m.original_title && m.original_title !== sm.t ? `<div class="ot">${esc(m.original_title)}</div>` : ""}
@@ -746,7 +751,7 @@ async function vTitle(r) {
       <div class="badges">${badgesOf(sm, 8)}${sm.q?.up ? `<span class="badge warn" title="Some versions carry an added Atmos/DTS:X remix">ADDED MIX IN SOME VERSIONS</span>` : ""}</div>
       ${m.tagline ? `<p class="tagline">${esc(m.tagline)}</p>` : ""}
       <p class="overview">${esc(m.overview || sm.tg || "")}</p>
-      <div class="btns">${primary}${secondary}${other}${wl}${watched}${trailer}</div>${resumes}${going ? playsAs.replace("Plays:", "Best version:") : playsAs}
+      <div class="btns">${primary}${secondary}${other}${wl}${watched}${trailer}</div>${gone}${resumes}${going ? playsAs.replace("Plays:", "Best version:") : playsAs}
       <div style="margin-top:14px">${fix}</div></div>`;
   let html = `<div class="detail-hero"><div class="bg" style="background-image:url('${esc(bg)}')"></div>
     <div class="detail-body">${poster ? `<div class="detail-poster"><img src="${esc(poster)}" alt=""></div>` : ""}${info}</div></div>`;

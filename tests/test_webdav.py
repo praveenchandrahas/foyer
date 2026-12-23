@@ -32,7 +32,7 @@ class Provider:
     """A CDN that drops every connection after `cut` bytes, and a WebDAV front (another port) that redirects to it."""
     def __init__(self, test, cut=None):
         me = self
-        self.cut, self.cdn_auth, self.dav_auth, self.expired, self.ranges = cut, [], [], 0, []
+        self.cut, self.cdn_auth, self.dav_auth, self.expired, self.ranges, self.busy = cut, [], [], 0, [], 0
 
         class Cdn(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -61,13 +61,18 @@ class Provider:
 
             def do_GET(self):
                 me.dav_auth.append(self.headers.get("Authorization"))
-                if self.path == "/t/Good%20Film%20%282001%29/Good%20Film.mkv":
+                if not me.busy and self.path == "/t/Good%20Film%20%282001%29/Good%20Film.mkv":
                     self.send_response(302)
                     self.send_header("Location", f"http://127.0.0.1:{cdn}/d/x?sig=1")
                     self.send_header("Content-Length", "0")
                     self.end_headers()
-                else:
+                elif me.busy or "Busy" in self.path:
+                    me.busy = max(0, me.busy - 1)
                     self.send_error(503)
+                else:                                      # what Real-Debrid says for a file it lists but has no link for
+                    self.send_response(200)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
         self.url = f"http://me%40x:p%20w@127.0.0.1:{serve(Dav, test)}/t/"
 
 
@@ -75,7 +80,7 @@ class Reading(unittest.TestCase):
     P = "/lib/Good Film (2001)/Good Film.mkv"
 
     def setUp(self):
-        for name in ("RETRY_WAITS", "LINK_WAITS"):
+        for name in ("RETRY_WAITS", "LINK_WAITS", "BUSY_WAITS"):
             p = mock.patch.object(webdav, name, (0, 0))
             p.start()
             self.addCleanup(p.stop)
@@ -103,10 +108,19 @@ class Reading(unittest.TestCase):
         self.assertFalse(d.available("/elsewhere/Good Film.mkv"))
         with self.assertRaises(webdav.Unavailable) as e:
             list(d.read("/lib/Other/Other.mkv", 0, 9))
-        self.assertEqual(str(e.exception), "HTTP 503")
+        self.assertEqual(str(e.exception), "HTTP 200")
         pr.dav_auth.clear()
         d.available("/lib/Other/Other.mkv")
         self.assertEqual(len(pr.dav_auth), 1)              # a refusal is not asked again, so another copy can start sooner
+
+    def test_a_busy_answer_is_asked_again_twice(self):
+        pr = Provider(self)
+        d = webdav.WebDav(pr.url, "/lib")
+        pr.busy = 2
+        self.assertEqual(d.link(self.P)[1], len(DATA))
+        pr.dav_auth.clear()
+        self.assertFalse(d.available("/lib/Busy/Busy.mkv"))
+        self.assertEqual(len(pr.dav_auth), 3)
 
     def test_a_brief_failure_to_connect_is_tried_again(self):
         pr = Provider(self)

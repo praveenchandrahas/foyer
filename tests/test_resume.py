@@ -181,6 +181,18 @@ class Library(unittest.TestCase):
         self.assertEqual([(i["kind"], i["title"], i["year"]) for i in got], [("film", "Some Film", 2023)])
         self.assertEqual(self.build("d", {"[Dolby] Leaf {4K}.mkv": 1e9})[0]["kind"], "demo")
 
+    def test_a_film_known_only_from_a_clip_gets_its_full_details(self):
+        import threading
+        def jobs(meta):
+            c = Catalog.__new__(Catalog)
+            c.tmdb, c.store = types.SimpleNamespace(ok=lambda: True), types.SimpleNamespace(s={"match": {}})
+            c.titles = {"t": {"id": "t", "kind": "film", "key": "iron man", "year": 2008}}
+            c.meta, c.meta_cv, c.meta_status = {"movie|iron man|2008": meta}, threading.Condition(), {}
+            c._queue_meta()
+            return c.meta_queue
+        self.assertEqual(jobs({"tmdb_id": 1726, "lite": True}), [("title", "t")])
+        self.assertEqual(jobs({"tmdb_id": 1726}), [])
+
     def test_unreadable_means_tried_everywhere_and_refused(self):
         def dead(*found, kind="film"):
             rels = [{"path": f"/x{i}/f.mkv", "i": i} for i in range(len(found))]

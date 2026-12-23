@@ -15,6 +15,7 @@ import urllib.parse
 REDIRECTS = (301, 302, 303, 307, 308)
 CHUNK = 1 << 18
 LINK_WAITS = (0.5, 1, 2, 4)                  # the provider resets connections in bursts of a few seconds
+BUSY_WAITS = (1, 2)                          # after a 503: often a brief outage, but a dead file can answer so too
 RETRY_WAITS = (0.3, 1, 2, 4, 8, 15)          # between attempts that bring nothing; any progress starts them over
 
 
@@ -76,11 +77,14 @@ class WebDav:
             return hit[:2]
         if not self.covers(path):
             raise Unavailable("not under the library")
+        busy = list(BUSY_WAITS)
         for wait in LINK_WAITS:
             try:
                 return self._resolve(path)
             except Unavailable as e:
-                if str(e).startswith("HTTP "):       # an answer, not a dropped connection: asking again brings the same
+                if str(e) == "HTTP 503" and busy:
+                    wait = busy.pop(0)
+                elif str(e).startswith("HTTP "):     # an answer, not a dropped connection: asking again brings the same
                     raise
                 time.sleep(wait)
         return self._resolve(path)
