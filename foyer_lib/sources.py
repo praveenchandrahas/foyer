@@ -26,7 +26,7 @@ KEEP_PLAYED = 30
 LAND_WAIT_S, LAND_EVERY_S = 900, 15
 
 
-class SourceError(Exception):
+class SourceError(ValueError):
     """Something the page should show. Never holds a link or an addon's address."""
 
 
@@ -194,11 +194,17 @@ class Online:
         hs = [h for p, h in self.cat.store.history().items() if p.startswith(f"stream:/{vid}/")]
         return max(hs, key=lambda h: h.get("updated") or 0, default=None)
 
-    def open(self, key, play=True):
+    def open(self, key, play=True, job=None):
+        with self.cat.playback.job(job):
+            return self._open(key, play)
+
+    def _open(self, key, play):
         """Ask for the file, which also puts it on the debrid account, and start it unless `play` is false."""
         c = self.get(key)
         if not c:
             raise SourceError("this list is out of date; open the title again")
+        tell = self.cat.playback.tell
+        tell(0.2, f"Asking {c['addon']} for the file")
         try:
             size = self.direct.link(key)[1]
         except webdav.Unavailable as e:
@@ -225,7 +231,9 @@ class Online:
                 args.append("--slang=eng,en")
             args.append(f"--force-media-title={c['title']}")
             url = f"http://127.0.0.1:{self.cfg['port']}/stream/{key}/{urllib.parse.quote(c['name'], safe='')}"
+            tell(0.55, "Starting the player")
             self.cat.player.launch(args + [url], self.path(c), self.info(c))
+            self.cat.playback.launched(h["pos"] if h.get("pos") and not h.get("watched") else None)
         threading.Thread(target=self._land, args=(c["name"],), daemon=True).start()
         return {"title": c["title"], "playing": play}
 

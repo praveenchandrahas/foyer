@@ -13,6 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from foyer_lib.playback import Playback  # noqa: E402
 from foyer_lib import server, sources as S, stremio  # noqa: E402
 
 FILM = bytes(range(256)) * 400
@@ -125,6 +126,7 @@ class Playing(unittest.TestCase):
             "cache_dir": self.tmp, "library": self.tmp, "port": 0, "bind": "127.0.0.1", "sources": self.up + "/one/manifest.json"})
         self.cat.store.history.return_value = {}
         self.cat.tmdb.get.return_value = {"title": "Open Film", "original_language": "en", "external_ids": {"imdb_id": "tt1254207"}}
+        self.cat.playback = Playback(self.cat)
         self.cat.online = self.o = S.Online(self.cat)
 
     def test_nothing_secret_reaches_the_page_or_the_player(self):

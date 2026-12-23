@@ -40,6 +40,48 @@ function toast(msg, ms = 2600) {
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), ms);
 }
 
+// a longer job: its name, the stage it is at, how far along, and the seconds so far. One at a time; a newer one takes the card
+let act = null;
+function activity(title, say = "") {
+  if (act) act.end();
+  const box = $("#act"), t0 = Date.now(), me = { key: null };
+  const secs = () => { const n = Math.floor((Date.now() - t0) / 1000); $("#act-time").textContent = n >= 2 ? `${n} s` : ""; };
+  const mine = () => act === me;
+  me.busy = true;
+  me.say = (text, part, note) => { if (!mine()) return; $("#act-say").textContent = text; $("#act-note").textContent = note || "";
+    if (part != null) $("#act-fill").style.width = `${Math.round(part * 100)}%`; };
+  me.end = () => { if (!mine()) return; clearInterval(me.tick); clearTimeout(me.gone); box.hidden = true; document.body.classList.remove("acting"); act = null; };
+  const finish = (cls, text, note, ms) => { if (!mine()) return; me.busy = false; clearInterval(me.tick); box.className = `act ${cls}`; me.say(text, 1, note); me.gone = setTimeout(me.end, ms); };
+  me.done = (text, note) => finish("good", text, note, note ? 9000 : 4500);
+  me.fail = (text) => { if (act) finish("bad", text, "", 15000); else toast(`${title}: ${text}`, 9000); };      // hidden meanwhile: a failure still shows
+  act = me; box.className = "act busy"; box.hidden = false; document.body.classList.add("acting");
+  $("#act-title").textContent = title; $("#act-fill").style.width = "0"; secs(); me.tick = setInterval(secs, 500); me.say(say, 0.03);
+  return me;
+}
+$("#act-x").addEventListener("click", () => act?.end());
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+// ask the server to play something (`send` makes the request), and show each stage until the film is on
+async function follow(title, first, key, send) {
+  if (act?.busy && act.key === key) { act.say("Already on it: this one is starting"); return; }
+  const a = activity(title, first), job = `${Date.now()}-${Math.random()}`; a.key = key;
+  let failed = null, seen = false;
+  send(job).catch((e) => { failed = e.message; });
+  for (const end = Date.now() + 5 * 60e3; Date.now() < end; await sleep(350)) {
+    if (failed) { a.fail(failed); return; }
+    if (act !== a && act) return;                       // something newer took the card (hiding it doesn't stop the start)
+    const p = await api(`/api/progress?job=${encodeURIComponent(job)}`).catch(() => null);
+    if (!p) continue;
+    if (p.state === "other") { if (seen) { a.end(); return; } continue; }
+    seen = true;
+    if (p.state === "failed") { a.fail(p.say || "It couldn't be played"); return; }
+    if (p.state === "playing" || p.state === "intro") { a.done(p.say, p.note); pollNow(); return; }
+    a.say(p.say, p.part, p.note);
+  }
+  a.fail("The film still hasn't started. Try another version, or see: foyer logs");
+}
+// anything that fails without its own message still says so
+window.addEventListener("unhandledrejection", (e) => toast(`That didn't work: ${e.reason?.message || e.reason}`, 6000));
+
 // ---------------------------------------------------------------- images and small helpers
 const img = (p, size = "w342") => (p ? `/img/${size}${p}` : null);
 const thumb = (s) => (s.th ? `/thumb/${s.th}.jpg` : null);
@@ -117,14 +159,15 @@ function wideCard(s, opt = {}) {
 }
 function sceneCard(x, opt = {}) {
   const s = S.byId.get(x.tid) || { t: "", id: x.tid };
-  const args = { release: x.release, at: x.pos };
-  const p3d = s.is3d ? `<button class="play-3d-pill" data-play="${s.id}" data-args='${esc(JSON.stringify({ mode: "3d", at: x.pos }))}' title="Jump to this scene in 3D">▶ 3D</button>` : "";
-  return `<div class="card wide scene" data-id="${s.id}" tabindex="0">
-    <div class="art">${ph(s, x.name)}${imgTag(`/thumb/${x.release}-${Math.floor(x.pos)}.jpg`, x.name, img(s.b, "w780"))}
+  const args = { release: x.release, at: x.pos, label: x.name };
+  const go = `data-play="${s.id}" data-args='${esc(JSON.stringify(args))}'`;      // the picture plays the scene; its caption opens the film, or plays too on the film's own page
+  const p3d = s.is3d ? `<button class="play-3d-pill" data-play="${s.id}" data-args='${esc(JSON.stringify({ mode: "3d", at: x.pos, label: x.name }))}' title="Jump to this scene in 3D">▶ 3D</button>` : "";
+  return `<div class="card wide scene" data-id="${s.id}"${opt.film === false ? " " + go : ""} tabindex="0">
+    <div class="art" ${go} title="Play this scene">${ph(s, x.name)}${imgTag(`/thumb/${x.release}-${Math.floor(x.pos)}.jpg`, x.name, img(s.b, "w780"))}
       <div class="tags"><span class="badge gold">${fmtTime(x.pos)}</span>${x.same ? "" : `<span class="badge warn" title="Set on a version that's gone; times can differ between versions">OTHER VERSION</span>`}</div>
       ${p3d}
       ${opt.edit ? `<button class="scene-edit" data-scene="${x.sid}" data-tid="${x.tid}" title="Rename, move or delete">✎</button>` : ""}
-      <div class="hover-play"><span class="play-orb" data-play="${s.id}" data-args='${esc(JSON.stringify(args))}' title="Jump to this scene">${PLAY}</span></div></div>
+      <div class="hover-play"><span class="play-orb">${PLAY}</span></div></div>
     <div class="cap"><div class="t">${esc(x.name)}</div><div class="s">${esc(sceneWhere(x, s, opt.film === false))}</div></div></div>`;
 }
 function sceneWhere(x, s, short) {
@@ -696,9 +739,14 @@ function drawCopies(box, r, head) {
     const row = b.closest(".copy"), say = row.querySelector(".cp-state"), all = box.querySelectorAll("[data-copy]"), go = !!b.dataset.go;
     all.forEach((x) => x.disabled = true); say.textContent = "Getting the file…";
     try {
-      const j = await api("/api/stream", { key: b.dataset.copy, play: go });
-      say.textContent = go ? "Playing. It joins your library when the mount shows it." : "Asked for. It joins your library when the mount shows it.";
-      if (go) { toast(`Starting ${j.title}…`); for (const ms of [2500, 8000, 20000]) setTimeout(pollNow, ms); }
+      if (go) {                                          // the card at the bottom tells the stages; the answer is noted on the row too
+        const name = row.querySelector(".cp-name").textContent;
+        await follow(name, "Asking your addon for the file", b.dataset.copy, (job) => api("/api/stream", { key: b.dataset.copy, play: true, job })
+          .then((j) => { say.textContent = "It joins your library when the mount shows it."; return j; }, (err) => { say.textContent = err.message; throw err; }));
+        all.forEach((x) => x.disabled = false); return;
+      }
+      const j = await api("/api/stream", { key: b.dataset.copy, play: false });
+      say.textContent = "Asked for. It joins your library when the mount shows it."; toast(`Asked for ${j.title}`);
     } catch (err) { say.textContent = err.message; }
     all.forEach((x) => x.disabled = false);
   };
@@ -805,7 +853,7 @@ function sceneModal(tid, x, rel) {
   $("#scsave").onclick = save;
   $("#sct").onkeydown = $("#scn").onkeydown = (e) => { if (e.key === "Enter") save(); };
   if (x) {
-    $("#sctry").onclick = () => { const pos = parseTime($("#sct").value); if (pos != null) play(tid, { release: x.release, at: pos }); };
+    $("#sctry").onclick = () => { const pos = parseTime($("#sct").value); if (pos != null) play(tid, { release: x.release, at: pos, label: x.name }); };
     $("#scdel").onclick = () => refreshAfter(async () => { await api("/api/scene", { action: "delete", id: tid, sid: x.sid }); closeModal(); toast("Scene deleted"); });
   }
 }
@@ -857,7 +905,7 @@ function seasonsHtml(d, want) {
     return `<div class="ep" data-play="${d.summary.id}" data-args='${esc(JSON.stringify({ season: e.s, episode: e.e }))}'>
       <div class="still">${e.still ? `<img loading="lazy" src="${esc(img(e.still, "w300"))}" alt="">` : ph({ t: `Episode ${e.e}` })}${pr ? `<div class="prog"><i style="width:${Math.round(pr * 100)}%"></i></div>` : ""}</div>
       <div><div class="et"><span class="no">${e.e}</span>${esc(e.name)}</div><div class="eo">${esc(e.overview || "")}</div>
-        ${(d.scenes || []).filter((x) => x.season === e.s && x.episode === e.e).map((x) => `<button class="ep-scene" data-play="${d.summary.id}" data-args='${esc(JSON.stringify({ release: x.release, at: x.pos }))}'>▶ ${esc(x.name)} <span>${fmtTime(x.pos)}</span></button>`).join("")}
+        ${(d.scenes || []).filter((x) => x.season === e.s && x.episode === e.e).map((x) => `<button class="ep-scene" data-play="${d.summary.id}" data-args='${esc(JSON.stringify({ release: x.release, at: x.pos, label: x.name }))}'>▶ ${esc(x.name)} <span>${fmtTime(x.pos)}</span></button>`).join("")}
         <div class="em">${[e.runtime ? fmtRun(e.runtime) : "", e.air || "", (r0.chips || []).slice(0, 4).join(" · "), e.releases.length > 1 ? `${e.releases.length} versions` : ""].filter(Boolean).join("  ·  ")}</div></div>
       <div class="ea"><button class="chk${h.watched ? " on" : ""}" data-watched="${d.summary.id}" data-on="${h.watched ? 0 : 1}" data-s="${e.s}" data-e="${e.e}" title="Watched">✓</button></div></div>`;
   }).join("");
@@ -897,13 +945,16 @@ function similar(s) {
 
 // ---------------------------------------------------------------- actions
 async function play(id, args = {}) {
-  try {
-    const j = await api("/api/play", { id, ...args });
-    const s = S.byId.get(id);
-    toast(j.note ? `${j.note}…` : `Starting ${s ? s.t : ""}${j.intro ? " (after the intro)" : ""}…`);
-    setTimeout(pollNow, 2500);
-    for (const ms of [8000, 20000, 45000]) setTimeout(pollNow, ms);
-  } catch (e) { toast("Couldn't start: " + e.message); }
+  const { label, ...what } = args, s = S.byId.get(id);
+  const ep = what.episode != null ? `S${what.season} E${what.episode}` : "";
+  return follow([s?.t, ep, label].filter(Boolean).join(" · ") || "Playing", what.at != null ? `Jumping to ${fmtTime(what.at)}` : "Asking Foyer to play it",
+    JSON.stringify([id, what]), (job) => api("/api/play", { id, ...what, job }));
+}
+// the player's buttons: do it, then say what the player reports back
+async function control(action, value) {
+  const j = await api("/api/control", { action, value });
+  toast(j.say, 1800);
+  setTimeout(pollNow, 250);
 }
 async function refreshAfter(fn) {
   await fn();
@@ -935,8 +986,26 @@ async function fixMatch(id) {
   $("#mclose").onclick = closeModal;
   $("#mnone").onclick = () => refreshAfter(async () => { await api("/api/match", { id, none: true }); closeModal(); toast("Marked as not on TMDB"); });
   $("#mres").onclick = (e) => { const m = e.target.closest(".match"); if (!m) return;
-    refreshAfter(async () => { $("#mres").innerHTML = "<p>Fetching details…</p>"; await api("/api/match", { id, kind, tmdb_id: +m.dataset.tid }); closeModal(); toast("Match fixed"); }); };
+    refreshAfter(async () => { $("#mres").innerHTML = "<p>Fetching details…</p>"; toast("Fetching the right details from TMDB…", 8000); await api("/api/match", { id, kind, tmdb_id: +m.dataset.tid }); closeModal(); toast("Match fixed"); }); };
   go();
+}
+async function rescan() {
+  const a = activity("Library scan", "Going through the folders on the mount"), had = new Set(S.byId.keys());
+  const before = (await api("/api/status")).scan.at;
+  await api("/api/rescan", {});
+  for (const end = Date.now() + 5 * 60e3; Date.now() < end;) {
+    await sleep(700);
+    const st = await api("/api/status").catch(() => null);
+    if (!st) continue;
+    if (st.scan.at === before || st.scan.running) { a.say("Going through the folders on the mount", 0.4); continue; }
+    a.say("Updating the pages", 0.9);
+    await loadLibrary(); S.detailCache.clear(); render(true);
+    const fresh = S.items.filter((s) => !had.has(s.id)).map((s) => s.t);
+    a.done(fresh.length ? `${fresh.length} new: ${fresh.slice(0, 3).join(", ")}${fresh.length > 3 ? "…" : ""}` : `Nothing new. ${S.items.length} titles, ${st.scan.files} files`,
+      st.meta.pending ? `Details for ${st.meta.pending} still arriving from TMDB` : "");
+    return;
+  }
+  a.fail("The scan hasn't finished. Is the mount up?");
 }
 async function settings() {
   const st = await api("/api/status").catch(() => ({}));
@@ -957,7 +1026,7 @@ async function settings() {
     <div style="margin-top:20px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small gold" id="rescan">Scan for new files now</button><button class="btn small ghost" id="auto-scenes-all">Find scenes for new films</button><button class="btn small ghost" id="sclose">Close</button></div>
     <p style="margin-top:18px;font-size:12.5px">Foyer scans by itself every 15 minutes. Versions are ranked: your pick, then playable, then the original sound in the film's language, then picture. Settings file: ~/.config/foyer/foyer.ini</p>`);
   $("#sclose").onclick = closeModal;
-  $("#rescan").onclick = async () => { await api("/api/rescan", {}); toast("Scanning…"); closeModal(); };
+  $("#rescan").onclick = () => { closeModal(); rescan(); };
   $("#auto-scenes-all").onclick = async () => {
     try {
       const r = await api("/api/scene/auto", { all: true });
@@ -971,7 +1040,7 @@ async function settings() {
 document.addEventListener("click", async (e) => {
   const t = e.target.closest("#np-mark,[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
   if (!t) return;
-  if (t.matches(".np button[data-a]")) { e.preventDefault(); await api("/api/control", { action: t.dataset.a, value: t.dataset.v }).catch(() => {}); setTimeout(pollNow, 300); return; }
+  if (t.matches(".np button[data-a]")) { e.preventDefault(); await control(t.dataset.a, t.dataset.v); return; }
   if (t.dataset.play) { e.preventDefault(); e.stopPropagation(); play(t.dataset.play, t.dataset.args ? JSON.parse(t.dataset.args) : {}); return; }
   if (t.dataset.wl) { e.preventDefault(); refreshAfter(async () => { const j = await api("/api/watchlist", { id: t.dataset.wl }); toast(j.on ? "Added to My List" : "Removed from My List"); }); return; }
   if (t.dataset.watched) { e.preventDefault(); e.stopPropagation(); const b = { id: t.dataset.watched, watched: t.dataset.on === "1" };
@@ -984,13 +1053,15 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.sceneAuto) {
     const id = t.dataset.sceneAuto, prev = t.textContent;
     t.disabled = true; t.textContent = "Finding scenes…";
+    const a = activity(`Scenes in ${S.byId.get(id)?.t || "this title"}`, "Checking the scene book, then asking Gemini if it's on");
+    a.say("Checking the scene book, then asking Gemini if it's on", 0.3);
     try {
       const res = await api("/api/scene/auto", { id });
       await loadLibrary(); S.detailCache.clear(); render(true);
-      toast(res.message || (res.added?.length ? `Added ${res.added.length} scene${res.added.length === 1 ? "" : "s"}` : "No new scenes found"));
+      a.done(res.message || (res.added?.length ? `Added ${res.added.length} scene${res.added.length === 1 ? "" : "s"}` : "No new scenes found"));
     } catch (err) {
       t.disabled = false; t.textContent = prev;
-      toast("Auto-find failed: " + err.message);
+      a.fail(err.message);
     }
     return;
   }
@@ -1015,11 +1086,12 @@ document.addEventListener("change", (e) => { const s = e.target.closest("[data-s
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && document.activeElement !== $("#q") && !e.target.matches("input,textarea,select")) { e.preventDefault(); $("#q").focus(); }
   else if (e.key === "Escape") { if (!$("#modal").hidden) closeModal(); else if (document.activeElement === $("#q")) { $("#q").blur(); } else history.back(); }
+  else if (e.key === "Enter" && e.target.matches(".card.scene")) e.target.querySelector(".art").click();
   else if (e.key === "Enter" && e.target.matches(".card[data-find]")) onlineModal(e.target.dataset.find);
   else if (e.key === "Enter" && e.target.matches(".card[data-id]")) location.hash = `#/t/${e.target.dataset.id}`;
   else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && $("#hero") && S.heroStep && !e.target.matches("input,textarea,select,.card")
            && $("#hero").getBoundingClientRect().bottom > innerHeight * 0.4) { e.preventDefault(); S.heroStep(e.key === "ArrowLeft" ? -1 : 1); S.heroAuto?.(); }
-  else if (e.key === " " && S.now.playing && !e.target.matches("input,textarea,select,button")) { e.preventDefault(); api("/api/control", { action: "pause" }).then(pollNow).catch(() => {}); }
+  else if (e.key === " " && S.now.playing && !e.target.matches("input,textarea,select,button")) { e.preventDefault(); control("pause"); }
 });
 let searchT;
 function onSearch() {
@@ -1041,7 +1113,7 @@ function wireRails() {
 async function pollNow() {
   let n; try { n = await api("/api/now"); } catch { return; }
   S.now = n;
-  if (n.failed && n.failed.at !== S.failShown) { S.failShown = n.failed.at; toast(n.failed.msg); }
+  if (n.failed && n.failed.at !== S.failShown) { S.failShown = n.failed.at; if (!act) toast(n.failed.msg, 8000); }
   const bar = $("#np");
   if (!n.playing) { bar.hidden = true; document.body.classList.remove("playing"); return; }
   bar.hidden = false; document.body.classList.add("playing");
@@ -1066,7 +1138,7 @@ function markNow() {
 }
 $("#np-bar").addEventListener("click", (e) => {
   if (!S.now.dur) return; const r = e.currentTarget.getBoundingClientRect();
-  api("/api/control", { action: "seekto", value: ((e.clientX - r.left) / r.width) * S.now.dur }).then(pollNow).catch(() => {});
+  control("seekto", ((e.clientX - r.left) / r.width) * S.now.dur);
 });
 $("#settings-btn").addEventListener("click", settings);
 

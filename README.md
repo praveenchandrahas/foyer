@@ -66,6 +66,8 @@ These work without the service too. For `foyer` to work outside the folder, link
 
 **Title pages** show the details (cast with photos, crew, collection, where else it sits in your folders), every version with the reason the top one won, each version's audio tracks, the film's scenes and chapters, reference clips from your demo folders, and similar titles. A wrong TMDB match can be fixed from the page.
 
+**While something starts,** a card at the bottom says what Foyer is doing: checking the file, switching to WebDAV or another copy, starting the player, loading the film at the scene's time. It says "Playing" only once the player reports it, and says why if it can't. Library scans and scene searches use the same card, and the player's buttons confirm what they did.
+
 **The now-playing bar** follows whatever mpv is playing, even a film started outside Foyer. It has pause, seek, chapters, volume, audio and subtitle switching, stop, and "Mark scene".
 
 ## Which version plays

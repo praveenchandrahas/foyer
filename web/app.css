@@ -305,8 +305,33 @@ main { padding-bottom: 120px; outline: none; }
 body.playing main { padding-bottom: 170px; }
 
 /* ---------------------------------------------------------------- toast, modal */
-.toast { position: fixed; left: 50%; bottom: 100px; transform: translate(-50%, 20px); z-index: 80; padding: 12px 20px; border-radius: 10px; background: #f4f1ea; color: #111;
+.toast { position: fixed; left: 50%; bottom: 100px; transform: translate(-50%, 20px); z-index: 96; padding: 12px 20px; border-radius: 10px; background: #f4f1ea; color: #111;
   font-weight: 600; font-size: 14.5px; opacity: 0; pointer-events: none; transition: all .3s var(--ease); box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+/* what Foyer is doing right now: a stage in words, a bar that moves as stages finish, and the seconds so far */
+.act { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 95; width: min(520px, 92vw); padding: 16px 20px 18px; border-radius: 14px;
+  background: rgba(19,19,26,.94); backdrop-filter: blur(22px) saturate(1.5); border: 1px solid rgba(232,182,90,.35); box-shadow: 0 24px 70px rgba(0,0,0,.7); animation: rise .3s var(--ease); }
+@keyframes rise { from { opacity: 0; transform: translate(-50%, 16px); } to { opacity: 1; transform: translateX(-50%); } }
+body.playing .act { bottom: 96px; }
+.act-head { display: flex; align-items: center; gap: 12px; font-size: 16px; }
+.act-head b { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 650; }
+.act-head span { color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+.act-head button { color: var(--dim); font-size: 13px; padding: 4px 6px; }
+.act-head button:hover { color: var(--text); }
+.act-say { color: var(--muted); font-size: 14.5px; line-height: 1.45; margin-top: 5px; }
+.act-note { color: var(--gold2); font-size: 13px; line-height: 1.45; margin-top: 4px; }
+.act-note:empty { display: none; }
+.act-bar { position: relative; height: 4px; border-radius: 4px; margin-top: 13px; background: rgba(255,255,255,.1); overflow: hidden; }
+.act-bar i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 4px; background: linear-gradient(90deg, #d39a3c, var(--gold2)); transition: width .5s var(--ease); }
+.act.busy .act-bar::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.35), transparent); animation: sweep 1.5s infinite; }
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+.act.good .act-say { color: var(--green); }
+.act.good .act-bar i { background: var(--green); }
+.act.bad { border-color: rgba(239,91,91,.5); }
+.act.bad .act-say { color: #ffc9c9; }
+.act.bad .act-bar i { background: var(--red); }
+body.acting .toast { bottom: 170px; }
+body.acting.playing .toast { bottom: 236px; }
+.card.scene { cursor: pointer; }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 .modal { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: rgba(0,0,0,.65); backdrop-filter: blur(6px); animation: fade .2s; }
 .modal-card { width: min(720px, 94vw); max-height: 86vh; overflow: auto; background: #13131a; border: 1px solid var(--line2); border-radius: 16px; padding: 26px; box-shadow: 0 30px 90px rgba(0,0,0,.7); }

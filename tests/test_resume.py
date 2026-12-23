@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 from unittest import mock
@@ -11,6 +12,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from foyer_lib import names, player, rank, scan, store  # noqa: E402
 from foyer_lib.catalog import Catalog  # noqa: E402
+from foyer_lib.playback import CantPlay, Playback  # noqa: E402
+from foyer_lib.player import Player  # noqa: E402
 
 
 def rel(i, dur=9000, pos=None, updated=5, watched=False, **k):
@@ -22,15 +25,17 @@ def rel(i, dur=9000, pos=None, updated=5, watched=False, **k):
 
 class Resume(unittest.TestCase):
     def play(self, rels, dead=(), pins=None, intro="", **k):
-        c = Catalog.__new__(Catalog)
-        c.cfg, c.dav, c.titles = {"port": 1}, None, {"t": {"id": "t", "kind": "film", "releases": rels}}
-        c.store = types.SimpleNamespace(s={"settings": {"intro": intro}, "pins": pins or {}})
-        c._mount_state = lambda p, timeout=0: "bad" if os.path.basename(p)[:-4] in dead else "ok"
-        c._intro_path = lambda pick: "/intro.mkv"
+        intros = {"i": {"id": "i", "kind": "intro", "releases": [{"path": "/intro.mkv"}]}}
         ran = []
-        c.player = types.SimpleNamespace(launch=lambda args, path, info: ran.append(args) or ["mpv"] + args)
-        out = c.play("t", **k)
+        c = types.SimpleNamespace(cfg={"port": 1}, dav=None, titles={"t": {"id": "t", "kind": "film", "releases": rels}, **intros},
+                                  store=types.SimpleNamespace(s={"settings": {"intro": intro}, "pins": pins or {}}),
+                                  player=types.SimpleNamespace(launch=lambda args, path, info: ran.append(args) or ["mpv"] + args))
+        p = Playback(c)
+        p.mount_state = lambda p, timeout=0: "bad" if os.path.basename(p)[:-4] in dead else "ok"
+        out = p.play("t", **k)
         start = next((int(a.split("=")[1]) for a in ran[0] if a.startswith("--start=")), None)
+        self.assertEqual(out["intro"], "/intro.mkv" in ran[0])
+        self.intro = out["intro"]
         return out["release"], start, "--3d" in ran[0]
 
     def test_the_copy_you_were_watching_goes_on_whatever_its_rank(self):
@@ -65,10 +70,90 @@ class Resume(unittest.TestCase):
         self.assertEqual(self.play(rels, release="best")[:2], ("best", None))
         self.assertEqual(self.play(rels, release="mine")[:2], ("mine", 2548))
 
+    def test_a_scene_is_never_replaced_by_where_you_stopped(self):
+        rels = [rel("a", pos=5000), rel("same", dur=9010), rel("longer", dur=10800)]
+        self.assertEqual(self.play(rels, release="a", at=600)[:2], ("a", 600))
+        self.assertEqual(self.play(rels, dead=["a"], release="a", at=600)[:2], ("same", 600))
+        with self.assertRaises(ValueError):                    # only another cut is left, and nothing says where the scene is in it
+            self.play(rels, dead=["a", "same"], release="a", at=600)
+
     def test_no_intro_when_resuming(self):
         c = [rel("best"), rel("mine", pos=2548)]
-        with mock.patch.object(Catalog, "_carry_time", side_effect=AssertionError):
-            self.assertEqual(self.play(c, intro="random")[1], 2548)
+        for intro in ("random", "i"):
+            self.assertEqual(self.play(c, intro=intro)[1], 2548)
+            self.assertFalse(self.intro)
+            self.play(c, intro=intro, start="begin")
+            self.assertTrue(self.intro)
+        self.play(c, start="begin")
+        self.assertFalse(self.intro)
+
+
+class Progress(unittest.TestCase):
+    """What the page is told while something starts."""
+    def setUp(self):
+        r = rel("a")
+        self.player = Player.__new__(Player)
+        self.player.now, self.player.expect, self.player.failed, self.player.proc, self.player.linked = {"playing": False}, None, None, None, 0
+        self.said = []
+
+        def launch(args, path, info):
+            self.said.append(self.p.progress("j"))
+            self.player.expect, self.player.failed = {"path": path, "at": time.time()}, None
+            self.player.proc = types.SimpleNamespace(poll=lambda: None)
+            return ["mpv"] + args
+        self.player.launch = launch
+        cat = types.SimpleNamespace(cfg={"port": 1}, dav=None, player=self.player, titles={"t": {"id": "t", "kind": "film", "releases": [r]}},
+                                    store=types.SimpleNamespace(s={"settings": {}, "pins": {}}))
+        self.p, self.path = Playback(cat), r["path"]
+        self.state = "ok"
+
+        def mount(path, timeout=0):
+            self.said.append(self.p.progress("j"))
+            return self.state
+        self.p.mount_state = mount
+
+    def test_each_stage_is_told_as_it_happens(self):
+        self.p.play("t", release="a", at=600, job="j")
+        self.assertIn("can be read", self.said[0]["say"])
+        self.assertIn("Starting the player", self.said[1]["say"])
+        parts = [x["part"] for x in self.said]
+        for now, state, say in (({"playing": False}, "starting", "Starting the player"),
+                                ({"playing": True, "path": self.path, "pos": None}, "loading", "10:00"),
+                                ({"playing": True, "path": "/i", "pos": 3, "kind": "intro"}, "intro", "intro"),
+                                ({"playing": True, "path": self.path, "pos": 600}, "playing", "Playing from 10:00")):
+            self.player.now, self.player.linked = now, time.time() + 1
+            got = self.p.progress("j")
+            self.assertEqual(got["state"], state)
+            self.assertIn(say, got["say"])
+            parts.append(got["part"])
+        self.assertEqual(parts, sorted(parts))                 # the bar never goes back
+        self.assertEqual(self.p.progress("older")["state"], "other")
+
+    def test_the_film_before_does_not_count_as_playing(self):
+        self.player.now, self.player.linked = {"playing": True, "path": self.path, "pos": 50}, time.time() - 60
+        self.p.play("t", job="j")
+        self.assertEqual(self.p.progress("j")["state"], "starting")
+
+    def test_failures_are_told(self):
+        self.state = "bad"
+        with self.assertRaises(CantPlay):
+            self.p.play("t", job="j")
+        self.assertEqual(self.p.progress("j")["state"], "failed")
+        self.assertIn("can't be read", self.p.progress("j")["say"])
+        self.state = "ok"
+        self.p.play("t", job="k")
+        self.player.failed = {"at": time.time() + 1, "msg": "no such codec"}
+        self.assertEqual((self.p.progress("k")["state"], self.p.progress("k")["say"]), ("failed", "no such codec"))
+        self.player.failed, self.player.proc = None, types.SimpleNamespace(poll=lambda: 1)
+        self.player.expect["at"] -= 10
+        self.assertIn("closed before", self.p.progress("k")["say"])
+
+    def test_what_a_control_did(self):
+        have = {"pause": True, "volume": 62.0, "chapter": 2, "chapters": 9, "current-tracks/audio": {"id": 2, "lang": "eng", "codec": "truehd"}}
+        self.player._get = have.get
+        for a, v, say in (("pause", None, "Paused"), ("volume", 5, "Volume 62%"), ("next-chapter", None, "Chapter 3 of 9"), ("seek", "-10", "Back 10 s"),
+                          ("audio", None, "Audio: eng · truehd"), ("subs", None, "Subtitles: off"), ("seekto", 3725, "Jumped to 1:02:05")):
+            self.assertEqual(self.player.say(a, v), say)
 
 
 class OwnUnit(unittest.TestCase):

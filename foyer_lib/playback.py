@@ -1,0 +1,299 @@
+"""Pressing Play: plan() decides what plays (which copy, from where, read how, in 2D or 3D, with which track and intro),
+options() turns that plan into the player's command line, and play() does both and starts it. Meanwhile progress() tells the
+page what is going on: each stage is reported as it begins, and "playing" only once the player shows the film."""
+import contextlib
+import dataclasses
+import os
+import random
+import re
+import threading
+import time
+import urllib.parse
+
+from . import fingerprint, webdav
+from .player import clock
+
+REMEMBER_S = 600                    # how long a file counts as readable, or not, before it is tried again
+
+
+class CantPlay(ValueError):
+    """Nothing can be played; the message is for the viewer."""
+
+
+@dataclasses.dataclass
+class Plan:
+    title: dict
+    release: dict                   # the copy that plays
+    source: str                     # what the player opens: the copy's path, or Foyer's own address for it over WebDAV
+    begin: float = None             # seconds in, or None for the start
+    three: bool = False
+    flatten: bool = False           # a 3D copy, shown flat
+    aid: int = None                 # audio track; None leaves the player's choice
+    intro: str = None               # the intro film's path
+    note: str = None                # what to tell the viewer
+
+
+def first(rels, want):
+    return next((r for r in rels if want(r)), None)
+
+
+def options(p):
+    """The player's arguments for a plan. With an intro, what is meant for the film alone goes inside --{ --}."""
+    r, lang = p.release, (p.title.get("meta") or {}).get("lang")
+    args, film = ["--force-window=yes"], []
+    if p.three:
+        args.append("--3d")
+    elif p.flatten:
+        args.append("--2d")
+    if not r.get("disc"):
+        if p.aid:
+            film.append(f"--aid={int(p.aid)}")
+        if lang and lang != "en":
+            eng = first(r.get("subs") or [], lambda s: s["lang"] in ("eng", "en") and not s.get("forced"))
+            film.append(f"--sid={eng['sid']}" if eng else "--slang=eng,en")
+    if p.begin is not None:
+        sec = max(0, int(p.begin))
+        if r.get("disc"):
+            args += ["--start-sec", str(sec)]       # the 3D player's own option
+        else:
+            film.append(f"--start={sec}")
+    if p.source != r["path"]:                       # if Foyer restarts mid-film, the player waits and reconnects
+        film.append(webdav.RECONNECT)
+    if p.intro:
+        return args + [p.intro, "--{"] + film + [p.source, "--}"]
+    return args + film + [p.source]
+
+
+class Playback:
+    def __init__(self, cat):
+        self.cat, self.cfg = cat, cat.cfg
+        self._read = {}                             # path -> (unreadable, checked at)
+        self._job = None                            # the last thing asked for, as progress() reports it
+        self._mine = threading.local()              # and this thread's own, which a newer one may have replaced
+
+    def play(self, tid, release=None, start="resume", mode=None, aid=None, season=None, episode=None, intro=True, at=None, job=None):
+        with self.job(job):
+            p = self.plan(tid, release, start, mode, aid, season, episode, intro, at)
+            self.tell(0.55, "Starting the 3D player; the projector switches to 3D" if p.three else "Starting the player")
+            cmd = self.cat.player.launch(options(p), p.release["path"], {"id": tid})
+            self.launched(p.begin, p.note)
+        return {"release": p.release["id"], "cmd": cmd[1:], "intro": bool(p.intro), "note": p.note}
+
+    # ------------------------------------------------------------ what is going on, for the page
+    @contextlib.contextmanager
+    def job(self, key):
+        """Everything told inside belongs to the request the page calls `key`."""
+        j = self._job = self._mine.job = {"id": key, "state": "busy", "part": 0.05, "say": "Finding the best copy"}
+        try:
+            yield
+        except Exception as e:
+            j.update(state="failed", say=str(e) if isinstance(e, ValueError) else "Something went wrong in Foyer")
+            raise
+        finally:
+            self._mine.job = None
+
+    def tell(self, part, say):
+        """`part` is how far along this stage is, 0 to 1."""
+        j = getattr(self._mine, "job", None)
+        if j:
+            j.update(part=part, say=say)
+
+    def launched(self, begin=None, note=None):
+        j = getattr(self._mine, "job", None)
+        if j:
+            j.update(state="launched", begin=begin, note=note)
+
+    def progress(self, key):
+        """{state, part, say, note} of the request `key`; state "other" when it isn't the last one."""
+        j = self._job
+        if not j or j["id"] != key:
+            return {"state": "other"}
+        if j["state"] != "launched":
+            return {k: j[k] for k in ("state", "part", "say")}
+        player, begin = self.cat.player, j.get("begin")
+        state, _ = player.started()
+        part, say = {"starting": (0.6, j["say"]),
+                     "loading": (0.8, "The player is open; loading the film" + (f" at {clock(begin)}" if begin else "")),
+                     "intro": (1, "Playing the intro; the film follows"),
+                     "playing": (1, f"Playing from {clock(begin)}" if begin else "Playing"),
+                     "failed": (1, (player.failed or {}).get("msg", "")),
+                     "closed": (1, "The player closed before the film began")}[state]
+        return {"state": "failed" if state == "closed" else state, "part": part, "say": say, "note": j.get("note")}
+
+    # ------------------------------------------------------------ deciding
+    def plan(self, tid, release=None, start="resume", mode=None, aid=None, season=None, episode=None, intro=True, at=None):
+        """`at` is a scene's time; without it, `start` "resume" goes on where you stopped. `mode` is "3d", "2d" or None (as the
+        copy is). Raises KeyError for an unknown title and ValueError when nothing can be read."""
+        t = self.cat.titles[tid]
+        rels = self._episode(t, release, season, episode) if t["kind"] == "show" else t["releases"]
+        r, pos = self._choose(tid, rels, release, mode, start == "resume" and at is None)
+        r, source, when, note = self._reachable(rels, r, at if at is not None else pos, mode,
+                                                scene=at is not None, any_kind=mode is None and not release)
+        three = mode == "3d" or bool(r.get("is3d") and mode != "2d")
+        can_seek = three or not r.get("disc")       # a flat disc only plays from its start
+        fresh = pos is None and (at is None or not can_seek)
+        return Plan(title=t, release=r, source=source, note=note, three=three, flatten=bool(r.get("is3d")) and not three,
+                    begin=float(when) if when is not None and can_seek else None,
+                    aid=aid if aid is not None else r.get("play_aid"),
+                    intro=self._intro() if intro and fresh and not three and t["kind"] in ("film", "show", "concert") else None)
+
+    def _episode(self, t, release, season, episode):
+        """The copies of the episode asked for, by its number or by one of its copies, else of the next one to watch."""
+        if season is None and release:
+            for r in self.cat._all_releases(t):
+                if r["id"] == release:
+                    season, episode = r["_s"], r["_ep"]
+                    break
+        if season is None:
+            nx = self.cat.show_progress(t).get("nx") or {}
+            season, episode = nx.get("s"), nx.get("e")
+        if season is None:
+            season = min(t["seasons"], key=int)
+            episode = min(t["seasons"][str(season)], key=int)
+        return t["seasons"][str(season)][str(episode)]
+
+    def _choose(self, tid, rels, release, mode, resume):
+        """(the copy to play, where to go on from or None), before knowing whether it can be read."""
+        if release:
+            r = next(x for x in rels if x["id"] == release)
+            h = r.get("hist") or {}
+            return r, h["pos"] if resume and h.get("pos") and not h.get("watched") else None
+        if resume:
+            r, pos = self.resume_point(tid, rels, mode)
+            if r:
+                return r, pos
+        return first(rels, lambda x: bool(x.get("is3d")) == (mode == "3d")) or rels[0], None
+
+    def _reachable(self, rels, r, when, mode, scene, any_kind):
+        """(copy, what to open, the time in it, a note): the copy itself, the same file over WebDAV, or another copy."""
+        dav = self.cat.dav
+        self.tell(0.15, "Checking that the file can be read")
+        state = "ok" if r.get("disc") else self.mount_state(r["path"], 10.0 if dav else 20.0)
+        three = mode == "3d" or bool(r.get("is3d") and mode != "2d")
+        # the 3D player reads files its own way, so it keeps to the mount
+        if state != "ok" and dav and not three:
+            self.tell(0.3, "The mount isn't giving this file; trying WebDAV")
+        if state != "ok" and dav and not three and dav.available(r["path"]):
+            return r, self.relay_url(r), when, "The mount can't read this file right now; playing it over WebDAV instead"
+        if state != "bad":
+            return r, r["path"], when, None
+        self.tell(0.4, "This copy can't be read; looking for another" + ("" if when is None else " and the same moment in it"))
+        alt, mapped = self.readable_alternative(rels, r, when)
+        if not alt and when is not None and not scene:          # no copy known to be the same cut: the best that reads, at about the same place
+            alt = self.readable_alternative(rels, r, None)[0]
+            mapped = self.carry_time(r, when, alt) if alt else None
+        if not alt and any_kind and r.get("is3d"):              # watched in 3D, and no 3D copy reads: flat, then
+            alt = first(rels, lambda x: not x.get("is3d") and not x.get("disc") and not self.unreadable(x["path"]))
+            mapped = self.carry_time(r, when, alt) if alt and when is not None else None
+        if not alt:
+            raise CantPlay("This file can't be read right now, and no other copy can take its place")
+        return alt, alt["path"], mapped, f"That copy can't be read right now; playing {alt['name']} instead"
+
+    def _intro(self):
+        """The path of the intro set to play before films: a chosen one, or any."""
+        pick = self.cat.store.s["settings"].get("intro") or ""
+        intros = {t["id"]: t for t in self.cat.titles.values() if t["kind"] == "intro" and t.get("releases")} if pick else {}
+        t = random.choice(list(intros.values())) if intros and pick == "random" else intros.get(pick)
+        return t["releases"][0]["path"] if t else None
+
+    # ------------------------------------------------------------ where you stopped, and the same moment in another copy
+    def resume_point(self, tid, rels, mode=None):
+        """(the copy to go on with, the time in it), or (None, None) when there is nothing to resume. It is the copy watched
+        last, whatever its rank, as the card's progress bar shows; or a version made the default since, at the same moment."""
+        rels = [r for r in rels if mode is None or bool(r.get("is3d")) == (mode == "3d")]
+        seen = [r for r in rels if r.get("hist")]
+        if not seen:
+            return None, None
+        r = max(seen, key=lambda x: x["hist"].get("updated") or 0)
+        h = r["hist"]
+        if not h.get("pos") or h.get("watched"):
+            return None, None
+        pin = self.cat.store.s.get("pins", {}).get(tid) or {}
+        p = first(rels, lambda x: x["id"] == pin.get("release"))
+        if p and p is not r and (pin.get("at") or 0) > (h.get("updated") or 0) and not p.get("disc"):
+            return p, self.carry_time(r, h["pos"], p)
+        return r, h["pos"]
+
+    def carry_time(self, r, at, x):
+        """The moment `at` of copy `r`, in copy `x`: by matching thumbnails when both have them, else scaled by running time
+        (right for the same cut, near for another)."""
+        mapped = self.map_time(r, float(at), x)
+        if mapped is not None:
+            return mapped
+        a, b = r.get("dur") or (r.get("hist") or {}).get("dur"), x.get("dur")
+        return float(at) * float(b) / float(a) if a and b else float(at)
+
+    def map_time(self, r, at, x):
+        """The same, by thumbnails only; None when that can't tell."""
+        store, lib = self.cfg.get("seekthumbs_store"), self.cfg.get("seekthumbs_library") or self.cfg.get("library")
+        if not store or not lib:
+            return None
+        a, b = fingerprint.hashes(store, lib, r["path"]), fingerprint.hashes(store, lib, x["path"])
+        if not a or not b or a is b:
+            return at if a and a is b else None             # the same thumbnails: the same cut, the same time
+        return fingerprint.map_time(a, at, b, x.get("dur"))
+
+    # ------------------------------------------------------------ what can be read
+    def readable_alternative(self, rels, r, at):
+        """(the best-ranked other copy that reads, of the same picture kind; the time `at` in it), or (None, None).
+        The time is found by matching the two copies' seekthumbs thumbnails, which works across cuts; failing that, only a
+        copy of the same cut (running time within 30 s) is used, with the time scaled."""
+        same_cut = []
+        for x in rels:
+            if x is r or x.get("disc") or bool(x.get("is3d")) != bool(r.get("is3d")):
+                continue
+            if at is None:
+                if not self.unreadable(x["path"]):
+                    return x, None
+                continue
+            mapped = self.map_time(r, float(at), x)
+            if mapped is not None and not self.unreadable(x["path"]):
+                return x, mapped
+            if x.get("dur") and r.get("dur") and abs(float(x["dur"]) - float(r["dur"])) <= 30:
+                same_cut.append(x)
+        for x in same_cut:
+            if not self.unreadable(x["path"]):
+                return x, float(at) * float(x["dur"]) / float(r["dur"])
+        return None, None
+
+    def unreadable(self, path, timeout=20.0):
+        """True only when reading fails outright. A slow read is not a failure: the file is tried as it is."""
+        return self.mount_state(path, timeout) == "bad"
+
+    def mount_state(self, path, timeout=20.0):
+        """Read the file's first bytes: "ok", "bad" (an error; a dead debrid link gives EIO) or "slow" (no answer in time).
+        "ok" and "bad" are remembered for ten minutes."""
+        now = time.time()
+        hit = self._read.get(path)
+        if hit and now - hit[1] < REMEMBER_S:
+            return "bad" if hit[0] else "ok"
+        box = {}
+
+        def probe():
+            try:
+                with open(path, "rb") as f:
+                    f.read(65536)
+                box["bad"] = False
+            except OSError:
+                box["bad"] = True
+        th = threading.Thread(target=probe, daemon=True)
+        th.start()
+        th.join(timeout)
+        if "bad" not in box:
+            return "slow"
+        self._read[path] = (box["bad"], now)
+        return "bad" if box["bad"] else "ok"
+
+    # ------------------------------------------------------------ Foyer's own addresses, which the player opens
+    def relay_url(self, r):
+        return f"http://127.0.0.1:{self.cfg['port']}/dav/{r['id']}/{urllib.parse.quote(os.path.basename(r['path']))}"
+
+    def relayed_path(self, url):
+        """The library (or online) path behind one of them, for the watch history."""
+        m = re.match(rf"http://127\.0\.0\.1:{self.cfg['port']}/(dav|stream)/([0-9a-f]{{12}})/", url)
+        if not m:
+            return None
+        if m.group(1) == "dav":
+            return self.cat.release_path(m.group(2))
+        c = self.cat.online.get(m.group(2))
+        return self.cat.online.path(c) if c else None

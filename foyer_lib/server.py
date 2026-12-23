@@ -13,7 +13,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import autoscene, sources, tmdb, webdav
+from . import autoscene, playback, sources, tmdb, webdav
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 
@@ -136,6 +136,8 @@ def make_handler(cat):
                     return self.send_json({"version": cat.version, "meta": cat.meta_status, "probe": cat.prober.status(),
                                            "scan": cat.scan_status, "now": cat.player.now, "tmdb": cat.tmdb.ok(),
                                            "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status, "notice": cat.store.notice})
+                if p == "/api/progress":
+                    return self.send_json(cat.playback.progress(q.get("job")))
                 if p == "/api/now":
                     now = dict(cat.player.now)
                     f = cat.player.failed
@@ -206,10 +208,11 @@ def make_handler(cat):
             try:
                 b = self.body()
                 if p == "/api/play":
-                    return self.send_json(cat.play(b["id"], b.get("release"), b.get("start", "resume"), b.get("mode"), b.get("aid"),
-                                                   b.get("season"), b.get("episode"), b.get("intro", True), b.get("at")))
+                    return self.send_json(cat.playback.play(b["id"], b.get("release"), b.get("start", "resume"), b.get("mode"), b.get("aid"),
+                                                   b.get("season"), b.get("episode"), b.get("intro", True), b.get("at"), b.get("job")))
                 if p == "/api/control":
-                    return self.send_json({"ok": cat.player.control(b["action"], b.get("value"))})
+                    ok = cat.player.control(b["action"], b.get("value"))
+                    return self.send_json({"ok": ok, "say": cat.player.say(b["action"], b.get("value")) if ok else "Nothing is playing"})
                 if p == "/api/watchlist":
                     on = cat.store.toggle_watchlist(b["id"], b.get("on"))
                     cat.dirty.set()
@@ -253,7 +256,7 @@ def make_handler(cat):
                     return self.send_json({"ok": True, "sid": sid})
                 if p == "/api/stream":
                     try:
-                        return self.send_json(cat.online.open(str(b["key"]), b.get("play") is not False))
+                        return self.send_json(cat.online.open(str(b["key"]), b.get("play") is not False, b.get("job")))
                     except sources.SourceError as e:
                         return self.send_json({"error": str(e)}, 502)
                 if p == "/api/rescan":
@@ -266,6 +269,8 @@ def make_handler(cat):
                     cat.assemble()
                     return self.send_json({"ok": True})
                 return self.send_json({"error": "not found"}, 404)
+            except playback.CantPlay as e:
+                return self.send_json({"error": str(e)}, 409)
             except (KeyError, ValueError, StopIteration) as e:
                 return self.send_json({"error": f"bad request: {e!r}"}, 400)
             except Exception as e:

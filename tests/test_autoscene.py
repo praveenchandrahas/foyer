@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from foyer_lib import autoscene, catalog, server, store  # noqa: E402
+from foyer_lib import autoscene, catalog, playback, server, store  # noqa: E402
 
 
 class _FakeResp:
@@ -321,13 +321,14 @@ class ServerGuardTests(unittest.TestCase):
             cat.titles = {"t1": {"id": "t1", "kind": "film", "meta": {"lang": "en"}, "releases": [iso_rel]}}
             cat.store = store.Store({"library": td, "data_dir": td, "cache_dir": td, "shelf_history": os.path.join(td, "shelf.json")})
             launched = []
+            cat.cfg, cat.dav = {}, None
             cat.player = mock.Mock(launch=lambda args, path, info: (launched.append(list(args)) or (["cmd"] + list(args))))
-            cat.play("t1", mode="3d", at=1800.4)
+            playback.Playback(cat).play("t1", mode="3d", at=1800.4)
             self.assertIn("--3d", launched[0])
             self.assertIn("--start-sec", launched[0])
             self.assertEqual(launched[0][launched[0].index("--start-sec") + 1], "1800")
 
-            cat.play("t1", mode="3d", start="resume")
+            playback.Playback(cat).play("t1", mode="3d", start="resume")
             self.assertIn("--3d", launched[1])
             self.assertIn("--start-sec", launched[1])
             self.assertEqual(launched[1][launched[1].index("--start-sec") + 1], "1823")

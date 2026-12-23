@@ -35,6 +35,12 @@ def session_env():
     return env
 
 
+def clock(sec):
+    """3725 -> "1:02:05"."""
+    h, m, s = int(sec // 3600), int(sec % 3600 // 60), int(sec % 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
 def own_unit(env):
     """The command prefix that starts the player as a systemd unit of its own, or [] when Foyer isn't a service itself.
     Inside Foyer's service, stopping or restarting Foyer would end the film, and the service's NoNewPrivileges would stop
@@ -72,6 +78,7 @@ class Player:
         self.cur = None                     # {"path", "pos", "dur", "saved"}
         self.on_mark = None                 # on_mark(path, pos, info): a key pressed in mpv (script-message foyer-mark)
         self.relayed = lambda url: None     # relayed(url) -> the library path behind one of Foyer's own /dav/ addresses
+        self.proc, self.linked = None, 0    # what launch() started, and when the socket last answered
         self.failed = None                  # {"at", "msg", "path"}: the last start that ended without playing anything
         threading.Thread(target=self._watch, daemon=True).start()
 
@@ -122,6 +129,51 @@ class Player:
             raise ValueError(action)
         return self.command(cmds[action]) is not None
 
+    def _get(self, prop):
+        r = self.command(["get_property", prop], timeout=1.0) or {}
+        return r.get("data") if r.get("error") == "success" else None
+
+    def say(self, action, value=None):
+        """What an action just did, for the page to show: read back from the player, not assumed."""
+        if action == "pause":
+            return "Paused" if self._get("pause") else "Playing"
+        if action == "seek":
+            n = float(value or 0)
+            return f"{'Forward' if n > 0 else 'Back'} {abs(n):g} s"
+        if action == "seekto":
+            return f"Jumped to {clock(float(value or 0))}"
+        if action == "stop":
+            return "Stopped"
+        if action in ("next-chapter", "prev-chapter"):
+            c, n = self._get("chapter"), self._get("chapters")
+            return f"Chapter {max(c, 0) + 1} of {n}" if c is not None and n else "This file has no chapters"
+        if action == "volume":
+            v = self._get("volume")
+            return f"Volume {round(v)}%" if v is not None else "Volume changed"
+        if action == "mute":
+            return "Muted" if self._get("mute") else "Sound on"
+        if action in ("audio", "subs"):
+            t = self._get("current-tracks/" + ("audio" if action == "audio" else "sub")) or {}
+            what = " · ".join(str(x) for x in (t.get("lang"), t.get("title") or t.get("codec")) if x)
+            return ("Audio: " if action == "audio" else "Subtitles: ") + (what or (f"track {t['id']}" if t.get("id") else "off"))
+        return "Done"
+
+    def started(self):
+        """How far the last launch() has come: (state, where it plays). "starting": no answer from the player yet; "loading": it
+        is open, without a picture; "intro"; "playing"; "failed" (see self.failed); "closed": it ended before the film began."""
+        want, now = self.expect or {}, self.now
+        if self.failed and self.failed["at"] >= want.get("at", 0):
+            return "failed", None
+        if now.get("playing") and self.linked >= want.get("at", 0):
+            if now.get("pos") is None:
+                return "loading", None
+            if now.get("path") == want.get("path"):
+                return "playing", now["pos"]
+            return ("intro" if now.get("kind") == "intro" else "loading"), None
+        if self.proc is not None and self.proc.poll() is not None and time.time() - want.get("at", 0) > 4:
+            return "closed", None
+        return "starting", None
+
     # ------------------------------------------------------------ starting
     def launch(self, args, path, info):
         if self.running():
@@ -141,7 +193,7 @@ class Player:
         proc = subprocess.Popen(own_unit(env) + cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, env=env, start_new_session=True,
                                 cwd=os.path.expanduser("~"))
         logf.close()
-        self.failed = None
+        self.proc, self.failed = proc, None
         threading.Thread(target=self._check_start, args=(proc, path, start), daemon=True).start()
         return cmd
 
@@ -210,6 +262,7 @@ class Player:
                 with socket.socket(socket.AF_UNIX) as s:
                     s.settimeout(2)
                     s.connect(self.sock_path)
+                    self.linked = time.time()
                     self._follow(s)
             except OSError:
                 pass

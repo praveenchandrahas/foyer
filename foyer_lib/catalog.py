@@ -11,10 +11,10 @@ import shutil
 import subprocess
 import threading
 import time
-import urllib.parse
 
-from . import autoscene, browse, fingerprint, names, probe, rank, scan, seekpack, sources, store, tmdb, webdav
-from .player import Player
+from . import autoscene, browse, names, probe, rank, scan, seekpack, sources, store, tmdb, webdav
+from .playback import Playback
+from .player import Player, clock
 
 INDIAN = {"te", "hi", "ta", "ml", "kn", "bn", "mr", "pa", "gu"}
 SCAN_FORMAT = 2                 # raise it when scan.build() changes what it returns
@@ -65,6 +65,7 @@ class Catalog:
         self.raw = {"items": []}
         self.titles = {}            # id -> assembled title (full)
         self.by_path = {}           # path -> {"id", "release", ...} for the player
+        self.by_release = {}        # release id -> (its title, the release)
         self.index_gz = b""
         self.dirty = threading.Event()
         self.meta_status = {"pending": 0, "done": 0, "error": None}
@@ -72,7 +73,8 @@ class Catalog:
         self.prober = probe.Prober(cfg["data_dir"], on_change=lambda p: self.dirty.set())
         self.player = Player(cfg, self.store, self.lookup_path)
         self.player.on_mark = self._mark_from_player
-        self.player.relayed = self.relayed_path
+        self.playback = Playback(self)
+        self.player.relayed = self.playback.relayed_path
         self.dav = webdav.from_config(cfg)
         if self.dav:
             self.prober.other_way = self.dav.available
@@ -87,7 +89,6 @@ class Catalog:
             self.bd3d = cand if os.path.exists(cand) else None
         self.meta_queue = []
         self.meta_cv = threading.Condition()
-        self._readable_cache = {}                 # path -> (unreadable, checked at)
         self.autoscene_status = {
             "enabled": bool(cfg["auto_scenes"]),
             "gemini": bool(cfg["gemini_key"]),
@@ -352,7 +353,7 @@ class Catalog:
                     if t.get("meta"):
                         mk = (names.normalise_key(t["meta"].get("title") or ""), t["meta"].get("year"))
                         film_by_key.setdefault(mk, t["id"])
-            by_path = {}
+            by_path, by_release = {}, {}
             for t in titles.values():
                 m = t.get("meta") or {}
                 lang = m.get("lang")
@@ -387,6 +388,7 @@ class Catalog:
                     if t["kind"] == "show":
                         info["episode"], info["season"] = r.get("_ep"), r.get("_s")
                     by_path[r["path"]] = info
+                    by_release.setdefault(r["id"], (t, r))
                     for c in r.get("copies") or []:
                         by_path[c] = info
             # scene clips belong to their film's page too
@@ -394,7 +396,7 @@ class Catalog:
                 if t["kind"] == "clip" and t.get("fid") and t["fid"] in titles:
                     titles[t["fid"]].setdefault("clips", []).append(t["id"])
             self.titles = titles
-            self.by_path = by_path
+            self.by_path, self.by_release = by_path, by_release
             index = {"items": [self.summary(t, hist) for t in titles.values()],
                      "settings": self.store.s["settings"], "scenes": self.scene_list(),
                      "labels": {"intros": self.cfg["intros_title"], "find": self.online.on()}}
@@ -696,7 +698,7 @@ class Catalog:
         if t.get("releases"):
             out["releases"] = [clean(r) for r in t["releases"]]
             for k, mode in (("resume", None), ("resume3d", "3d")):
-                r, pos = self._resume_point(tid, t["releases"], mode)
+                r, pos = self.playback.resume_point(tid, t["releases"], mode)
                 if r:
                     out[k] = {"release": r["id"], "pos": pos, "is3d": bool(r.get("is3d"))}
         if t["kind"] == "show":
@@ -723,8 +725,7 @@ class Catalog:
             return "Foyer: this file isn't a film in the library, so the scene wasn't saved"
         if info.get("disc"):
             return "Foyer: scenes can't be marked on a disc (it can't start at a time); save the disc as a file to use them"
-        h, m, s = int(pos // 3600), int(pos % 3600 // 60), int(pos % 60)
-        stamp = f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+        stamp = clock(pos)
         se = {}
         if info.get("kind") == "show" and info.get("season") is not None:
             se = {"season": info["season"], "episode": info["episode"]}
@@ -753,7 +754,7 @@ class Catalog:
         """The chapter list of one version (read on demand, kept in memory): jump points the disc's authors made."""
         if rid in self._chapters:
             return self._chapters[rid]
-        r = next((x for t in self.titles.values() for x in self._all_releases(t) if x["id"] == rid), None)
+        r = self.release(rid)[1]
         if not r or r.get("disc"):
             return []
         try:
@@ -802,238 +803,21 @@ class Catalog:
                 out.append(s)
         return out
 
-    # ------------------------------------------------------------ playing
-    def _resume_point(self, tid, rels, mode=None):
-        """(the copy to go on with, the time in it), or (None, None) when there is nothing to resume. It is the copy watched
-        last, whatever its rank, as the card's progress bar shows; or a version made the default since, at the same moment."""
-        rels = [r for r in rels if mode is None or bool(r.get("is3d")) == (mode == "3d")]
-        seen = [r for r in rels if r.get("hist")]
-        if not seen:
-            return None, None
-        r = max(seen, key=lambda x: x["hist"].get("updated") or 0)
-        h = r["hist"]
-        if not h.get("pos") or h.get("watched"):
-            return None, None
-        pin = self.store.s.get("pins", {}).get(tid) or {}
-        p = next((x for x in rels if x["id"] == pin.get("release")), None)
-        if p and p is not r and (pin.get("at") or 0) > (h.get("updated") or 0) and not p.get("disc"):
-            return p, self._carry_time(r, h["pos"], p)
-        return r, h["pos"]
-
-    def _carry_time(self, r, at, x):
-        """The moment `at` of copy `r`, in copy `x`: by matching thumbnails when both have them, else scaled by running time
-        (right for the same cut, near for another)."""
-        mapped = self._map_scene_time(r, float(at), x)
-        if mapped is not None:
-            return mapped
-        a, b = r.get("dur") or (r.get("hist") or {}).get("dur"), x.get("dur")
-        return float(at) * float(b) / float(a) if a and b else float(at)
-
-    def play(self, tid, release=None, start="resume", mode=None, aid=None, season=None, episode=None, intro=True, at=None):
-        t = self.titles.get(tid)
-        if not t:
-            raise KeyError(tid)
-        m = t.get("meta") or {}
-        if t["kind"] == "show" and release and season is None:
-            for r0 in self._all_releases(t):
-                if r0["id"] == release:
-                    season, episode = int(r0["_s"]), int(r0["_ep"])
-                    break
-        if t["kind"] == "show":
-            if season is None:
-                prog = self.show_progress(t)
-                nx = prog.get("nx") or {}
-                season, episode = nx.get("s"), nx.get("e")
-                if season is None:
-                    season = min(t["seasons"], key=int)
-                    episode = min(t["seasons"][str(season)], key=int)
-            rels = t["seasons"][str(season)][str(episode)]
-        else:
-            rels = t["releases"]
-        pos = None                                 # where to go on from
-        going_on, went = self._resume_point(tid, rels, mode) if start == "resume" and at is None and not release else (None, None)
-        if release:
-            r = next(x for x in rels if x["id"] == release)
-            h = r.get("hist") or {}
-            if start == "resume" and h.get("pos") and not h.get("watched"):
-                pos = h["pos"]
-        elif going_on:
-            r, pos = going_on, went
-        elif mode == "3d":
-            r = next((x for x in rels if x.get("is3d")), rels[0])
-        else:
-            r = next((x for x in rels if not x.get("is3d")), rels[0])
-        note = None
-        three = mode == "3d" or bool(r.get("is3d") and mode != "2d")
-        source = r["path"]
-        state = "ok" if r.get("disc") else self._mount_state(r["path"], 10.0 if self.dav else 20.0)
-        # the same file over WebDAV first; the 3D player reads files its own way, so it keeps to the mount
-        if state != "ok" and self.dav and not three and self.dav.available(r["path"]):
-            source = self.relay_url(r)
-            note = "The mount can't read this file right now; playing it over WebDAV instead"
-        elif state == "bad":
-            alt, mapped = self._readable_alternative(rels, r, at if at is not None else pos)
-            if not alt and pos is not None:        # no copy known to be the same cut: the best that reads, at about the same place
-                alt, _ = self._readable_alternative(rels, r, None)
-                mapped = self._carry_time(r, pos, alt) if alt else None
-            if not alt and mode is None and not release and r.get("is3d"):       # watched in 3D, and no 3D copy reads: flat, then
-                alt = next((x for x in rels if not x.get("is3d") and not x.get("disc") and not self._unreadable(x["path"])), None)
-                mapped = self._carry_time(r, pos, alt) if alt and pos is not None else None
-            if not alt:
-                raise ValueError("this file can't be read right now (input/output error on the mount), and no other copy can take its place")
-            if at is not None:
-                at = mapped
-            elif pos is not None:
-                pos = mapped
-            note = f"That copy can't be read right now; playing {alt['name']} instead"
-            r = alt
-            source = r["path"]
-        args = ["--force-window=yes"]
-        if mode == "3d" or (r.get("is3d") and mode != "2d"):
-            args.append("--3d")
-        elif r.get("is3d") and mode == "2d":
-            args.append("--2d")
-        three = "--3d" in args
-        per_file = []
-        a = aid if aid is not None else r.get("play_aid")
-        if a and not r.get("disc"):
-            per_file.append(f"--aid={int(a)}")
-        lang = m.get("lang")
-        if lang and lang != "en" and not r.get("disc"):
-            eng = next((s for s in r.get("subs") or [] if s["lang"] in ("eng", "en") and not s.get("forced")), None)
-            if eng:
-                per_file.append(f"--sid={eng['sid']}")
-            else:
-                per_file.append("--slang=eng,en")
-        if at is not None:
-            if r.get("disc") and three:
-                args += ["--start-sec", str(max(0, int(float(at))))]
-                start, intro = "scene", False
-            elif not r.get("disc"):
-                per_file.append(f"--start={max(0, int(float(at)))}")
-                start, intro = "scene", False
-        elif pos is not None:
-            if r.get("disc") and three:
-                args += ["--start-sec", str(int(pos))]
-            elif not r.get("disc"):
-                per_file.append(f"--start={int(pos)}")
-        if source != r["path"]:                    # if Foyer restarts mid-film, the player waits and reconnects
-            per_file.append(webdav.RECONNECT)
-        intro_path = None
-        pick = self.store.s["settings"].get("intro") or ""
-        if intro and pick and pos is None:
-            if not three and t["kind"] in ("film", "show", "concert"):
-                intro_path = self._intro_path(pick)
-        if intro_path:
-            files = [intro_path, "--{"] + per_file + [source, "--}"]
-            cmd = self.player.launch(args + files, r["path"], {"id": tid})
-        else:
-            cmd = self.player.launch(args + per_file + [source], r["path"], {"id": tid})
-        return {"release": r["id"], "cmd": cmd[1:], "intro": bool(intro_path), "note": note}
-
-    def relay_url(self, r):
-        return f"http://127.0.0.1:{self.cfg['port']}/dav/{r['id']}/{urllib.parse.quote(os.path.basename(r['path']))}"
-
-    def relayed_path(self, url):
-        m = re.match(rf"http://127\.0\.0\.1:{self.cfg['port']}/dav/([0-9a-f]{{12}})/", url)
-        if m:
-            return self.release_path(m.group(1))
-        m = re.match(rf"http://127\.0\.0\.1:{self.cfg['port']}/stream/([0-9a-f]{{12}})/", url)
-        c = m and self.online.get(m.group(1))
-        return self.online.path(c) if c else None
+    # ------------------------------------------------------------ one copy, by its id
+    def release(self, rid):
+        """(its title, the copy), or (None, None)."""
+        return self.by_release.get(rid) or (None, None)
 
     def release_path(self, rid):
-        return next((p for p, i in self.by_path.items() if i["release"] == rid), None)
-
-    def _unreadable(self, path, timeout=20.0):
-        """True only when reading fails outright. A slow read is not a failure: the file is tried as it is."""
-        return self._mount_state(path, timeout) == "bad"
-
-    def _mount_state(self, path, timeout=20.0):
-        """Read the file's first bytes: "ok", "bad" (an error; a dead debrid link gives EIO) or "slow" (no answer in time).
-        "ok" and "bad" are remembered for ten minutes."""
-        now = time.time()
-        hit = self._readable_cache.get(path)
-        if hit and now - hit[1] < 600:
-            return "bad" if hit[0] else "ok"
-        box = {}
-
-        def probe():
-            try:
-                with open(path, "rb") as f:
-                    f.read(65536)
-                box["bad"] = False
-            except OSError:
-                box["bad"] = True
-        th = threading.Thread(target=probe, daemon=True)
-        th.start()
-        th.join(timeout)
-        if "bad" not in box:
-            return "slow"
-        self._readable_cache[path] = (box["bad"], now)
-        return "bad" if box["bad"] else "ok"
-
-    def _readable_alternative(self, rels, r, at):
-        """(the best-ranked other copy that reads, of the same picture kind; the scene's time in it), or (None, None).
-        For a scene, the time is found by matching the two copies' seekthumbs thumbnails, which works across cuts; failing
-        that, only a copy of the same cut (running time within 30 s) is used, with the time scaled."""
-        same_cut = []
-        for x in rels:
-            if x is r or x.get("disc") or bool(x.get("is3d")) != bool(r.get("is3d")):
-                continue
-            if at is None:
-                if not self._unreadable(x["path"]):
-                    return x, None
-                continue
-            mapped = self._map_scene_time(r, float(at), x)
-            if mapped is not None and not self._unreadable(x["path"]):
-                return x, mapped
-            if x.get("dur") and r.get("dur") and abs(float(x["dur"]) - float(r["dur"])) <= 30:
-                same_cut.append(x)
-        for x in same_cut:
-            if not self._unreadable(x["path"]):
-                return x, float(at) * float(x["dur"]) / float(r["dur"])
-        return None, None
-
-    def _map_scene_time(self, r, at, x):
-        store, lib = self.cfg.get("seekthumbs_store"), self.cfg.get("seekthumbs_library") or self.cfg.get("library")
-        if not store or not lib:
-            return None
-        a, b = fingerprint.hashes(store, lib, r["path"]), fingerprint.hashes(store, lib, x["path"])
-        if not a or not b or a is b:
-            return at if a and a is b else None             # the same thumbnails: the same cut, the same time
-        return fingerprint.map_time(a, at, b, x.get("dur"))
-
-    def _intro_path(self, pick):
-        intros = [t for t in self.titles.values() if t["kind"] == "intro" and t.get("releases")]
-        if not intros:
-            return None
-        if pick == "random":
-            import random
-            t = random.choice(intros)
-        else:
-            t = self.titles.get(pick)
-            if not t or t["kind"] != "intro":
-                return None
-        return t["releases"][0]["path"]
-
-    def play_path(self, path, args=()):
-        info = self.by_path.get(path) or {}
-        return self.player.launch(list(args) + ["--force-window=yes", path], path, info)
+        r = self.release(rid)[1]
+        return r["path"] if r else None
 
     # ------------------------------------------------------------ thumbnails for things TMDB does not know
     def thumb(self, rid, at=None):
-        r, sibs = None, []
-        for t in self.titles.values():
-            for x in self._all_releases(t):
-                if x["id"] == rid:
-                    r = x
-                    break
-            if r:
-                sibs = [x for x in self._all_releases(t) if x is not r and not x.get("disc")]
-                break
+        t, r = self.release(rid)
         if not r or (r.get("disc") and not self.bd3d):
             return None
+        sibs = [x for x in self._all_releases(t) if x is not r and not x.get("disc")]
         d = os.path.join(self.cfg["cache_dir"], "thumb")
         dest = os.path.join(d, rid + (f"-{int(at)}" if at is not None else "") + ".jpg")
         if os.path.exists(dest):

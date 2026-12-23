@@ -164,8 +164,8 @@ class Playing(unittest.TestCase):
         self.cat.player.launch = lambda args, path, info: self.ran.append((args, path)) or ["mpv"] + args
 
     def play(self, state, **k):
-        with mock.patch.object(self.cat, "_mount_state", return_value=state):
-            out = self.cat.play(self.tid, **k)
+        with mock.patch.object(self.cat.playback, "mount_state", return_value=state):
+            out = self.cat.playback.play(self.tid, **k)
         return out, self.ran[-1]
 
     def test_a_readable_file_plays_from_the_mount(self):
