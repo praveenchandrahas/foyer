@@ -93,8 +93,11 @@ function ph(s, label) {
   return `<div class="ph" style="--ph1:hsl(${h} 32% 22%);--ph2:hsl(${(h + 40) % 360} 30% 8%)">${esc(label || s.t)}${sub ? `<small>${esc(sub)}</small>` : ""}</div>`;
 }
 // a frame grabbed from the file can fail (an unreadable link); then fall back to the artwork TMDB has, else to the placeholder
-const imgTag = (src, alt = "", fb = null) => (src ? `<img loading="lazy" decoding="async" src="${esc(src)}" alt="${esc(alt)}"${fb && fb !== src ? ` data-fb="${esc(fb)}"` : ""}
-  onload="this.classList.add('ok')" onerror="if(this.dataset.fb){this.src=this.dataset.fb;this.removeAttribute('data-fb')}else this.remove()">` : (fb ? imgTag(fb, alt) : ""));
+// (the page allows no script inside its markup, so the two listeners below do what onload/onerror attributes would)
+const imgTag = (src, alt = "", fb = null) => (src ? `<img data-art loading="lazy" decoding="async" src="${esc(src)}" alt="${esc(alt)}"${fb && fb !== src ? ` data-fb="${esc(fb)}"` : ""}>` : (fb ? imgTag(fb, alt) : ""));
+document.addEventListener("load", (e) => { if (e.target.matches?.("img[data-art]")) e.target.classList.add("ok"); }, true);
+document.addEventListener("error", (e) => { const i = e.target; if (!i.matches?.("img[data-art]")) return;
+  if (i.dataset.fb) { i.src = i.dataset.fb; i.removeAttribute("data-fb"); } else i.remove(); }, true);
 function fmtTime(sec) {
   sec = Math.max(0, Math.round(sec || 0)); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
