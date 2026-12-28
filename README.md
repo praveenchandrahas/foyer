@@ -84,6 +84,8 @@ Size isn't quality. A release with an added Atmos remix can be bigger than the d
 
 **Resume** goes on with the copy you were watching, even if another ranks higher. If that copy can't be read, or you made another version the default since, it starts that one at the same moment (found by matching thumbnails, or by running time when there are none, which is only near when the cuts differ).
 
+**Watched, and where you stopped, belong to the film, not to the file.** When the copy you watched is replaced by another (a better release, a new debrid link), the film stays watched, a half-watched one stays in Continue Watching, and Resume goes on in the best copy that is there, at the same moment by the same rule. The same holds for each episode of a series. The Versions list says so beside that copy ("in a copy that's gone").
+
 A title none of whose copies can be read is marked "Can't be read" and kept off Home. Foyer tries it again every day. With [addons set](#films-and-series-you-dont-have), its page has "Find another copy", which asks them for one that works.
 
 Each title page says why the top version won (for example "Original audio: DTS-HD MA 5.1 (labelled original) · 4K remux Dolby Vision IMAX"), and flags added mixes on the rest. Films in another language play with their own audio and English subtitles.

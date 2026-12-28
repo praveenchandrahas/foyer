@@ -98,6 +98,7 @@ class Player:
         self.proc, self.linked = None, 0    # what launch() started, and when the socket last answered
         self.trouble = None                 # {"at", "path", "pos", "aid", "how", "msg"}: a film that stopped arriving midway
         self.on_go_on = None                # on_go_on(): GO_ON_KEY pressed in mpv while it is stuck
+        self.on_saved = None                # on_saved(): a file was left, and where it stood is in the history
         self.log_from = 0
         self.failed = None                  # {"at", "msg", "path"}: the last start that ended without playing anything
         threading.Thread(target=self._watch, daemon=True).start()
@@ -316,6 +317,8 @@ class Player:
             self.store.end_sample(c["path"])         # only a scene: your place in the film stays where it was
         elif c.get("dur") or c.get("pos"):
             self.store.record(c["path"], c.get("pos") or 0, c.get("dur") or 0, ended=False)
+            if self.on_saved:
+                self.on_saved()
 
     def _real_path(self, p):
         if p and p.startswith("fd://") and self.expect and time.time() - self.expect["at"] < 6 * 3600:

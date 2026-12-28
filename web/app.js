@@ -875,7 +875,7 @@ function versionsHtml(d, flat, three) {
   const one = (x) => {
     const h = x.hist || {};
     const sub = [fmtSize(x.size), x.dur ? fmtTime(x.dur) : "", x.video?.h ? `${x.video.w}×${x.video.h}` : "", x.edition, x.group ? `by ${x.group}` : "",
-      h.watched ? "watched" : h.pos ? `stopped at ${fmtTime(h.pos)}` : "", (x.copies || []).length ? `also in ${x.copies.length} other folder` : ""].filter(Boolean);
+      (h.watched ? "watched" : h.pos ? `stopped at ${fmtTime(h.pos)}` : "") + ((h.watched || h.pos) && h.carried ? ", in a copy that's gone" : ""), (x.copies || []).length ? `also in ${x.copies.length} other folder` : ""].filter(Boolean);
     const tracks = (x.tracks || []).map((t) => `<div class="trk"><span class="n">${t.aid}</span><span class="d">${esc(t.desc)}</span><span class="l">${esc(t.lang)}</span>
       <span class="tt">${esc(t.title)}</span>${t.original ? `<span class="badge gold">ORIGINAL</span>` : ""}${t.added ? `<span class="badge warn">ADDED</span>` : ""}${t.default ? `<span class="badge">DEFAULT</span>` : ""}
       <button data-play="${d.summary.id}" data-args='${esc(JSON.stringify({ release: x.id, aid: t.aid, start: "begin" }))}'>Play with this</button>

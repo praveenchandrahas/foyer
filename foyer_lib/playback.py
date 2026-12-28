@@ -271,6 +271,11 @@ class Playback:
         p = first(rels, lambda x: x["id"] == pin.get("release"))
         if p and p is not r and (pin.get("at") or 0) > (h.get("updated") or 0) and not p.get("disc"):
             return p, self.carry_time(r, h["pos"], p)
+        gone = r.get("_gone") if h.get("carried") else None
+        if gone and gone.get("path"):                   # watched in a copy that is gone: its thumbnails may still be there
+            at = self.map_time({"path": gone["path"]}, gone["pos"], r)
+            if at is not None:
+                return r, at
         return r, h["pos"]
 
     def carry_time(self, r, at, x):
