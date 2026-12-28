@@ -1023,7 +1023,7 @@ async function settings() {
       <span>Titles</span><b>${S.items.length}</b>
       <span>Last scan</span><b>${st.scan?.at ? new Date(st.scan.at * 1000).toLocaleString() : "—"}${st.scan?.running ? " (scanning…)" : ""}</b>
       <span>Film details</span><b>${st.meta?.pending ? `${st.meta.pending} still to fetch` : "up to date"}${st.meta?.error ? ` · ${esc(st.meta.error)}` : ""}</b>
-      <span>Track reading</span><b>${st.probe ? `${st.probe.known} read, ${st.probe.queued + st.probe.active} to go` : "—"}</b>
+      <span>Track reading</span><b>${st.probe ? `${st.probe.known} read, ${st.probe.queued + st.probe.active} to go${st.probe.error ? ` · ${esc(st.probe.error)}` : ""}` : "—"}</b>
       <span>Backup</span><b>${st.backup ? `${st.backup.at ? `copied to ${esc(st.backup.to)}, ${new Date(st.backup.at * 1000).toLocaleString()}` : `to ${esc(st.backup.to)}, not yet`}${st.backup.error ? ` · failed: ${esc(st.backup.error)}` : ""}` : "on this disk only"}</b>
       <span>Auto scenes</span><b>${st.scenes_auto ? `${st.scenes_auto.enabled ? "on" : "off"} · ${st.scenes_auto.gemini ? "scene book + Gemini" : "scene book only"}${st.scenes_auto.pending ? ` · ${st.scenes_auto.pending} queued` : ""}${st.scenes_auto.running ? ` (${esc(st.scenes_auto.running)})` : ""}${st.scenes_auto.error ? ` · ${esc(st.scenes_auto.error)}` : ""}` : "—"}</b>
     </div>
