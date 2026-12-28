@@ -139,7 +139,9 @@ Watch history is shared with [mpv-shelf](https://github.com/praveenchandrahas/mp
 
 ## Security
 
-By default the server listens on 127.0.0.1 only. It refuses requests whose Host header isn't a local address on its port, which stops DNS-rebinding pages from reaching it. Every request that changes something needs an `X-Foyer: 1` header, which a cross-site form can't send. Images are served only from Foyer's own cache, under fixed names. The Gemini key is sent only to Google's API, in a header, and is blanked out of any error message Foyer shows. If you set `bind` to a network address, anyone on that network can browse and start playback, and nothing asks for a password.
+By default the server listens on 127.0.0.1 only. It refuses requests whose Host header isn't a local address on its port, which stops DNS-rebinding pages from reaching it. Every request that changes something needs an `X-Foyer: 1` header, which a cross-site form can't send. No other site can show Foyer inside a frame (so a click can't be tricked onto a hidden Play or Delete), and the page runs no script but its own files: it is served with `X-Frame-Options: DENY` and a Content-Security-Policy. Images are served only from Foyer's own cache, under fixed names. The Gemini key is sent only to Google's API, in a header, and is blanked out of any error message Foyer shows.
+
+If you set `bind` to a network address, anyone on that network can browse, edit your lists and start playback, and nothing asks for a password. Two things stay with this computer even then: the bytes of a film relayed for the player (over WebDAV or from an addon's link, which come through your logins), and Foyer's own address for the player and the `foyer` commands, which is always 127.0.0.1 (with `bind` set to one network address, Foyer listens there and on 127.0.0.1).
 
 ## Status
 

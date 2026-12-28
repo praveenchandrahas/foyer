@@ -2,7 +2,11 @@
 
 Bound to 127.0.0.1 by default. Requests must name this host (no DNS-rebinding), and anything that changes state must be a
 POST with the X-Foyer header, which a page on another site cannot send without the browser asking first (and we never
-answer that question), so other websites cannot press play or edit your lists."""
+answer that question), so other websites cannot press play or edit your lists. No other site may show Foyer inside a
+frame either (a click on a hidden Foyer is still a click), and the page runs no script but its own files.
+
+Some things are for this computer only, however `bind` is set (see local()): the bytes of a film relayed for the player,
+which come through your WebDAV or debrid login, and whatever reaches beyond the catalogue into the rest of the theatre."""
 import gzip
 import json
 import mimetypes
@@ -16,13 +20,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import autoscene, playback, sources, store, tmdb, webdav
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+# Only Foyer's own files run or load; pictures come from Foyer (TMDB's are fetched by the server). Styles set in the page's
+# own markup stay allowed: they place and colour things, they don't run.
+POLICY = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+          "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 def make_handler(cat):
     cfg = cat.cfg
-    allowed_hosts = {f"127.0.0.1:{cfg['port']}", f"localhost:{cfg['port']}", f"[::1]:{cfg['port']}"}
-    if cfg["bind"] not in ("127.0.0.1", "localhost", "::1"):
-        allowed_hosts = None                   # opened to the network on purpose: any Host header is fine
+    allowed_hosts = local_hosts = {f"127.0.0.1:{cfg['port']}", f"localhost:{cfg['port']}", f"[::1]:{cfg['port']}"}
+    if cfg["bind"] not in LOOPBACK:
+        allowed_hosts = None                   # opened to the network on purpose: any Host header is fine from there
 
     class H(BaseHTTPRequestHandler):
         server_version = "Foyer"
@@ -33,7 +42,14 @@ def make_handler(cat):
 
         # ------------------------------------------------------------ helpers
         def _host_ok(self):
+            if self.local():                       # the listener on this computer keeps to its own names, whatever `bind` is
+                return (self.headers.get("Host") or "") in local_hosts
             return allowed_hosts is None or (self.headers.get("Host") or "") in allowed_hosts
+
+        def local(self):
+            """True when the request comes from this computer."""
+            a = self.client_address[0]
+            return a in ("127.0.0.1", "::1") or a.startswith("::ffff:127.")
 
         def send_bytes(self, code, body, ctype="application/json", extra=None):
             self.send_response(code)
@@ -41,6 +57,11 @@ def make_handler(cat):
             if code != 304:                        # a 304 has no body, and its length would describe the 200
                 self.send_header("Content-Length", str(len(body)))
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", POLICY)
+            self.send_header("Referrer-Policy", "no-referrer")
+            if self.close_connection:
+                self.send_header("Connection", "close")
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
             self.end_headers()
@@ -60,7 +81,10 @@ def make_handler(cat):
                             {"Cache-Control": cache})
 
         def relay(self, src, path, name):
-            """A file from `src` (the WebDAV side, or an addon's link), for the player (see webdav.py)."""
+            """A file from `src` (the WebDAV side, or an addon's link), for the player (see webdav.py). The player runs on this
+            computer; nobody else on the network is handed a film through your login."""
+            if not self.local():
+                return self.send_json({"error": "only for the player on this computer"}, 403)
             if not path or not src:
                 return self.send_json({"error": "not found"}, 404)
             try:
@@ -99,8 +123,9 @@ def make_handler(cat):
 
         def body(self):
             n = int(self.headers.get("Content-Length") or 0)
-            if n > 1_000_000:
-                raise ValueError("too big")
+            if not 0 <= n <= 1_000_000:
+                self.close_connection = True       # what follows on this connection can't be told from a request any more
+                raise ValueError("too big" if n > 0 else "bad Content-Length")
             raw = self.rfile.read(n) if n else b"{}"
             return json.loads(raw or b"{}")
 
@@ -208,6 +233,7 @@ def make_handler(cat):
         # ------------------------------------------------------------ POST
         def do_POST(self):
             if not self._host_ok() or self.headers.get("X-Foyer") != "1":
+                self.close_connection = True       # its body is left unread: nothing more is taken from this connection
                 return self.send_json({"error": "refused"}, 403)
             p = urllib.parse.urlsplit(self.path).path
             try:
@@ -293,6 +319,8 @@ def make_handler(cat):
                 return self.send_json({"error": "not found"}, 404)
             except playback.CantPlay as e:
                 return self.send_json({"error": str(e)}, 409)
+            except (BrokenPipeError, ConnectionResetError):
+                return
             except (KeyError, ValueError, StopIteration) as e:
                 return self.send_json({"error": f"bad request: {e!r}"}, 400)
             except Exception as e:
@@ -319,9 +347,23 @@ def watched_paths(cat, b):
     return [r["path"] for r in rels]
 
 
+def listeners(cat):
+    """The servers to run: one on `bind`, and one on this computer's own address when `bind` doesn't cover it. The player,
+    the `foyer` commands and the relay all reach Foyer at 127.0.0.1, whatever else it is opened to."""
+    cfg, handler = cat.cfg, make_handler(cat)
+    binds = [cfg["bind"]] + ([] if cfg["bind"] in LOOPBACK + ("0.0.0.0", "::", "") else ["127.0.0.1"])
+    out = []
+    for b in binds:
+        srv = ThreadingHTTPServer((b, cfg["port"]), handler)
+        srv.daemon_threads = True
+        out.append(srv)
+    return out
+
+
 def serve(cat):
     cfg = cat.cfg
-    srv = ThreadingHTTPServer((cfg["bind"], cfg["port"]), make_handler(cat))
-    srv.daemon_threads = True
+    first, *rest = listeners(cat)
+    for srv in rest:
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
     print(f"Foyer: http://{'127.0.0.1' if cfg['bind'] in ('127.0.0.1', '0.0.0.0') else cfg['bind']}:{cfg['port']}/", flush=True)
-    srv.serve_forever()
+    first.serve_forever()
