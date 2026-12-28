@@ -62,6 +62,10 @@ def parse(j):
     return out
 
 
+class NoFfprobe(OSError):
+    """ffprobe itself couldn't be started. That says nothing about the file, so nothing is remembered about it."""
+
+
 def probe_file(path, timeout=45):
     cmd = [ffprobe_bin(), "-v", "error", "-probesize", "8M", "-analyzeduration", "4M", "-print_format", "json",
            "-show_format", "-show_streams", path]
@@ -69,6 +73,8 @@ def probe_file(path, timeout=45):
         p = subprocess.run(cmd, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"ok": False, "err": "timed out"}
+    except OSError as e:
+        raise NoFfprobe(f"ffprobe couldn't be started ({e.strerror or type(e).__name__}); is ffmpeg installed?") from None
     if p.returncode != 0 or not p.stdout.strip():
         err = (p.stderr.decode("utf-8", "replace").strip().splitlines() or ["unreadable"])[-1]
         return {"ok": False, "err": err[-160:]}
@@ -95,6 +101,7 @@ class Prober:
         self.cv = threading.Condition(self.lock)
         self.dirty = 0
         self.active = 0
+        self.error = None                           # why no tracks are being read, for the page
         for _ in range(workers):
             threading.Thread(target=self._work, daemon=True).start()
 
@@ -121,7 +128,7 @@ class Prober:
 
     def status(self):
         with self.lock:
-            return {"queued": len(self.queue), "active": self.active, "known": len(self.db)}
+            return {"queued": len(self.queue), "active": self.active, "known": len(self.db), "error": self.error}
 
     def _work(self):
         while True:
@@ -130,26 +137,47 @@ class Prober:
                     self.cv.wait()
                 rel = self.queue.pop(0)
                 self.active += 1
-            res = probe_file(rel["path"])
-            if not res["ok"]:
-                try:
-                    res["elsewhere"] = bool(self.other_way(rel["path"]))
-                except Exception as e:              # a failed check must not end this thread
-                    print("foyer: checking another way to read a file:", repr(e), flush=True)
-            res.update(size=rel["size"], mtime=rel["mtime"], at=int(time.time()))
+            res = None
+            try:
+                res = self._read(rel)
+            except NoFfprobe as e:                  # no file can be read this way: drop what is queued; the next scan asks again
+                with self.lock:
+                    if self.error != str(e):
+                        print("foyer:", e, flush=True)
+                    self.error = str(e)
+                    self.queued.difference_update(r["path"] for r in self.queue)
+                    self.queue = []
+            except Exception as e:                  # these two threads read every file's tracks: nothing may end them
+                print(f"foyer: reading the tracks of {os.path.basename(rel['path'])} failed: {e!r}", flush=True)
             with self.lock:
-                self.db[rel["path"]] = res
                 self.queued.discard(rel["path"])
                 self.active -= 1
-                self.dirty += 1
-                if self.dirty >= 10 or not self.queue:
-                    self._save()
-            if self.on_change:
+                if res:
+                    self.db[rel["path"]] = res
+                    self.error = None
+                    self.dirty += 1
+                    if self.dirty >= 10 or not self.queue:
+                        self._save()
+            if res and self.on_change:
                 self.on_change(rel["path"])
 
+    def _read(self, rel):
+        res = probe_file(rel["path"])
+        if not res["ok"]:
+            try:
+                res["elsewhere"] = bool(self.other_way(rel["path"]))
+            except Exception as e:                  # a failed check must not end this thread
+                print("foyer: checking another way to read a file:", repr(e), flush=True)
+        res.update(size=rel["size"], mtime=rel["mtime"], at=int(time.time()))
+        return res
+
     def _save(self):
+        """Keep probes.json. A failed write is tried again with the next file read."""
         tmp = self.path + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(self.db, f, separators=(",", ":"))
-        os.replace(tmp, self.path)
-        self.dirty = 0
+        try:
+            with open(tmp, "w") as f:
+                json.dump(self.db, f, separators=(",", ":"))
+            os.replace(tmp, self.path)
+            self.dirty = 0
+        except OSError as e:
+            print("foyer: the tracks read so far weren't saved:", e, flush=True)
