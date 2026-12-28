@@ -121,6 +121,32 @@ def make_handler(cat):
             finally:
                 data.close()
 
+        def levels(self):
+            """The speakers' levels, as theater-ctld streams them, for as long as the page listens."""
+            try:
+                stream = cat.rig.levels() if cat.rig.on() else None
+                first = next(stream) if stream else None
+            except (OSError, StopIteration) as e:
+                return self.send_json({"error": f"no levels: {e or 'the sound page is off'}"}, 502)
+            if first is None:
+                return self.send_json({"error": "the sound page is off"}, 404)
+            self.close_connection = True
+            self.send_response(200)
+            for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-store"), ("Connection", "close"),
+                         ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Content-Security-Policy", POLICY)):
+                self.send_header(k, v)
+            self.end_headers()
+            try:
+                self.wfile.write(first)
+                self.wfile.flush()
+                for b in stream:
+                    self.wfile.write(b)
+                    self.wfile.flush()
+            except OSError:                          # the page went elsewhere, or the daemon stopped
+                pass
+            finally:
+                stream.close()
+
         def body(self):
             n = int(self.headers.get("Content-Length") or 0)
             if not 0 <= n <= 1_000_000:
@@ -162,6 +188,10 @@ def make_handler(cat):
                                            "scan": cat.scan_status, "now": cat.player.now, "tmdb": cat.tmdb.ok(),
                                            "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status, "notice": cat.store.notice, "backup": cat.offsite.status(),
                                            "pictures": cat.pictures.status()})
+                if p in ("/api/rig", "/api/rig/levels"):
+                    if not self.local():
+                        return self.send_json({"error": "the theatre's sound is shown and driven from this computer only"}, 403)
+                    return self.send_json(cat.rig.status()) if p == "/api/rig" else self.levels()
                 if p == "/api/insights":
                     with cat.lock:
                         seen = insights.build(cat)
@@ -306,6 +336,11 @@ def make_handler(cat):
                         raise ValueError(a)
                     cat.assemble()
                     return self.send_json({"ok": True, "reel": cat.reel_list()})
+                if p == "/api/rig/action":
+                    if not self.local():
+                        return self.send_json({"error": "the theatre's sound is driven from this computer only"}, 403)
+                    code, out = cat.rig.act(b)
+                    return self.send_json(out, code)
                 if p == "/api/stream":
                     try:
                         return self.send_json(cat.online.open(str(b["key"]), b.get("play") is not False, b.get("job")))

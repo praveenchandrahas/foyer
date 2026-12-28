@@ -34,6 +34,9 @@ DEFAULTS = {
     "player": "mpv-object-audio",
     "buffer": "5",                       # seconds of film to have in hand before the picture moves (also after a stall); 0 = start at once
     "reel_scene": "180",                 # seconds a scene without an end of its own plays in a reel
+    # The theatre's sound: Roomtone's theater-ctld, which Foyer's Sound page shows and drives. Empty turns the page off.
+    "rig_url": "http://127.0.0.1:8765",
+    "rig_token_from": "~/.local/state/theater/ctl-token",
     "ffprobe": "",                       # default: ffprobe on PATH; an MVC-capable build reads 3D discs better
     "backup_to": "",                     # an rclone remote folder ("gdrive:Foyer backup") that also gets the state and its daily copies
     "ipc_socket": "",                    # default: $XDG_RUNTIME_DIR/theater-mpv.sock, as the players use

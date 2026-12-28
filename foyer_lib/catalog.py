@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import autoscene, browse, cachelimit, names, offsite, playlog, probe, rank, scan, seekpack, sources, store, tmdb, webdav
+from . import autoscene, browse, cachelimit, names, offsite, playlog, probe, rank, rig, scan, seekpack, sources, store, tmdb, webdav
 from .playback import Playback
 from .player import Player, clock
 
@@ -80,6 +80,7 @@ class Catalog:
         self.player.on_played = self._log_play
         self.offsite = offsite.Offsite(cfg, self.store)
         self.pictures = cachelimit.Limit(cfg)
+        self.rig = rig.Rig(cfg)
         self.player.relayed = self.playback.relayed_path
         self.dav = webdav.from_config(cfg)
         if self.dav:
@@ -425,7 +426,8 @@ class Catalog:
             self.by_path, self.by_release = by_path, by_release
             index = {"items": [self.summary(t, hist) for t in titles.values()],
                      "settings": self.store.s["settings"], "scenes": self.scene_list(), "reel": self.reel_list(),
-                     "labels": {"intros": self.cfg["intros_title"], "find": self.online.on(), "reel_s": self.cfg.get("reel_scene") or 180}}
+                     "labels": {"intros": self.cfg["intros_title"], "find": self.online.on(), "reel_s": self.cfg.get("reel_scene") or 180,
+                                "sound": self.rig.on()}}
             # title pages are cached against the version too, so it covers everything they are made from
             state = {k: v for k, v in self.store.s.items() if k != "scene_attempts"}
             seen = json.dumps([index, titles, probes, state], separators=(",", ":"), default=str)

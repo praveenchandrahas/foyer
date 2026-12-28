@@ -61,6 +61,7 @@ These work without the service too. For `foyer` to work outside the folder, link
 | **3D** | Films with a 3D version (one card, with a "Play in 3D" button) and 3D demos |
 | **Intros** | Your own short films, which can play before a feature: none, a chosen one, or a different one each time |
 | **My List** | Your watchlist |
+| **Sound** | What the rig is doing with the sound, and its switches; shown when [theater-ctld](#the-theatres-sound) is set (it is by default) |
 | **Insights** | Your library and your watching, drawn: a year of days coloured by how long you watched, the hours of the week the room is in use, the library growing, films by decade with how much of each you have seen, by running time, picture, sound, shelf and language, where the room on the disk goes, the largest titles, and what the copies ranked below the best one cost. Every bar leads to the films it counts |
 
 **Search** works across everything as you type. Spaces and punctuation don't matter ("spiderman"), initials work ("lotr"), and when nothing matches, near spellings are shown ("interstelar"). Words match titles, cast, directors, genres, collections and scene names, and you can narrow with `year:2010-2019`, `rating:8`, `dir:nolan`, `actor:"tom hardy"`, `genre:sci`, `lang:te`, `runtime:<100`, `in:"Reference Scenes"`, `is:scene`, or flags such as `atmos dtsx dv imax 4k 3d remux unwatched`.
@@ -117,6 +118,19 @@ A reel is a set of scenes and demo clips that plays one after another, for showi
 - Playing the reel doesn't move your place in any film, however long a scene is.
 - Scenes on 3D copies and discs are left out, and so is a file that can't be read just then (one the mount refuses plays over WebDAV when that is set). The card that follows the start says how many were left out.
 - With a sound processor that picks its profile by format, as [linux-theater-dsp](https://github.com/praveenchandrahas/linux-theater-dsp) does, a reel that goes from a 5.1 scene to an Atmos one switches profiles on the way, with a short gap. Foyer says how many such changes a reel has when it starts; putting scenes of the same format next to each other avoids them.
+
+## The theatre's sound
+
+The **Sound** page shows what the rig is doing with what is playing, and has its switches. It talks to `theater-ctld`, the status and control daemon from [Roomtone](https://github.com/praveenchandrahas/Roomtone) (`gui/install-ctld.sh`), at `rig_url` in `foyer.ini` (http://127.0.0.1:8765 by default; empty turns the page off). Without that daemon the page says how to get it.
+
+- **The room:** each speaker on the plan with its level, 20 times a second, after the correction.
+- **What is playing:** the source as the router sees it and what it makes of it ("5.1 track: bed upmix"), the profile, whether the sound goes through the room correction, CamillaDSP's load, buffer and clipped samples.
+- **Warnings**, when there is something to say: the USB interface is missing, the film is going past the correction, the mode is pinned, samples clipped, gaps in the last minute.
+- **Switches:** room correction on and off, the mode (Auto, As mixed, 5.1 upmix, Stereo upmix), the two upmix flavours, the adaptive engine.
+
+Foyer changes nothing about the sound itself. Each switch is one of theater-ctld's own actions, so its rules hold here too: it runs `eq`, the router stays the only thing that changes the audio path, and before anything that brings about a second of silence or makes the sound louder while a film is on, it asks, and Foyer shows the question and does nothing until you answer. Measuring and correcting the room (autocal) and the speaker layout stay on theater-ctld's own pages; Sound links to them.
+
+The daemon's write token is read from its own file (`rig_token_from`, by default `~/.local/state/theater/ctl-token`) by Foyer's server and never reaches the page. These routes answer this computer only, whatever `bind` is, and Foyer only ever asks a daemon at 127.0.0.1.
 
 ## Films and series you don't have
 

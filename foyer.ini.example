@@ -26,6 +26,10 @@ player = mpv-object-audio
 # seconds of film to buffer before it starts, and again if it ever runs dry; 0 starts at once
 buffer = 5
 ipc_socket =
+# The Sound page shows and drives the rig through theater-ctld (Roomtone, gui/install-ctld.sh). It has to be on this computer;
+# leave rig_url empty to turn the page off.
+rig_url = http://127.0.0.1:8765
+# rig_token_from = ~/.local/state/theater/ctl-token
 # A reel plays scenes and clips one after another. A scene with no end of its own plays this many seconds in it.
 reel_scene = 180
 # Also copy your lists, history, scenes, scene book and this file off this disk: an rclone remote and folder, such as "gdrive:Foyer backup".
