@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 
+from .playlog import MIN_S
 from .store import WATCHED_PCT
 
 PROPS = ["core-idle", "demuxer-cache-duration", "path", "time-pos", "duration", "pause", "media-title", "current-tracks/audio", "volume", "mute", "chapter",
@@ -100,6 +101,7 @@ class Player:
         self.on_go_on = None                # on_go_on(): GO_ON_KEY pressed in mpv while it is stuck
         self.on_saved = None                # on_saved(): a file was left, and where it stood is in the history
         self.reel = []                      # the files of the reel that is on: none of them is watched as a film
+        self.on_played = None               # on_played(sitting): a file was left after at least MIN_S of it had played
         self.log_from = 0
         self.failed = None                  # {"at", "msg", "path"}: the last start that ended without playing anything
         threading.Thread(target=self._watch, daemon=True).start()
@@ -322,6 +324,13 @@ class Player:
         self.cur = None
         if not c or not c.get("path") or c.get("intro"):
             return
+        if self.on_played and c.get("seen", 0) >= MIN_S:
+            try:                                     # `seen` counts what actually played: no pauses, no jumps
+                self.on_played({"at": int(c.get("began") or time.time()), "path": c["path"], "secs": round(c["seen"]),
+                                "from": round(c.get("first") or 0), "to": round(c.get("pos") or 0), "dur": round(c.get("dur") or 0),
+                                "scene": self.store.sampling(c["path"]), "audio": c.get("audio")})
+            except Exception as e:                   # a log line must never be what stops the watcher
+                print("foyer: the play log wasn't written:", repr(e), flush=True)
         if self.store.sampling(c["path"]):
             self.store.end_sample(c["path"])         # only a scene: your place in the film stays where it was
         elif c.get("dur") or c.get("pos"):
@@ -409,10 +418,11 @@ class Player:
                         self._finish()
                     info = self.lookup(path) or {}
                     self.cur = {"path": path, "pos": 0, "dur": 0, "saved": time.time(), "info": info,
-                                "intro": info.get("kind") == "intro"}
+                                "intro": info.get("kind") == "intro", "began": time.time()}
                 if pos is not None:
                     if 0 < pos - self.cur["pos"] < 5:
                         self.cur["seen"] = self.cur.get("seen", 0) + pos - self.cur["pos"]
+                    self.cur.setdefault("first", pos)
                     self.cur["pos"] = pos
                 sample = self.store.sampling(path)
                 if sample and self.cur.get("seen", 0) >= SAMPLE_S and path not in self.reel:
@@ -425,6 +435,8 @@ class Player:
                     self.cur["saved"] = time.time()
                 a = vals.get("current-tracks/audio") or {}
                 sub = vals.get("current-tracks/sub") or {}
+                if a:
+                    self.cur["audio"] = " ".join(str(x) for x in (a.get("codec"), a.get("demux-channel-count") or a.get("audio-channels")) if x)
                 info = self.cur["info"]
                 self.now = {
                     "playing": True, "path": path, "pos": pos, "dur": dur, "paused": bool(vals.get("pause")),

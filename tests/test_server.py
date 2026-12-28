@@ -100,6 +100,11 @@ class Requests(Served):
         self.assertTrue(s.recv(200).startswith(b"HTTP/1.1 400"))
         self.assertFalse(self.cat.scan_status["running"])
 
+    def test_insights_are_served(self):
+        code, _, body = self.ask("GET", "/api/insights")
+        seen = __import__("json").loads(body)
+        self.assertEqual((code, seen["library"]["files"], seen["watching"]["log_since"]), (200, 1, None))
+
     def test_a_page_elsewhere_still_cannot_write(self):
         self.assertEqual(self.ask("POST", "/api/rescan", b"{}", Host="evil.example")[0], 403)
         self.assertEqual(self.ask("GET", "/api/status", Host="evil.example")[0], 403)

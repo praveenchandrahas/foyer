@@ -328,7 +328,7 @@ async function render(keepScroll = false) {
   clearInterval(S.heroTimer);
   const y = window.scrollY;
   const pages = { home: vHome, films: vFilms, series: vSeries, showcase: vShowcase, "3d": v3D, intros: vIntros, list: vList, search: vSearch, discover: vDiscover,
-                  t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes };
+                  t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes, insights: vInsights };
   const fn = pages[top] || vHome;
   await fn(r);
   if (keepScroll || lastPath === r.path) window.scrollTo(0, y); else window.scrollTo(0, 0);
@@ -365,10 +365,12 @@ function vHome() {
   view.innerHTML = `${hero(heroItems)}<div class="rows">
     ${row("Continue watching", cw, (s) => wideCard(s, { sub: s.k === "show" && s.nx ? `S${s.nx.s} · E${s.nx.e}${s.nx.n ? " — " + s.nx.n : ""}` : subLine(s) }))}
     ${row("Next up", nu, (s) => wideCard(s, { sub: `S${s.nx.s} · E${s.nx.e}${s.nx.n ? " — " + s.nx.n : ""}` }), { why: "the next episode of what you're watching" })}
+    ${S.items.length ? `<section class="glance"><div class="vtiles">${glanceTiles()}</div><a class="more" href="#/insights">Your library and your watching, drawn ›</a></section>` : ""}
     ${row("My List", list, posterCard, { more: "#/list" })}
     ${row("Recently added", recent, posterCard, { more: "#/films?sort=added" })}
     ${row("Your scenes", S.scenes.slice().sort((a, b) => (S.byId.get(a.tid)?.t || "").localeCompare(S.byId.get(b.tid)?.t || "") || a.pos - b.pos), (x) => sceneCard(x),
           { why: "jump straight to the moment", more: "#/showcase?tab=reference" })}
+    ${row("Your reel", reelItems(), (a) => (a.x ? sceneCard(a.x) : wideCard(a.s)), { why: "scenes and clips that play one after another", more: "#/showcase?tab=reel" })}
     ${row("Reference picks", reference, (s) => wideCard(s), { why: "your hand-picked showpieces", more: "#/showcase?tab=reference" })}
     ${row("Native Atmos & DTS:X in 4K", native, posterCard, { why: "the original mix is object-based", more: "#/s/native" })}
     ${shelfRows.slice(0, 2).map(([g, v]) => row(g, v.sort(byRating).slice(0, 30), posterCard, { more: `#/films?g=${encodeURIComponent(g)}` })).join("")}
@@ -579,8 +581,9 @@ function vShowcase(r) {
 }
 // ---- the reel: scenes and clips played one after another
 const reelLen = (x) => (x.end ? x.end - x.pos : S.labels.reel_s || 180);
+const reelItems = () => S.reel.map((i) => ({ i, s: S.byId.get(i.t), x: i.s ? S.scenes.find((y) => y.sid === i.s && y.tid === i.t) : null })).filter((a) => a.s && (!a.i.s || a.x));
 function reelHtml() {
-  const items = S.reel.map((i) => ({ i, s: S.byId.get(i.t), x: i.s ? S.scenes.find((y) => y.sid === i.s && y.tid === i.t) : null })).filter((a) => a.s && (!a.i.s || a.x));
+  const items = reelItems();
   if (!items.length) return `<div class="empty">Your reel is empty. Press <b>＋ Reel</b> on a scene or a demo clip to put it in. The reel plays them one after another: each scene from its start to its end.</div>`;
   const secs = items.reduce((n, a) => n + (a.x ? reelLen(a.x) : a.s.sec || 0), 0), unknown = items.some((a) => !a.x && !a.s.sec);
   const long = secs ? ` · ${unknown ? "more than" : "about"} ${fmtRun(Math.max(1, Math.round(secs / 60)))}` : "";
@@ -982,6 +985,183 @@ function similar(s) {
     (s.sh || []).filter((g) => (x.sh || []).includes(g)).length * 6 + (s.g || []).filter((g) => (x.g || []).includes(g)).length * 3 +
     (s.ca || []).slice(0, 5).filter((c) => (x.ca || []).includes(c)).length * 4 + (x.r || 0) * 0.5;
   return pool.map((x) => [score(x), x]).filter((a) => a[0] > 12).sort((a, b) => b[0] - a[0]).slice(0, 12).map((a) => a[1]);
+}
+
+// ---------------------------------------------------------------- insights: the library and the watching, drawn
+// One colour for what is counted and a grey for what it is counted against; text keeps the text colours. Every mark says
+// its figure on hover and on keyboard focus, and the charts that have no figure on each mark come with a table.
+const fmtBytes = (b) => (b >= 1e12 ? `${(b / 1e12).toFixed(b >= 1e13 ? 1 : 2)} TB` : b >= 1e9 ? `${(b / 1e9).toFixed(b >= 1e11 ? 0 : 1)} GB` : `${Math.round(b / 1e6)} MB`);
+const fmtLong = (sec) => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}` : `${m} min`; };
+const num = (n) => Math.round(n).toLocaleString();
+const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const tipAttrs = (value, label) => `data-tv="${esc(value)}" data-tl="${esc(label || "")}"`;
+const vizTip = document.createElement("div"); vizTip.id = "viz-tip"; vizTip.hidden = true; document.body.append(vizTip);
+function showTip(el, x, y) {
+  const v = document.createElement("b"), l = document.createElement("span");
+  v.textContent = el.dataset.tv; l.textContent = el.dataset.tl;
+  vizTip.replaceChildren(v, l); vizTip.hidden = false;
+  const w = vizTip.offsetWidth, h = vizTip.offsetHeight;
+  vizTip.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, x - w / 2))}px`;
+  vizTip.style.top = `${y - h - 14 < 8 ? y + 18 : y - h - 14}px`;
+}
+document.addEventListener("pointermove", (e) => { const t = e.target.closest?.("[data-tv]"); if (t) showTip(t, e.clientX, e.clientY); else vizTip.hidden = true; });
+document.addEventListener("focusin", (e) => { const t = e.target.closest?.("[data-tv]"); if (!t) return; const r = t.getBoundingClientRect(); showTip(t, r.left + r.width / 2, r.top); });
+document.addEventListener("focusout", () => { vizTip.hidden = true; });
+window.addEventListener("scroll", () => { vizTip.hidden = true; }, { passive: true });
+
+function vizCard(title, why, body, opt = {}) {
+  return `<section class="viz${opt.wide ? " wide" : ""}"><h2>${esc(title)}${why ? `<span class="why">${esc(why)}</span>` : ""}</h2>${body}</section>`;
+}
+function vizTable(head, rows) {
+  return `<details class="vtable"><summary>As a table</summary><table><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></details>`;
+}
+// ranked bars: one row per thing, longest first unless the things have an order of their own; the figure sits at the bar's end
+function rankedBars(rows, fmt = num) {
+  rows = rows.filter((r) => r.value > 0);
+  if (!rows.length) return `<p class="viz-none">Nothing to show yet.</p>`;
+  const max = Math.max(...rows.map((r) => r.value));
+  return `<div class="vbars">${rows.map((r) => `<${r.href ? `a href="${esc(r.href)}"` : `div tabindex="0"`} class="vbar" ${tipAttrs(fmt(r.value), r.tip || r.label)}>
+    <span class="vb-l">${esc(r.label)}</span><span class="vb-b"><i style="width:${Math.max(0.6, (r.value / max) * 100).toFixed(1)}%"></i><em>${esc(fmt(r.value))}</em></span></${r.href ? "a" : "div"}>`).join("")}</div>`;
+}
+// columns on one baseline; with `part` each column is split into what is counted (below) and the rest (above)
+function columns(cols, opt = {}) {
+  const max = Math.max(1, ...cols.map((c) => c.value)), H = 150;
+  const px = (v) => (v ? Math.max(2, Math.round((v / max) * H)) : 0);
+  return `<div class="vcols">${cols.map((c) => {
+    const seen = opt.part ? px(c.part) : 0, rest = px(c.value) - seen;
+    return `<${c.href ? `a href="${esc(c.href)}"` : `div tabindex="0"`} class="vcol" ${tipAttrs(c.tipValue || num(c.value), c.tip || c.label)}>
+      <span class="vc-n">${c.value ? num(c.value) : ""}</span>
+      <span class="vc-stack" style="height:${H}px">${rest > 0 ? `<i class="${opt.part ? "rest" : ""}" style="height:${rest}px"></i>` : ""}${seen ? `<i style="height:${seen}px"></i>` : ""}</span>
+      <span class="vc-x">${esc(c.label)}</span></${c.href ? "a" : "div"}>`; }).join("")}</div>
+    ${opt.part ? `<div class="vlegend"><span><i></i>${esc(opt.partName)}</span><span><i class="rest"></i>${esc(opt.restName)}</span></div>` : ""}`;
+}
+// a running total over time: one line, a wash under it, its last figure named at its end. Drawn at the width it is shown
+// at (drawGrowth), so its lettering is the page's size on a wide screen and on a narrow one
+function growthChart(points, W) {
+  if (points.length < 2) return `<p class="viz-none">This fills in as the library grows.</p>`;
+  const H = 220, L = 44, R = 58, T = 14, B = 26, max = points[points.length - 1].v;
+  const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000].find((s) => max / s <= 4) || 10000;
+  const top = Math.ceil(max / step) * step;
+  const x = (i) => L + (i / (points.length - 1)) * (W - L - R), y = (v) => T + (1 - v / top) * (H - T - B);
+  const line = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
+  const grid = []; for (let v = 0; v <= top; v += step) grid.push(`<line class="g" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="t" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${num(v)}</text>`);
+  const fit = Math.max(2, Math.floor((W - L - R) / 70));
+  const years = points.map((p, i) => [p, i]).filter(([p, i]) => p.m === 0 || i === 0).filter(([, i], n, a) => !(n === 0 && a[1] && x(a[1][1]) - x(i) < 44))
+    .filter((_, n, a) => a.length <= fit || n % Math.ceil(a.length / fit) === 0);
+  const bw = (W - L - R) / (points.length - 1), last = points.length - 1;
+  return `<svg class="vline" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Titles in the library over time, ${num(max)} now">
+    ${grid.join("")}${years.map(([p, i]) => `<text class="t" x="${x(i)}" y="${H - 6}" text-anchor="${i ? "middle" : "start"}">${p.y}</text>`).join("")}
+    <path class="a" d="${line}L${x(last)},${y(0)}L${x(0)},${y(0)}Z"/><path class="l" d="${line}"/>
+    ${points.map((p, i) => `<g class="vx" ${tipAttrs(`${num(p.v)} titles`, `${p.name}${p.add ? ` · ${p.add} added` : ""}`)} tabindex="0">
+      <rect x="${x(i) - bw / 2}" y="${T}" width="${bw}" height="${H - T - B}"/><line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H - B}"/><circle cx="${x(i)}" cy="${y(p.v)}" r="4"/></g>`).join("")}
+    <circle class="end" cx="${x(last)}" cy="${y(max)}" r="4.5"/><text class="v" x="${x(last) + 10}" y="${y(max) + 4}">${num(max)}</text></svg>`;
+}
+const HEAT = ["", "h1", "h2", "h3", "h4"];
+// a year of days, a column per week; how long was watched is how bright the day is
+function calendar(days, logSince) {
+  const today = new Date(); today.setHours(12, 0, 0, 0);
+  const start = new Date(today); start.setDate(start.getDate() - 52 * 7 - ((today.getDay() + 6) % 7));      // a Monday, 52 weeks back
+  const cells = [], months = []; let lastMonth = -1;
+  for (let d = new Date(start), i = 0; d <= today; d.setDate(d.getDate() + 1), i++) {
+    const k = dayKey(d), v = days[k], col = Math.floor(i / 7) + 1;
+    if (d.getMonth() !== lastMonth && d.getDate() <= 7) { lastMonth = d.getMonth(); months.push(`<span style="grid-column:${col}">${d.toLocaleString(undefined, { month: "short" })}</span>`); }
+    const mins = v ? v.secs / 60 : 0, level = mins >= 180 ? 4 : mins >= 90 ? 3 : mins >= 30 ? 2 : mins > 0 ? 1 : 0;
+    const when = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+    const what = v ? (v.secs ? fmtLong(v.secs) : `${v.n} watched`) : "Nothing watched";
+    const names = v ? ` · ${v.titles.join(", ")}${v.n > v.titles.length ? "…" : ""}` : "";
+    cells.push(`<i class="${v && !v.secs ? "hx" : HEAT[level]}" style="grid-column:${col};grid-row:${((d.getDay() + 6) % 7) + 1}" ${tipAttrs(what, when + names)}${v ? ' tabindex="0"' : ""}></i>`);
+  }
+  const hollow = Object.values(days).some((v) => !v.secs);
+  return `<div class="vcal-wrap"><div class="vcal-months">${months.join("")}</div>
+    <div class="vcal-body"><div class="vcal-days"><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span><span></span></div><div class="vcal">${cells.join("")}</div></div></div>
+    <div class="vlegend"><span>Less</span><span class="ramp"><i></i><i class="h1"></i><i class="h2"></i><i class="h3"></i><i class="h4"></i></span><span>More time watched</span>
+      ${hollow ? `<span><i class="hx"></i>Watched, before Foyer kept a play log: how long isn't known</span>` : ""}</div>`;
+}
+function weekHours(grid) {
+  const max = Math.max(...grid.flat());
+  if (!max) return "";
+  const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  return `<div class="vweek"><span></span>${Array.from({ length: 24 }, (_, h) => `<span class="x">${h % 3 ? "" : h}</span>`).join("")}
+    ${grid.map((row, d) => `<span class="y">${names[d]}</span>${row.map((s, h) => `<i class="${HEAT[s ? Math.max(1, Math.ceil((s / max) * 4)) : 0]}" ${tipAttrs(s ? fmtLong(s) : "Nothing", `${names[d]}, ${h}:00 to ${h + 1}:00`)}${s ? ' tabindex="0"' : ""}></i>`).join("")}`).join("")}</div>`;
+}
+function tile(label, value, sub, href) {
+  return `<${href ? `a href="${esc(href)}"` : "div"} class="vtile"><span class="k">${esc(label)}</span><b>${esc(value)}</b><span class="s">${esc(sub || "")}</span></${href ? "a" : "div"}>`;
+}
+// the same few figures Home shows; `lib` and `w` are /api/insights' two halves, absent on Home
+function glanceTiles(lib, w) {
+  const f = films(), sh = shows(), seen = f.filter((s) => s.w).length;
+  const out = [tile("Films", num(f.length), sh.length ? `and ${num(sh.length)} series` : "", "#/films"),
+    tile("Watched", f.length ? `${Math.round((seen / f.length) * 100)}%` : "0%", `${num(seen)} of ${num(f.length)} films`, "#/films?w=unwatched")];
+  if (lib) out.push(tile("On the disk", fmtBytes(lib.bytes), `${num(lib.files)} files`), tile("Running time", `${num(lib.secs / 3600)} h`, `${(lib.secs / 86400).toFixed(0)} days end to end`));
+  if (w) out.push(tile("Time watched", w.secs ? fmtLong(w.secs) : "0 min", w.log_since ? `in ${num(w.sittings)} sitting${w.sittings === 1 ? "" : "s"} since ${new Date(w.log_since * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}` : "the play log starts with the next film"));
+  else out.push(S.scenes.length ? tile("Scenes", num(S.scenes.length), S.reel.length ? `${S.reel.length} in your reel` : "to jump straight to", "#/showcase?tab=reference")
+      : tile("Started", num(f.filter((s) => s.pr).length), "films you are part-way through", "#/films?w=progress"),
+    tile("Unwatched", num(f.length - seen), "films still to see", "#/films?w=unwatched&sort=rating"));
+  return out.join("");
+}
+function drawGrowth() {
+  const box = $("#growth");
+  if (box && S.growth) box.innerHTML = growthChart(S.growth, Math.max(280, box.clientWidth));
+}
+let growthT; window.addEventListener("resize", () => { clearTimeout(growthT); growthT = setTimeout(drawGrowth, 150); });
+async function vInsights() {
+  if (lastPath !== "/insights") view.innerHTML = `<div class="page"><div class="page-head"><h1>Insights</h1><span class="sub">Counting…</span></div></div>`;
+  let d; try { d = await api("/api/insights"); } catch (e) { view.innerHTML = `<div class="page"><div class="empty">${esc(e.message)}</div></div>`; return; }
+  const lib = d.library, w = d.watching, f = films();
+  const count = (list, fn) => list.filter(fn).length;
+  // watching
+  const dayRows = Object.entries(w.days).sort();
+  const byMonth = new Map();
+  for (const [k, v] of dayRows) { const m = k.slice(0, 7), a = byMonth.get(m) || [0, 0]; a[0] += 1; a[1] += v.secs; byMonth.set(m, a); }
+  const calTable = vizTable(["Month", "Days with a film", "Time watched"], [...byMonth].map(([m, [n, s]]) => [m, String(n), s ? fmtLong(s) : "not known"]));
+  const hours = weekHours(w.hours);
+  const watching = vizCard("When you watch", "the last year, a column per week", calendar(w.days, w.log_since) + calTable, { wide: true })
+    + vizCard("Hours of the week", "when the room is in use", hours || `<p class="viz-none">This fills in as you watch. Foyer ${w.log_since ? "began its play log" : "begins its play log with the next film you play"}; before that it only kept where each film stood.</p>`)
+    + vizCard("Most time spent with", "since the play log began", rankedBars(w.top.map((x) => ({ label: x.t, value: x.secs, href: x.id ? `#/t/${x.id}` : "", tip: `${x.t} · ${x.n} sitting${x.n === 1 ? "" : "s"}` })), fmtLong));
+  // the library
+  const added = S.items.filter((s) => ["film", "concert", "show"].includes(s.k) && s.add).map((s) => new Date(s.add * 1000)).sort((a, b) => a - b);
+  const points = [];
+  if (added.length) {
+    let n = 0, i = 0;
+    for (let c = new Date(added[0].getFullYear(), added[0].getMonth(), 1), end = new Date(); c <= end; c.setMonth(c.getMonth() + 1)) {
+      const next = new Date(c.getFullYear(), c.getMonth() + 1, 1), before = n;
+      while (i < added.length && added[i] < next) { n++; i++; }
+      points.push({ v: n, add: n - before, y: c.getFullYear(), m: c.getMonth(), name: c.toLocaleString(undefined, { month: "long", year: "numeric" }) });
+    }
+  }
+  const perYear = new Map(); for (const p of points) perYear.set(p.y, p.v);
+  const decs = [...new Set(f.map((s) => s.y && Math.floor(s.y / 10) * 10).filter(Boolean))].sort((a, b) => a - b);
+  const decCols = decs.map((dec) => { const inDec = f.filter((s) => s.y && Math.floor(s.y / 10) * 10 === dec), seen = count(inDec, (s) => s.w);
+    return { label: `${dec}s`, value: inDec.length, part: seen, href: `#/films?dec=${dec}`, tipValue: `${num(inDec.length)} films`, tip: `${dec}s · ${num(seen)} watched, ${num(inDec.length - seen)} not yet` }; });
+  const runs = [["Under 90 min", 0, 90], ["90 to 120", 90, 120], ["120 to 150", 120, 150], ["150 to 180", 150, 180], ["Over 3 hours", 180, 1e9]]
+    .map(([label, a, b]) => ({ label, value: count(f, (s) => s.rt && s.rt >= a && s.rt < b), tip: `${label}${b < 1e9 && a ? " minutes" : ""}` }));
+  const fromMap = (map, key) => Object.entries(map).map(([k, [label, fn]]) => { const n = count(f, fn);
+    return { label, value: n, href: `#/films?${key}=${k}`, tip: `${label} · ${num(count(f, (s) => fn(s) && s.w))} of them watched` }; }).sort((a, b) => b.value - a.value);
+  const shelves = SHELVES.map((g) => ({ label: g, value: count(f, (s) => (s.sh || []).includes(g)), href: `#/films?g=${encodeURIComponent(g)}`,
+    tip: `${g} · ${num(count(f, (s) => (s.sh || []).includes(g) && s.w))} watched` })).sort((a, b) => b.value - a.value);
+  const langs = [...new Set(f.map((s) => s.l).filter(Boolean))].map((l) => ({ label: LANGS[l] || l, value: count(f, (s) => s.l === l), href: `#/films?lang=${l}` })).sort((a, b) => b.value - a.value);
+  const library = vizCard("The library, growing", "films and series, by the date of their files", `<div id="growth"></div>` + (points.length > 1 ? vizTable(["Year", "Titles by its end"], [...perYear].map(([y, v]) => [String(y), num(v)])) : ""), { wide: true })
+    + vizCard("By decade", "and how much of each you have seen", columns(decCols, { part: true, partName: "Watched", restName: "Not yet" })
+        + vizTable(["Decade", "Films", "Watched"], decCols.map((c) => [c.label, num(c.value), num(c.part)])))
+    + vizCard("How long they run", "films, by running time", columns(runs))
+    + vizCard("Picture", "films whose best copy has it; one film can be in several", rankedBars(fromMap(PICTURE, "pic")))
+    + vizCard("Sound", "the mix that plays; one film can be in several", rankedBars(fromMap(SOUND, "snd")))
+    + vizCard("Shelves", "one film can sit on several", rankedBars(shelves))
+    + (langs.length > 1 ? vizCard("Languages", "the film's own", rankedBars(langs.slice(0, 10))) : "");
+  // the disk
+  const order = ["4K remux", "4K encode", "1080p remux", "1080p and below", "Discs"];
+  const disk = vizCard("Where the room on the disk goes", "every file, by what kind of copy it is", rankedBars(order.map((k) => ({ label: k, value: lib.by_picture[k] || 0 })), fmtBytes))
+    + vizCard("Largest titles", "all their copies together", rankedBars(lib.largest.map((x) => ({ label: x.t, value: x.bytes, href: `#/t/${x.id}?at=versions`, tip: `${x.t} · ${x.n} file${x.n === 1 ? "" : "s"}` })), fmtBytes))
+    + vizCard("Copies below the best one", lib.spare_copies ? `${num(lib.spare_copies)} of them take ${fmtBytes(lib.spare_bytes)}. Foyer never deletes anything; this is what they cost` : "",
+        lib.spare.length ? rankedBars(lib.spare.map((x) => ({ label: x.t, value: x.bytes, href: `#/t/${x.id}?at=versions`, tip: `${x.t} · ${x.n} cop${x.n === 1 ? "y" : "ies"} ranked below the one that plays` })), fmtBytes)
+          : `<p class="viz-none">Every film has one flat copy: nothing is doubled.</p>`);
+  view.innerHTML = `<div class="page insights"><div class="page-head"><h1>Insights</h1><span class="sub">Your library and your watching, drawn</span></div>
+    <div class="vtiles">${glanceTiles(lib, w)}</div>
+    <h2 class="group-title">Watching</h2><div class="vgrid">${watching}</div>
+    <h2 class="group-title">The library</h2><div class="vgrid">${library}</div>
+    <h2 class="group-title">The disk</h2><div class="vgrid">${disk}</div></div>`;
+  S.growth = points; drawGrowth();
 }
 
 // ---------------------------------------------------------------- actions
