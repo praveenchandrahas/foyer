@@ -104,10 +104,12 @@ def ask(name, address, kind, vid):
         rq = urllib.request.Request(f"{base}/stream/{kind}/{vid}.json", headers={"User-Agent": UA, "Accept": "application/json"})
         with urllib.request.urlopen(rq, timeout=20) as r:
             streams = json.loads(r.read(8_000_000).decode("utf-8", "replace")).get("streams") or []
+        if not isinstance(streams, list):
+            raise ValueError("streams is not a list")
     except urllib.error.HTTPError as e:
         e.close()
         raise SourceError(f"{name}: HTTP {e.code}") from None
-    except (OSError, ValueError, AttributeError) as e:
+    except (OSError, ValueError, AttributeError, http.client.HTTPException) as e:    # the last: not HTTP at all, or cut short
         raise SourceError(f"{name}: no usable answer ({type(e).__name__})") from None
     return [x for x in (parse_stream(s, name) for s in streams) if x]
 

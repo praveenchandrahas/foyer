@@ -1,5 +1,6 @@
 """TMDB: who a title is (search, or an IMDb id from the release name), and what to show about it. Results are kept in
 meta.json; a title TMDB does not know is asked again after a week. Images are fetched on first view and kept."""
+import http.client
 import json
 import os
 import re
@@ -47,6 +48,7 @@ class Tmdb:
         else:
             params["api_key"] = self.key
         url = f"{API}{path}?{urllib.parse.urlencode(params)}"
+        why = "TMDB not reachable"
         for attempt in range(5):
             with self.lock:
                 wait = GAP_S - (time.monotonic() - self.last)
@@ -55,7 +57,10 @@ class Tmdb:
                 self.last = time.monotonic()
             try:
                 with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as r:
-                    return json.loads(r.read().decode("utf-8", "replace"))
+                    j = json.loads(r.read().decode("utf-8", "replace"))
+                if isinstance(j, dict):
+                    return j
+                why = "TMDB's answer couldn't be read"
             except urllib.error.HTTPError as e:
                 if e.code == 429:
                     time.sleep(min(10, float(e.headers.get("Retry-After") or 2)))
@@ -64,8 +69,12 @@ class Tmdb:
                     raise PermissionError("TMDB refused the key")
                 return None
             except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
-                time.sleep(1.5 * (attempt + 1))
-        raise Offline("TMDB not reachable")
+                why = "TMDB not reachable"
+            except (http.client.HTTPException, ValueError):
+                # something else answered in TMDB's place (a sign-in page, a proxy's error), or the answer was cut short
+                why = "TMDB's answer couldn't be read"
+            time.sleep(1.5 * (attempt + 1))
+        raise Offline(why)
 
     # ------------------------------------------------------------ finding a title
     def find(self, title, year, kind="movie", imdb=None):
