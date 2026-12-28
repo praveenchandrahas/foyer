@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import autoscene, browse, cachelimit, names, offsite, probe, rank, scan, seekpack, sources, store, tmdb, webdav
+from . import autoscene, browse, cachelimit, names, offsite, playlog, probe, rank, scan, seekpack, sources, store, tmdb, webdav
 from .playback import Playback
 from .player import Player, clock
 
@@ -77,6 +77,7 @@ class Catalog:
         self.playback = Playback(self)
         self.player.on_go_on = self._go_on_from_player
         self.player.on_saved = self.dirty.set          # a film was stopped: its card, and what is remembered of it, follow in a moment
+        self.player.on_played = self._log_play
         self.offsite = offsite.Offsite(cfg, self.store)
         self.pictures = cachelimit.Limit(cfg)
         self.player.relayed = self.playback.relayed_path
@@ -768,6 +769,15 @@ class Catalog:
             out["clips"] = [self.summary(self.titles[c], None) for c in t["clips"] if c in self.titles]
         out["scenes"] = [x for x in self.scene_list() if x["tid"] == tid]
         return out
+
+    def _log_play(self, sitting):
+        """One line in the play log for a sitting the player reports, named as the catalogue knows the file."""
+        info = self.lookup_path(sitting["path"]) or {}
+        rec = {k: v for k, v in sitting.items() if k != "path" and v not in (None, "", False)}
+        rec.update(file=os.path.basename(sitting["path"]), id=info.get("id"), title=info.get("title"), kind=info.get("kind"))
+        if info.get("season") is not None:
+            rec.update(s=info["season"], e=info.get("episode"))
+        playlog.append(self.cfg["data_dir"], {k: v for k, v in rec.items() if v is not None})
 
     def _go_on_from_player(self):
         try:

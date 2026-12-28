@@ -53,7 +53,7 @@ These work without the service too. For `foyer` to work outside the folder, link
 
 | Section | What it holds |
 |---|---|
-| **Home** | A rotating hero, Continue Watching, Next Up for series, My List, Recently Added, your scenes, reference picks, and shelves such as genre groups, director spotlights, IMAX expanded, native Atmos and DTS:X, 3D, unwatched and highly rated, and under 100 minutes |
+| **Home** | A rotating hero, Continue Watching, Next Up for series, a strip of figures that leads to Insights, My List, Recently Added, your scenes, your reel, reference picks, and shelves such as genre groups, director spotlights, IMAX expanded, native Atmos and DTS:X, 3D, unwatched and highly rated, and under 100 minutes |
 | **Films** | A grid with filters for shelf, decade, picture (4K, Dolby Vision, HDR, IMAX, 3D, remux), sound (native Atmos, DTS:X, DTS-HD MA, TrueHD), language, rating and watched; sorting; three poster sizes; collections and directors |
 | **Series** | Seasons and episodes with stills, Next Up, mark an episode or a season watched |
 | **Discover** | Trending, new, popular and top-rated films and series from TMDB, with genres; shown when addons are set (see [below](#films-and-series-you-dont-have)) |
@@ -61,6 +61,7 @@ These work without the service too. For `foyer` to work outside the folder, link
 | **3D** | Films with a 3D version (one card, with a "Play in 3D" button) and 3D demos |
 | **Intros** | Your own short films, which can play before a feature: none, a chosen one, or a different one each time |
 | **My List** | Your watchlist |
+| **Insights** | Your library and your watching, drawn: a year of days coloured by how long you watched, the hours of the week the room is in use, the library growing, films by decade with how much of each you have seen, by running time, picture, sound, shelf and language, where the room on the disk goes, the largest titles, and what the copies ranked below the best one cost. Every bar leads to the films it counts |
 
 **Search** works across everything as you type. Spaces and punctuation don't matter ("spiderman"), initials work ("lotr"), and when nothing matches, near spellings are shown ("interstelar"). Words match titles, cast, directors, genres, collections and scene names, and you can narrow with `year:2010-2019`, `rating:8`, `dir:nolan`, `actor:"tom hardy"`, `genre:sci`, `lang:te`, `runtime:<100`, `in:"Reference Scenes"`, `is:scene`, or flags such as `atmos dtsx dv imax 4k 3d remux unwatched`.
 
@@ -132,6 +133,7 @@ Optional, off until you set `sources` or `sources_from` in `foyer.ini`. Search t
 
 - **Settings:** `~/.config/foyer/foyer.ini`.
 - **State:** `~/.local/share/foyer/` holds watch history (per file, and what was last seen of each film), My List, pins, match fixes, scenes (and which titles were already searched for them), your reel, and the TMDB and track caches.
+- **The play log:** `~/.local/share/foyer/plays.jsonl` gets one line for each sitting with a film (what, when, how long, how far; the file's name, not its path), from the moment you run a version that has it. Insights draws from it. Before it began, Foyer only kept where each film stood, so earlier days show as "watched, how long isn't known". A scene or a reel is logged as such and doesn't count as time watched. It goes along with the off-disk backup.
 - **Daily copies of the state:** `~/.local/share/foyer/backups/`, one a day, the last 30. If `state.json` is ever damaged, Foyer sets it aside, goes back to the newest good copy and says so. They are on the same disk; set `backup_to` to an [rclone](https://rclone.org/) folder (such as `gdrive:Foyer backup`) and Foyer also copies the state and those copies there every hour when something changed. `foyer.ini` and your scene book go along, so use a private folder if it holds keys. Nothing is ever deleted there.
 - **Images:** `~/.cache/foyer/` holds posters, backdrops and frame grabs, 2 GB of them at most (`cache_mb` in `foyer.ini`; 0 for no limit). Past that, the ones shown longest ago are removed, and fetched or grabbed again when a page asks for them. Settings shows how much is kept.
 

@@ -17,7 +17,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import autoscene, playback, sources, store, tmdb, webdav
+from . import autoscene, insights, playback, sources, store, tmdb, webdav
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -162,6 +162,10 @@ def make_handler(cat):
                                            "scan": cat.scan_status, "now": cat.player.now, "tmdb": cat.tmdb.ok(),
                                            "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status, "notice": cat.store.notice, "backup": cat.offsite.status(),
                                            "pictures": cat.pictures.status()})
+                if p == "/api/insights":
+                    with cat.lock:
+                        seen = insights.build(cat)
+                    return self.send_json(seen)
                 if p == "/api/progress":
                     return self.send_json(cat.playback.progress(q.get("job")))
                 if p == "/api/now":

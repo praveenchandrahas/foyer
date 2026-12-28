@@ -160,7 +160,7 @@ class Watching(unittest.TestCase):
         pl = self.pl = player.Player.__new__(player.Player)
         pl.cfg, pl.store, pl.log = {"player": "mpv", "buffer": 0}, self.st, os.path.join(tmp.name, "player.log")
         pl.lock, pl.reel, pl.cur, pl.trouble, pl.expect, pl.failed, pl.proc = threading.Lock(), [], None, None, None, None, None
-        pl.running = lambda: False
+        pl.running, pl.on_played, pl.on_saved = (lambda: False), None, None
         for p in (mock.patch.object(player, "session_env", return_value={}), mock.patch.object(player, "own_unit", return_value=[]),
                   mock.patch.object(player.subprocess, "Popen", return_value=mock.Mock(poll=lambda: None)),
                   mock.patch.object(player.threading, "Thread")):
