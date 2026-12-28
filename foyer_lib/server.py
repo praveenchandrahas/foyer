@@ -13,7 +13,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import autoscene, playback, sources, tmdb, webdav
+from . import autoscene, playback, sources, store, tmdb, webdav
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 
@@ -255,12 +255,27 @@ def make_handler(cat):
                     a = b.get("action", "add")
                     if a == "add":
                         sid = cat.store.add_scene(b["id"], b.get("name", ""), b["pos"], b.get("release"), b.get("season"), b.get("episode"),
-                                                  b.get("source"), b.get("dur"))
+                                                  b.get("source"), b.get("dur"), b.get("end"))
                     else:
                         sid = b["sid"]
-                        cat.store.edit_scene(b["id"], sid, b.get("name"), b.get("pos"), delete=(a == "delete"))
+                        cat.store.edit_scene(b["id"], sid, b.get("name"), b.get("pos"), delete=(a == "delete"),
+                                             end=b["end"] if "end" in b else store.UNSET)
                     cat.assemble()
                     return self.send_json({"ok": True, "sid": sid})
+                if p == "/api/reel":
+                    a = b.get("action", "play")
+                    if a == "play":
+                        return self.send_json(cat.playback.reel(b.get("job")))
+                    if a == "clear":
+                        cat.store.reel_clear()
+                    elif a == "move":
+                        cat.store.reel_move(b["id"], b.get("sid"), int(b["by"]))
+                    elif a in ("add", "remove", "toggle"):
+                        cat.reel_set(b["id"], b.get("sid"), {"add": True, "remove": False}.get(a))
+                    else:
+                        raise ValueError(a)
+                    cat.assemble()
+                    return self.send_json({"ok": True, "reel": cat.reel_list()})
                 if p == "/api/stream":
                     try:
                         return self.send_json(cat.online.open(str(b["key"]), b.get("play") is not False, b.get("job")))

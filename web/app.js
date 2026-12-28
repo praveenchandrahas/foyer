@@ -31,6 +31,8 @@ async function loadLibrary() {
   $("#nav-discover").hidden = !S.labels.find;
   S.byId = new Map(S.items.map((s) => [s.id, s]));
   S.scenes = (j.scenes || []).filter((x) => S.byId.has(x.tid));
+  S.reel = j.reel || [];                               // scenes and clips to play one after another, in order
+  S.inReel = new Set(S.reel.map((i) => `${i.t}:${i.s || ""}`));
   S.scenesBy = new Map();
   for (const x of S.scenes) { if (!S.scenesBy.has(x.tid)) S.scenesBy.set(x.tid, []); S.scenesBy.get(x.tid).push(x); }
   S.hay = new Map();
@@ -133,6 +135,11 @@ function subLine(s) {
 }
 
 // ---------------------------------------------------------------- cards
+const REEL_KINDS = ["demo", "clip", "music", "test", "intro"];          // what goes into a reel whole; of a film, its scenes do
+function reelBtn(tid, sid) {
+  const on = S.inReel.has(`${tid}:${sid || ""}`);
+  return `<button class="reel-add${on ? " on" : ""}" data-reel="${tid}"${sid ? ` data-sid="${sid}"` : ""} title="${on ? "In your reel. Press to take it out" : "Add to your reel"}">${on ? "✓ Reel" : "＋ Reel"}</button>`;
+}
 function posterCard(s) {
   const src = img(s.p) || thumb(s);
   const prog = s.pr ? `<div class="prog"><i style="width:${Math.round(s.pr * 100)}%"></i></div>` : "";
@@ -152,7 +159,7 @@ function wideCard(s, opt = {}) {
   const fmt = opt.fmt ?? s.fmt ?? "";
   const big = opt.feature ? " feature" : "";
   return `<div class="card wide${big}${s.dead ? " dead" : ""}" data-id="${s.id}" tabindex="0">
-    <div class="art">${ph(s, title)}${imgTag(src, title, fb)}<div class="tags">${s.dead ? DEAD : opt.tags ?? cardTags(s)}</div>${s.w ? `<div class="corner w">✓</div>` : ""}
+    <div class="art">${ph(s, title)}${imgTag(src, title, fb)}<div class="tags">${s.dead ? DEAD : opt.tags ?? cardTags(s)}</div>${s.w ? `<div class="corner w">✓</div>` : ""}${REEL_KINDS.includes(s.k) ? reelBtn(s.id) : ""}
       ${fmt ? `<div class="fmt">${esc(fmt)}</div>` : ""}${prog}
       <div class="hover-play"><span class="play-orb" data-play="${s.id}"${opt.playArgs ? ` data-args='${esc(JSON.stringify(opt.playArgs))}'` : ""}>${PLAY}</span></div></div>
     <div class="cap"><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div></div>`;
@@ -166,7 +173,7 @@ function sceneCard(x, opt = {}) {
     <div class="art" ${go} title="Play this scene">${ph(s, x.name)}${imgTag(`/thumb/${x.release}-${Math.floor(x.pos)}.jpg`, x.name, img(s.b, "w780"))}
       <div class="tags"><span class="badge gold">${fmtTime(x.pos)}</span>${x.same ? "" : `<span class="badge warn" title="Set on a version that's gone; times can differ between versions">OTHER VERSION</span>`}</div>
       ${p3d}
-      ${opt.edit ? `<button class="scene-edit" data-scene="${x.sid}" data-tid="${x.tid}" title="Rename, move or delete">✎</button>` : ""}
+      ${opt.edit ? `<button class="scene-edit" data-scene="${x.sid}" data-tid="${x.tid}" title="Rename, move or delete">✎</button>` : ""}${reelBtn(x.tid, x.sid)}
       <div class="hover-play"><span class="play-orb">${PLAY}</span></div></div>
     <div class="cap"><div class="t">${esc(x.name)}</div><div class="s">${esc(sceneWhere(x, s, opt.film === false))}</div></div></div>`;
 }
@@ -527,7 +534,7 @@ function vShowcase(r) {
   const music = S.items.filter((s) => s.k === "music" || s.k === "concert");
   const reference = S.items.filter((s) => (s.cur || []).includes("Reference Scenes"));
   const tabs = [["show", "Show off the system", show.length], ["scenes", "Movie scenes", clips.length], ["reference", "Reference picks", reference.length + S.scenes.length],
-                ["tests", "Test & calibrate", tests.length], ["music", "Music & concerts", music.length]];
+                ["reel", "Your reel", S.reel.length], ["tests", "Test & calibrate", tests.length], ["music", "Music & concerts", music.length]];
   const head = `<div class="page"><div class="page-head"><h1>Showcase</h1><span class="sub">Demo reels, reference scenes and test signals</span></div>
     <div class="tabs">${tabs.map(([k, l, n]) => `<button data-q="tab" data-v="${k}" class="${tab === k ? "on" : ""}">${l}<span class="n">${n}</span></button>`).join("")}</div>`;
   const fmtChips = (base) => {
@@ -535,6 +542,7 @@ function vShowcase(r) {
       ["Dolby Vision", (s) => s.q?.hdr === "DV"], ["HDR", (s) => !!s.q?.hdr], ["4K", (s) => s.q?.res === "4K"], ["3D", (s) => !!s.is3d]];
     return [F, `<div class="filters">${F.map(([l, f]) => { const n = base.filter(f).length; return n ? `<button class="chip${r.q.f === l ? " on" : ""}" data-q="f" data-v="${esc(l)}">${esc(l)}<span class="n">${n}</span></button>` : ""; }).join("")}</div>`];
   };
+  if (tab === "reel") { view.innerHTML = `${head}${reelHtml()}</div>`; return; }
   if (tab === "show") {
     const [F, chips] = fmtChips(show);
     let list = show; const f = F.find(([l]) => l === r.q.f); if (f) list = list.filter(f[1]);
@@ -565,6 +573,29 @@ function vShowcase(r) {
     <div class="grid wide">${S.scenes.map((x) => sceneCard(x, { edit: true })).join("")}</div><h2 class="group-title">Reference clips · ${list.length}</h2>` : "";
   view.innerHTML = `${head}${sc}<div class="grid wide" id="grid"></div><div class="sentinel" id="sentinel"></div></div>`;
   lazyGrid(list.slice().sort((a, b) => (a.br || "").localeCompare(b.br || "") || a.t.localeCompare(b.t)), (s) => s.k === "concert" ? wideCard(s, { sub: subLine(s) }) : wideCard(s));
+}
+// ---- the reel: scenes and clips played one after another
+const reelLen = (x) => (x.end ? x.end - x.pos : S.labels.reel_s || 180);
+function reelHtml() {
+  const items = S.reel.map((i) => ({ i, s: S.byId.get(i.t), x: i.s ? S.scenes.find((y) => y.sid === i.s && y.tid === i.t) : null })).filter((a) => a.s && (!a.i.s || a.x));
+  if (!items.length) return `<div class="empty">Your reel is empty. Press <b>＋ Reel</b> on a scene or a demo clip to put it in. The reel plays them one after another: each scene from its start to its end.</div>`;
+  const secs = items.reduce((n, a) => n + (a.x ? reelLen(a.x) : a.s.sec || 0), 0), unknown = items.some((a) => !a.x && !a.s.sec);
+  const long = secs ? ` · ${unknown ? "more than" : "about"} ${fmtRun(Math.max(1, Math.round(secs / 60)))}` : "";
+  return `<div class="reel-head"><button class="btn primary" id="reel-play">${PLAY}Play the reel</button>
+      <span class="count">${items.length} in it${long}</span><span class="grow"></span><button class="btn small ghost" id="reel-clear">Empty the reel</button></div>
+    <div class="grid wide">${items.map((a, n) => reelCard(a, n, items.length)).join("")}</div>
+    <p class="reel-note">Playing the reel doesn't move your place in any film. A scene without an end plays for ${fmtRun(Math.max(1, Math.round((S.labels.reel_s || 180) / 60)))}; give it one with ✎ on its card. Scenes on 3D copies and discs are left out.</p>`;
+}
+function reelCard(a, n, count) {
+  const { s, x, i } = a, name = x ? x.name : s.t;
+  const pic = x ? `/thumb/${x.release}-${Math.floor(x.pos)}.jpg` : (thumb(s) || img(s.b, "w780"));
+  const sub = x ? `${s.t} · ${fmtTime(x.pos)} to ${fmtTime(x.pos + reelLen(x))}${x.end ? "" : ", no end set"}` : subLine(s);
+  const key = `data-reel-id="${i.t}"${i.s ? ` data-sid="${i.s}"` : ""}`;
+  return `<div class="card wide reel-item" data-id="${s.id}" tabindex="0">
+    <div class="art">${ph(s, name)}${imgTag(pic, name, img(s.b, "w780"))}<div class="tags"><span class="badge gold">${n + 1}</span></div>
+      <div class="reel-tools"><button data-reel-move="-1" ${key} title="Earlier"${n ? "" : " disabled"}>‹</button><button data-reel-move="1" ${key} title="Later"${n === count - 1 ? " disabled" : ""}>›</button>
+        <button data-reel="${i.t}"${i.s ? ` data-sid="${i.s}"` : ""} title="Take it out of the reel">✕</button></div></div>
+    <div class="cap"><div class="t">${esc(name)}</div><div class="s">${esc(sub)}</div></div></div>`;
 }
 function vScenes(r) {
   const [, film, year] = r.parts;
@@ -838,8 +869,10 @@ function sceneModal(tid, x, rel) {
   const sugg = (d.clips || []).map((c) => c.t).filter((n) => !(d.scenes || []).some((y) => y.name === n));
   openModal(`<h3>${x ? "Edit scene" : "Add a scene"}</h3>
     <p>${x ? "" : "Name the moment and where it starts. The time is for the version shown first on this page."}</p>
-    <div class="row-in"><input type="text" id="scn" placeholder="e.g. Sandworm attack" value="${esc(x ? x.name : "")}">
-      <input type="text" id="sct" placeholder="h:mm:ss" value="${esc(x ? fmtTime(x.pos) : (S.now.playing && S.now.id === tid ? fmtTime(S.now.pos) : ""))}" style="flex:0 0 110px"></div>
+    <div class="row-in"><input type="text" id="scn" placeholder="e.g. Sandworm attack" value="${esc(x ? x.name : "")}" style="min-width:0">
+      <input type="text" id="sct" placeholder="h:mm:ss" title="Where it starts" value="${esc(x ? fmtTime(x.pos) : (S.now.playing && S.now.id === tid ? fmtTime(S.now.pos) : ""))}" style="flex:0 0 110px;min-width:0">
+      <input type="text" id="sce" placeholder="ends at" title="Where it ends, for your reel. You can leave this empty" value="${esc(x?.end ? fmtTime(x.end) : "")}" style="flex:0 0 110px;min-width:0"></div>
+    <p style="margin:0;font-size:12.5px">The end is where the scene stops in your reel. Played by itself, a scene runs on.</p>
     ${sugg.length ? `<p style="margin:4px 0 0">From your clips: ${sugg.map((n) => `<button class="chip" data-sugg="${esc(n)}" style="height:28px;margin:3px 2px">${esc(n)}</button>`).join("")}</p>` : ""}
     <div style="margin-top:18px;display:flex;gap:8px"><button class="btn small gold" id="scsave">Save</button>
       ${x ? `<button class="btn small" id="sctry">${PLAY}Try it</button><button class="btn small ghost" id="scdel" style="color:var(--red)">Delete</button>` : ""}
@@ -850,11 +883,13 @@ function sceneModal(tid, x, rel) {
   const save = () => {
     const pos = parseTime($("#sct").value);
     if (pos == null || !$("#sct").value.trim()) { $("#scerr").textContent = "Give the time as h:mm:ss or m:ss, e.g. 1:52:10"; return; }
-    const body = x ? { action: "edit", id: tid, sid: x.sid, name: $("#scn").value, pos } : { action: "add", id: tid, release: rel, name: $("#scn").value, pos };
+    const endText = $("#sce").value.trim(), end = endText ? parseTime(endText) : null;
+    if (endText && (end == null || end <= pos)) { $("#scerr").textContent = "The end has to be a time after the start, or left empty"; return; }
+    const body = x ? { action: "edit", id: tid, sid: x.sid, name: $("#scn").value, pos, end } : { action: "add", id: tid, release: rel, name: $("#scn").value, pos, end };
     refreshAfter(async () => { await api("/api/scene", body); closeModal(); toast(x ? "Scene saved" : "Scene added"); });
   };
   $("#scsave").onclick = save;
-  $("#sct").onkeydown = $("#scn").onkeydown = (e) => { if (e.key === "Enter") save(); };
+  $("#sct").onkeydown = $("#scn").onkeydown = $("#sce").onkeydown = (e) => { if (e.key === "Enter") save(); };
   if (x) {
     $("#sctry").onclick = () => { const pos = parseTime($("#sct").value); if (pos != null) play(tid, { release: x.release, at: pos, label: x.name }); };
     $("#scdel").onclick = () => refreshAfter(async () => { await api("/api/scene", { action: "delete", id: tid, sid: x.sid }); closeModal(); toast("Scene deleted"); });
@@ -1043,9 +1078,16 @@ async function settings() {
 
 // one listener for every click
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("#np-mark,[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
+  const t = e.target.closest("#np-mark,#reel-play,#reel-clear,[data-reel-move],[data-reel],[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
   if (!t) return;
   if (t.matches(".np button[data-a]")) { e.preventDefault(); await control(t.dataset.a, t.dataset.v); return; }
+  if (t.dataset.reelMove) { e.preventDefault(); e.stopPropagation();
+    refreshAfter(() => api("/api/reel", { action: "move", id: t.dataset.reelId, sid: t.dataset.sid || null, by: +t.dataset.reelMove })); return; }
+  if (t.dataset.reel) { e.preventDefault(); e.stopPropagation(); const id = t.dataset.reel, sid = t.dataset.sid || null;
+    refreshAfter(async () => { const j = await api("/api/reel", { action: "toggle", id, sid });
+      toast(j.reel.some((i) => i.t === id && (i.s || null) === sid) ? "Added to your reel (Showcase › Your reel)" : "Taken out of your reel"); }); return; }
+  if (t.id === "reel-play") { follow("Your reel", "Checking that its files can be read", "reel", (job) => api("/api/reel", { action: "play", job })); return; }
+  if (t.id === "reel-clear") { refreshAfter(async () => { await api("/api/reel", { action: "clear" }); toast("The reel is empty"); }); return; }
   if (t.dataset.play) { e.preventDefault(); e.stopPropagation(); play(t.dataset.play, t.dataset.args ? JSON.parse(t.dataset.args) : {}); return; }
   if (t.dataset.wl) { e.preventDefault(); refreshAfter(async () => { const j = await api("/api/watchlist", { id: t.dataset.wl }); toast(j.on ? "Added to My List" : "Removed from My List"); }); return; }
   if (t.dataset.watched) { e.preventDefault(); e.stopPropagation(); const b = { id: t.dataset.watched, watched: t.dataset.on === "1" };

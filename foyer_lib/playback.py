@@ -1,6 +1,7 @@
 """Pressing Play: plan() decides what plays (which copy, from where, read how, in 2D or 3D, with which track and intro),
 options() turns that plan into the player's command line, and play() does both and starts it. Meanwhile progress() tells the
 page what is going on: each stage is reported as it begins, and "playing" only once the player shows the film."""
+import concurrent.futures
 import contextlib
 import dataclasses
 import os
@@ -28,6 +29,7 @@ class Plan:
     release: dict                   # the copy that plays
     source: str                     # what the player opens: the copy's path, or Foyer's own address for it over WebDAV
     begin: float = None             # seconds in, or None for the start
+    end: float = None               # where it stops, in a reel; None plays on
     three: bool = False
     flatten: bool = False           # a 3D copy, shown flat
     aid: int = None                 # audio track; None leaves the player's choice
@@ -39,31 +41,53 @@ def first(rels, want):
     return next((r for r in rels if want(r)), None)
 
 
+def film_options(p):
+    """What is meant for this file alone: its track and subtitles, where it starts and stops, how a relayed one reconnects."""
+    r, lang = p.release, (p.title.get("meta") or {}).get("lang")
+    film = []
+    if r.get("disc"):
+        return film
+    if p.aid:
+        film.append(f"--aid={int(p.aid)}")
+    if lang and lang != "en":
+        eng = first(r.get("subs") or [], lambda s: s["lang"] in ("eng", "en") and not s.get("forced"))
+        film.append(f"--sid={eng['sid']}" if eng else "--slang=eng,en")
+    if p.begin is not None:
+        film.append(f"--start={max(0, int(p.begin))}")
+    if p.end is not None:
+        film.append(f"--end={max(1, int(p.end))}")
+    if p.source != r["path"]:                       # if Foyer restarts mid-film, the player waits and reconnects
+        film.append(webdav.RECONNECT)
+    return film
+
+
 def options(p):
     """The player's arguments for a plan. With an intro, what is meant for the film alone goes inside --{ --}."""
-    r, lang = p.release, (p.title.get("meta") or {}).get("lang")
-    args, film = ["--force-window=yes"], []
+    r = p.release
+    args, film = ["--force-window=yes"], film_options(p)
     if p.three:
         args.append("--3d")
     elif p.flatten:
         args.append("--2d")
-    if not r.get("disc"):
-        if p.aid:
-            film.append(f"--aid={int(p.aid)}")
-        if lang and lang != "en":
-            eng = first(r.get("subs") or [], lambda s: s["lang"] in ("eng", "en") and not s.get("forced"))
-            film.append(f"--sid={eng['sid']}" if eng else "--slang=eng,en")
-    if p.begin is not None:
-        sec = max(0, int(p.begin))
-        if r.get("disc"):
-            args += ["--start-sec", str(sec)]       # the 3D player's own option
-        else:
-            film.append(f"--start={sec}")
-    if p.source != r["path"]:                       # if Foyer restarts mid-film, the player waits and reconnects
-        film.append(webdav.RECONNECT)
+    if p.begin is not None and r.get("disc"):
+        args += ["--start-sec", str(max(0, int(p.begin)))]       # the 3D player's own option
     if p.intro:
         return args + [p.intro, "--{"] + film + [p.source, "--}"]
     return args + film + [p.source]
+
+
+def sound_kind(r, aid=None):
+    """How a sound processor that picks its profile by format would take this copy's track: "film" (an object mix, or more
+    than 5.1: played as it is), "bed" (5.1), "stereo", or None while its tracks haven't been read."""
+    tracks = r.get("tracks") or []
+    t = first(tracks, lambda t: t["aid"] == aid) if aid else None
+    t = t or first(tracks, lambda t: t.get("default")) or (tracks[0] if tracks else None)
+    if not t:
+        return None
+    d = t.get("desc") or ""
+    if "Atmos" in d or "DTS:X" in d:
+        return "film"
+    return "stereo" if d.endswith((" 2.0", " 1.0")) else "bed" if d.endswith(" 5.1") else "film"
 
 
 class Playback:
@@ -112,6 +136,64 @@ class Playback:
             self._on = {"path": pick["path"], "relayed": over, "three": three, "sample": sample}
             self.launched(p.begin, p.note)
         return {"release": pick["id"], "cmd": cmd[1:], "note": p.note}
+
+    # ------------------------------------------------------------ a reel
+    def reel(self, job=None):
+        """The reel's scenes and clips, one after another in one run of the player: each scene from its start to its end.
+        Nothing of it is taken for your place in a film."""
+        with self.job(job):
+            self.tell(0.15, "Checking that the reel's files can be read")
+            parts, out = self.reel_parts()
+            if not parts:
+                raise CantPlay("Nothing in the reel can be played right now" if out else "The reel is empty: add scenes or clips with the ＋ on their cards")
+            args = ["--force-window=yes"]
+            for p in parts:
+                args += ["--{"] + film_options(p) + [p.source, "--}"]
+            head, paths = parts[0], list(dict.fromkeys(p.release["path"] for p in parts))
+            self.tell(0.55, "Starting the player")
+            cmd = self.cat.player.launch(args, head.release["path"], {"id": head.title["id"], "sample": True, "reel": True}, reel=paths)
+            self._on = {"path": head.release["path"], "relayed": head.source != head.release["path"], "three": False, "sample": True}
+            kinds = [k for k in (sound_kind(p.release, p.aid) for p in parts) if k]       # of the copies whose tracks are known
+            turns = sum(a != b for a, b in zip(kinds, kinds[1:]))
+            note = "; ".join(x for x in (
+                f"{len(parts)} in the reel",
+                f"{out} left out (unreadable, or on a 3D copy or a disc)" if out else "",
+                f"the sound format changes {'' if len(kinds) == len(parts) else 'at least '}{turns} time{'s' if turns != 1 else ''} on the way, "
+                "with a short gap where a sound processor switches" if turns else "") if x)
+            self.launched(head.begin, note)
+        return {"n": len(parts), "left_out": out, "cmd": cmd[1:], "note": note}
+
+    def reel_parts(self):
+        """([a Plan per item that can play, in order], how many were left out). A scene plays to its end, or for `reel_scene`
+        seconds when it has none; a clip plays whole. 3D copies and discs are left out: they play in a player of their own."""
+        cat, default = self.cat, float(self.cfg.get("reel_scene") or 180)
+        scenes = {(x["tid"], x["sid"]): x for x in cat.scene_list()}
+        want, out = [], 0
+        for it in cat.reel_list():
+            t, x = cat.titles[it["t"]], scenes.get((it["t"], it.get("s")))
+            if it.get("s"):
+                r = cat.release(x["release"])[1] if x else None
+                begin, end = (x["pos"], x.get("end") or x["pos"] + default) if x else (None, None)
+            else:
+                r, begin, end = first(t.get("releases") or [], lambda r: not r.get("disc") and not r.get("is3d")), None, None
+            if not r or r.get("disc") or r.get("is3d"):
+                out += 1
+                continue
+            want.append((t, r, begin, end))
+        paths = list(dict.fromkeys(r["path"] for _, r, _, _ in want))
+        if paths:                                    # each file once, all of them at the same time
+            with concurrent.futures.ThreadPoolExecutor(min(8, len(paths))) as ex:
+                state = dict(zip(paths, ex.map(lambda p: self.mount_state(p, 8.0), paths)))
+        dav, parts = self.cat.dav, []
+        for t, r, begin, end in want:
+            source = r["path"]
+            if state[r["path"]] == "bad":
+                if not (dav and dav.available(r["path"])):
+                    out += 1
+                    continue
+                source = self.relay_url(r)
+            parts.append(Plan(title=t, release=r, source=source, begin=begin, end=end, aid=r.get("play_aid")))
+        return parts, out
 
     def _next_copy(self, t, r, pos, three):
         """(copy, over WebDAV or not, the time in it): the same file over WebDAV first, then the copies whose cut is known to match,
