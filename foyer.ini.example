@@ -18,6 +18,9 @@ tmdb_key_from =
 region = US
 bind = 127.0.0.1
 port = 8686
+# How many MB of posters, backdrops and frame grabs to keep in ~/.cache/foyer. Past it, the ones shown longest ago are removed
+# (and fetched again if a page asks). 0 = no limit.
+cache_mb = 2000
 # The command that plays a file; it must accept mpv options and expose mpv's IPC socket (below).
 player = mpv-object-audio
 # seconds of film to buffer before it starts, and again if it ever runs dry; 0 starts at once

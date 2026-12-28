@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import autoscene, browse, names, offsite, probe, rank, scan, seekpack, sources, store, tmdb, webdav
+from . import autoscene, browse, cachelimit, names, offsite, probe, rank, scan, seekpack, sources, store, tmdb, webdav
 from .playback import Playback
 from .player import Player, clock
 
@@ -76,6 +76,7 @@ class Catalog:
         self.playback = Playback(self)
         self.player.on_go_on = self._go_on_from_player
         self.offsite = offsite.Offsite(cfg, self.store)
+        self.pictures = cachelimit.Limit(cfg)
         self.player.relayed = self.playback.relayed_path
         self.dav = webdav.from_config(cfg)
         if self.dav:
@@ -845,6 +846,7 @@ class Catalog:
         d = os.path.join(self.cfg["cache_dir"], "thumb")
         dest = os.path.join(d, rid + (f"-{int(at)}" if at is not None else "") + ".jpg")
         if os.path.exists(dest):
+            cachelimit.used(dest)
             return dest
         with self._thumb_locks_lock:                   # two requests for the same new frame: the second waits for the first
             lock = self._thumb_locks.setdefault(dest, threading.Lock())

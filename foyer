@@ -109,6 +109,7 @@ def main(argv):
                 cat.rescan()
         threading.Thread(target=periodic, daemon=True).start()
         cat.offsite.start()
+        cat.pictures.start()
         server.serve(cat)
     elif cmd == "open":
         if not up(cfg):

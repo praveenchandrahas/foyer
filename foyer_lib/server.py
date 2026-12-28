@@ -135,7 +135,8 @@ def make_handler(cat):
                 if p == "/api/status":
                     return self.send_json({"version": cat.version, "meta": cat.meta_status, "probe": cat.prober.status(),
                                            "scan": cat.scan_status, "now": cat.player.now, "tmdb": cat.tmdb.ok(),
-                                           "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status, "notice": cat.store.notice, "backup": cat.offsite.status()})
+                                           "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status, "notice": cat.store.notice, "backup": cat.offsite.status(),
+                                           "pictures": cat.pictures.status()})
                 if p == "/api/progress":
                     return self.send_json(cat.playback.progress(q.get("job")))
                 if p == "/api/now":

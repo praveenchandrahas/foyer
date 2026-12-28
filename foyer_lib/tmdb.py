@@ -10,7 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import names
+from . import cachelimit, names
 
 API = "https://api.themoviedb.org/3"
 IMG = "https://image.tmdb.org/t/p"
@@ -210,6 +210,7 @@ def image(cache_dir, size, path):
     d = os.path.join(cache_dir, "img", size)
     dest = os.path.join(d, path.lstrip("/"))
     if os.path.exists(dest):
+        cachelimit.used(dest)
         return dest
     os.makedirs(d, exist_ok=True)
     try:
