@@ -33,6 +33,7 @@ DEFAULTS = {
     "port": "8686",
     "player": "mpv-object-audio",
     "buffer": "5",                       # seconds of film to have in hand before the picture moves (also after a stall); 0 = start at once
+    "reel_scene": "180",                 # seconds a scene without an end of its own plays in a reel
     "ffprobe": "",                       # default: ffprobe on PATH; an MVC-capable build reads 3D discs better
     "backup_to": "",                     # an rclone remote folder ("gdrive:Foyer backup") that also gets the state and its daily copies
     "ipc_socket": "",                    # default: $XDG_RUNTIME_DIR/theater-mpv.sock, as the players use
@@ -118,6 +119,10 @@ def load():
         s["buffer"] = max(0.0, float(s["buffer"] or 0))
     except ValueError:
         s["buffer"] = 5.0
+    try:
+        s["reel_scene"] = max(5.0, float(s["reel_scene"] or 180))
+    except ValueError:
+        s["reel_scene"] = 180.0
     for k in ("prefer_original_audio", "prefer_imax", "probe", "auto_scenes"):
         s[k] = str(s[k]).lower() in ("yes", "true", "1", "on")
     if not s["tmdb_key"]:

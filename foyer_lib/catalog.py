@@ -19,6 +19,7 @@ from .player import Player, clock
 INDIAN = {"te", "hi", "ta", "ml", "kn", "bn", "mr", "pa", "gu"}
 SCAN_FORMAT = 2                 # raise it when scan.build() changes what it returns
 OBJECT_CHIPS = ("Atmos", "DTS:X", "Auro-3D")
+REEL_WHOLE = ("demo", "clip", "music", "test", "intro")        # what goes into a reel as it is; of a film, only scenes do
 
 
 def derived_groups(m):
@@ -422,8 +423,8 @@ class Catalog:
             self.titles = titles
             self.by_path, self.by_release = by_path, by_release
             index = {"items": [self.summary(t, hist) for t in titles.values()],
-                     "settings": self.store.s["settings"], "scenes": self.scene_list(),
-                     "labels": {"intros": self.cfg["intros_title"], "find": self.online.on()}}
+                     "settings": self.store.s["settings"], "scenes": self.scene_list(), "reel": self.reel_list(),
+                     "labels": {"intros": self.cfg["intros_title"], "find": self.online.on(), "reel_s": self.cfg.get("reel_scene") or 180}}
             # title pages are cached against the version too, so it covers everything they are made from
             state = {k: v for k, v in self.store.s.items() if k != "scene_attempts"}
             seen = json.dumps([index, titles, probes, state], separators=(",", ":"), default=str)
@@ -850,12 +851,31 @@ class Catalog:
                     r = next((y for y in rels if not y.get("is3d") and not y.get("disc")), rels[0])
                 s = {"tid": tid, "sid": x["sid"], "name": x["name"], "pos": x["pos"], "release": r["id"], "same": same,
                      "relname": r.get("name"), "source": x.get("source", "you")}
+                if x.get("end"):
+                    s["end"] = x["end"]
                 if "season" in x:
                     s["season"], s["episode"] = x["season"], x["episode"]
                     m = ((((t.get("meta") or {}).get("seasons") or {}).get(str(x["season"])) or {}).get("episodes") or {}).get(str(x["episode"])) or {}
                     s["epname"] = m.get("name")
                 out.append(s)
         return out
+
+    # ------------------------------------------------------------ the reel
+    def reel_list(self):
+        """The reel, without what has gone from the library since it was put in."""
+        scenes = {(tid, x["sid"]) for tid, lst in self.store.s.get("scenes", {}).items() for x in lst}
+        return [i for i in self.store.reel() if i["t"] in self.titles and
+                ((i["t"], i["s"]) in scenes if i.get("s") else self.titles[i["t"]]["kind"] in REEL_WHOLE)]
+
+    def reel_set(self, tid, sid=None, on=None):
+        """Raises ValueError for what can't be in a reel."""
+        t = self.titles[tid]
+        if sid:
+            if not any(x["sid"] == sid for x in self.store.s["scenes"].get(tid, [])):
+                raise ValueError("no such scene")
+        elif t["kind"] not in REEL_WHOLE:
+            raise ValueError("of a film, a reel takes scenes, not the whole of it")
+        return self.store.reel_set(tid, sid, on)
 
     # ------------------------------------------------------------ one copy, by its id
     def release(self, rid):

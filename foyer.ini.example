@@ -26,6 +26,8 @@ player = mpv-object-audio
 # seconds of film to buffer before it starts, and again if it ever runs dry; 0 starts at once
 buffer = 5
 ipc_socket =
+# A reel plays scenes and clips one after another. A scene with no end of its own plays this many seconds in it.
+reel_scene = 180
 # Also copy your lists, history, scenes, scene book and this file off this disk: an rclone remote and folder, such as "gdrive:Foyer backup".
 # Use a private one if this file holds keys. Empty = off.
 backup_to =

@@ -57,7 +57,7 @@ These work without the service too. For `foyer` to work outside the folder, link
 | **Films** | A grid with filters for shelf, decade, picture (4K, Dolby Vision, HDR, IMAX, 3D, remux), sound (native Atmos, DTS:X, DTS-HD MA, TrueHD), language, rating and watched; sorting; three poster sizes; collections and directors |
 | **Series** | Seasons and episodes with stills, Next Up, mark an episode or a season watched |
 | **Discover** | Trending, new, popular and top-rated films and series from TMDB, with genres; shown when addons are set (see [below](#films-and-series-you-dont-have)) |
-| **Showcase** | Demo reels by format and brand, movie scenes grouped by film, reference picks, test and calibration signals, music and concerts |
+| **Showcase** | Demo reels by format and brand, movie scenes grouped by film, reference picks, your reel (scenes and clips played one after another, see [below](#the-reel)), test and calibration signals, music and concerts |
 | **3D** | Films with a 3D version (one card, with a "Play in 3D" button) and 3D demos |
 | **Intros** | Your own short films, which can play before a feature: none, a chosen one, or a different one each time |
 | **My List** | Your watchlist |
@@ -104,7 +104,18 @@ A scene is a named moment inside a full film or an episode, for example "the san
   2. **Gemini Vision (optional, off without a key).** Set `gemini_key` (or `GEMINI_API_KEY`, or `gemini_key_from` pointing at a file). Gemini suggests a film's showpiece scenes with a rough time window, then Foyer shows it frames from that window, taken from seekthumbs when it has the film and read from the file only when it doesn't, and it picks where the scene starts. Only medium- and high-confidence answers are kept. Scenes it places are labelled "Gemini Vision", so you can tell them from the scene book's. `tools/eval_gemini.py` measures how close Gemini gets, against scenes you placed yourself.
 
   **What it sends to Google:** the film's title, year, runtime, genres, synopsis and chapter names, and for each scene 8 to 20 small frames from your copy (seekthumbs thumbnails, or 320-pixel-wide grabs). Nothing is sent without a key. The free tier's limits stop it for a while when they're reached (it waits and retries). Times from either source can be off by a little; press `M` at the right moment to correct one.
+- **with an end, for the reel:** the scene's ✎ takes an "ends at" time as well. Played by itself a scene runs on; the end is where it stops in a reel.
 - **with the contact-sheet tool:** `python3 -m foyer_lib.scenefind sheet FILE START END STEP out.jpg` grabs frames across a time window into one labelled image, which makes a scene quick to place by eye.
+
+### The reel
+
+A reel is a set of scenes and demo clips that plays one after another, for showing the room off. Press **＋ Reel** on a scene card, or on a demo, movie-scene clip, music video, test clip or intro, and it joins the end of the reel; **Showcase › Your reel** shows them in order, moves them earlier or later, takes them out, and has **Play the reel**.
+
+- Each scene plays from its start to its end, with the film's chosen audio track. A scene without an end plays for three minutes (`reel_scene` in `foyer.ini`, in seconds). A clip plays whole.
+- It is one run of the player with every file in its playlist, so the player's own next and previous keys move through it.
+- Playing the reel doesn't move your place in any film, however long a scene is.
+- Scenes on 3D copies and discs are left out, and so is a file that can't be read just then (one the mount refuses plays over WebDAV when that is set). The card that follows the start says how many were left out.
+- With a sound processor that picks its profile by format, as [linux-theater-dsp](https://github.com/praveenchandrahas/linux-theater-dsp) does, a reel that goes from a 5.1 scene to an Atmos one switches profiles on the way, with a short gap. Foyer says how many such changes a reel has when it starts; putting scenes of the same format next to each other avoids them.
 
 ## Films and series you don't have
 
@@ -120,7 +131,7 @@ Optional, off until you set `sources` or `sources_from` in `foyer.ini`. Search t
 ## Your data
 
 - **Settings:** `~/.config/foyer/foyer.ini`.
-- **State:** `~/.local/share/foyer/` holds watch history, My List, pins, match fixes, scenes (and which titles were already searched for them) and the TMDB and track caches.
+- **State:** `~/.local/share/foyer/` holds watch history (per file, and what was last seen of each film), My List, pins, match fixes, scenes (and which titles were already searched for them), your reel, and the TMDB and track caches.
 - **Daily copies of the state:** `~/.local/share/foyer/backups/`, one a day, the last 30. If `state.json` is ever damaged, Foyer sets it aside, goes back to the newest good copy and says so. They are on the same disk; set `backup_to` to an [rclone](https://rclone.org/) folder (such as `gdrive:Foyer backup`) and Foyer also copies the state and those copies there every hour when something changed. `foyer.ini` and your scene book go along, so use a private folder if it holds keys. Nothing is ever deleted there.
 - **Images:** `~/.cache/foyer/` holds posters, backdrops and frame grabs, 2 GB of them at most (`cache_mb` in `foyer.ini`; 0 for no limit). Past that, the ones shown longest ago are removed, and fetched or grabbed again when a page asks for them. Settings shows how much is kept.
 

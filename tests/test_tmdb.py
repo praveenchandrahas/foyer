@@ -4,6 +4,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
@@ -45,7 +46,9 @@ class Answers(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def get(self, path):
-        with mock.patch.object(tmdb.time, "sleep") as slept:
+        # tmdb's own clock only: with time.sleep itself replaced, every other test's waiting threads would spin, and be counted
+        slept = mock.Mock()
+        with mock.patch.object(tmdb, "time", types.SimpleNamespace(sleep=slept, monotonic=time.monotonic, time=time.time)):
             try:
                 return tmdb.Tmdb("k").get(path), slept.call_count
             except tmdb.Offline as e:

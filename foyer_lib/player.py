@@ -99,6 +99,7 @@ class Player:
         self.trouble = None                 # {"at", "path", "pos", "aid", "how", "msg"}: a film that stopped arriving midway
         self.on_go_on = None                # on_go_on(): GO_ON_KEY pressed in mpv while it is stuck
         self.on_saved = None                # on_saved(): a file was left, and where it stood is in the history
+        self.reel = []                      # the files of the reel that is on: none of them is watched as a film
         self.log_from = 0
         self.failed = None                  # {"at", "msg", "path"}: the last start that ended without playing anything
         threading.Thread(target=self._watch, daemon=True).start()
@@ -196,7 +197,8 @@ class Player:
         return "starting", None
 
     # ------------------------------------------------------------ starting
-    def launch(self, args, path, info):
+    def launch(self, args, path, info, reel=()):
+        """Start the player. `path` is the file it is expected to show first; `reel` names every file of a reel."""
         if self.running():
             pid, stuck = (self.command(["get_property", "pid"]) or {}).get("data"), self.trouble
             self.command(["quit"])
@@ -216,6 +218,11 @@ class Player:
         with self.lock:
             self.expect = {"path": path, "info": info, "at": time.time()}
         self.trouble = None
+        for p in self.reel:                          # a reel that was on: whatever it left open is over
+            self.store.end_sample(p)
+        self.reel = list(reel)
+        for p in self.reel:
+            self.store.begin_sample(p)
         if info.get("sample"):
             self.store.begin_sample(path)
         else:
@@ -295,6 +302,8 @@ class Player:
     def _check_end(self, c, aid):
         """The player has closed. mpv takes a read error for the end of the file, so an "end" well before the end is a failure."""
         want, proc = self.expect or {}, self.proc
+        if (want.get("info") or {}).get("reel"):     # a reel's files all end before their end: that is what a reel is
+            return
         if not proc or c.get("path") != want.get("path") or c.get("intro") or not c.get("dur") or c["pos"] / c["dur"] >= WATCHED_PCT:
             return
         try:
@@ -355,6 +364,10 @@ class Player:
                 c, aid = self.cur, (self.now.get("audio") or {}).get("id")
                 self._finish()
                 self._check_end(c, aid)
+            if self.reel and self.linked >= (self.expect or {}).get("at", 0) and not self.running():   # the reel's player was on, and has closed
+                for p in self.reel:
+                    self.store.end_sample(p)
+                self.reel = []
             if self.now.get("playing"):
                 self.now = {"playing": False}
             time.sleep(1.5)
@@ -402,7 +415,7 @@ class Player:
                         self.cur["seen"] = self.cur.get("seen", 0) + pos - self.cur["pos"]
                     self.cur["pos"] = pos
                 sample = self.store.sampling(path)
-                if sample and self.cur.get("seen", 0) >= SAMPLE_S:
+                if sample and self.cur.get("seen", 0) >= SAMPLE_S and path not in self.reel:
                     self.store.end_sample(path, keep=True)
                     sample = False
                 if dur:

@@ -1,5 +1,5 @@
 """Foyer's own state (state.json): watchlist, pins (your chosen release and track), corrected TMDB matches, settings,
-and watch history. History is merged with mpv-shelf's history.json, which shelf.lua writes for any library file mpv
+scenes, the reel, and watch history. History is merged with mpv-shelf's history.json, which shelf.lua writes for any library file mpv
 plays: per file, the newer entry wins, so Continue Watching agrees whichever way a film was started.
 
 History is kept per file. Beside it, `seen` keeps what was last seen of each film and episode, whichever file that was in,
@@ -11,6 +11,7 @@ import shutil
 import threading
 import time
 
+UNSET = object()                # "leave it as it is", where None means "take it away"
 WATCHED_PCT = 0.92
 RESUME_MIN_S = 60
 SAMPLE_OPEN_S = 12 * 3600       # a scene left open longer than this was cut off by a crash
@@ -27,7 +28,7 @@ class Store:
         self.backups = os.path.join(cfg["data_dir"], "backups")
         self.notice = None                  # something about the saved state the page should tell once
         self.s = self._load()
-        for k in ("watchlist", "pins", "match", "history", "settings", "scenes", "scene_attempts", "samples", "seen"):
+        for k in ("watchlist", "pins", "match", "history", "settings", "scenes", "scene_attempts", "samples", "seen", "reel"):
             self.s.setdefault(k, {})
         self.s["settings"].setdefault("intro", "")
         self.changed = 0
@@ -236,13 +237,16 @@ class Store:
             self.save()
 
     # ------------------------------------------------------------ scenes: named jump points inside a film
-    def add_scene(self, tid, name, pos, release, season=None, episode=None, source=None, dur=None):
+    def add_scene(self, tid, name, pos, release, season=None, episode=None, source=None, dur=None, end=None):
         """A named moment. For a series it belongs to one episode; `source` says who placed it ("you", "scene book", "Gemini Vision"),
-        `dur` is the length of the version it was placed on, so another version of the same length can reuse the time."""
+        `dur` is the length of the version it was placed on, so another version of the same length can reuse the time.
+        `end` is where it ends, for a reel; without one the scene only has a start."""
         with self.lock:
             sid = hashlib.sha1(f"{tid}|{name}|{pos}|{time.time()}".encode()).hexdigest()[:10]
             x = {"sid": sid, "name": name.strip()[:80] or "Scene", "pos": round(max(0.0, float(pos)), 1), "release": release,
                  "added": int(time.time())}
+            if end is not None and float(end) > x["pos"]:
+                x["end"] = round(float(end), 1)
             if season is not None:
                 x["season"], x["episode"] = int(season), int(episode)
             if source:
@@ -254,18 +258,26 @@ class Store:
             self.save()
             return sid
 
-    def edit_scene(self, tid, sid, name=None, pos=None, delete=False):
+    def edit_scene(self, tid, sid, name=None, pos=None, delete=False, end=UNSET):
+        """`end` None takes the scene's end away. An end that isn't after the start is dropped."""
         with self.lock:
             lst = self.s["scenes"].get(tid, [])
             for x in list(lst):
                 if x["sid"] == sid:
                     if delete:
                         lst.remove(x)
+                        self.s["reel"]["items"] = [i for i in self.reel() if not (i["t"] == tid and i.get("s") == sid)]
                     else:
                         if name is not None:
                             x["name"] = name.strip()[:80] or x["name"]
                         if pos is not None:
                             x["pos"] = round(max(0.0, float(pos)), 1)
+                        if end is not UNSET:
+                            x.pop("end", None)
+                            if end is not None:
+                                x["end"] = round(float(end), 1)
+                        if x.get("end") is not None and x["end"] <= x["pos"]:
+                            del x["end"]
                     break
             lst.sort(key=lambda x: (x.get("season", 0), x.get("episode", 0), x["pos"]))
             if not lst:
@@ -280,6 +292,41 @@ class Store:
                 if abs(float(x.get("pos", 0)) - float(pos)) <= tol:
                     return True
             return False
+
+    # ------------------------------------------------------------ the reel: scenes and clips to play one after another
+    def reel(self):
+        """[{"t": title id, "s": scene id}] in playing order; an item without "s" is a whole clip."""
+        return list(self.s["reel"].get("items") or [])
+
+    def reel_set(self, tid, sid=None, on=None):
+        """Put it in the reel (at the end) or take it out; `on` None switches. True when it is in afterwards."""
+        with self.lock:
+            items = self.reel()
+            have = [i for i in items if i["t"] == tid and i.get("s") == sid]
+            on = (not have) if on is None else on
+            if on and not have:
+                items.append({"t": tid, "s": sid} if sid else {"t": tid})
+            elif not on:
+                items = [i for i in items if i not in have]
+            self.s["reel"]["items"] = items
+            self.save()
+            return on
+
+    def reel_move(self, tid, sid, by):
+        """Earlier (by < 0) or later in the reel, as far as it goes."""
+        with self.lock:
+            items = self.reel()
+            at = next((n for n, i in enumerate(items) if i["t"] == tid and i.get("s") == sid), None)
+            if at is None:
+                return
+            items.insert(max(0, min(len(items) - 1, at + int(by))), items.pop(at))
+            self.s["reel"]["items"] = items
+            self.save()
+
+    def reel_clear(self):
+        with self.lock:
+            self.s["reel"]["items"] = []
+            self.save()
 
     def record_scene_attempt(self, tid, status, method="", count=0, error=None):
         with self.lock:
