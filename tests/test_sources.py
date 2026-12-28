@@ -61,6 +61,19 @@ class Addon(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+class Odd(BaseHTTPRequestHandler):
+    """Addons that answer, but not as an addon does: each answer is written as it is, and the connection closed."""
+    ANSWERS = {"nothttp": b"SSH-2.0-OpenSSH_9.6\r\n",
+               "cut": b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n400\r\n{"streams": [',
+               "number": b'HTTP/1.1 200 OK\r\nContent-Length: 14\r\n\r\n{"streams": 5}'}
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        self.wfile.write(self.ANSWERS[self.path.split("/")[1]])
+
+
 class Reading(unittest.TestCase):
     def test_a_stream(self):
         x = S.parse_stream({"url": "https://a.example/x", "name": "[RD+] A\n4k", "title": "Open.Film.2010.2160p.BluRay.REMUX.DV\n👤 12 💾 41.5 GB ⚙️ X"})
@@ -74,6 +87,14 @@ class Reading(unittest.TestCase):
         got, errors = S.search([("One", u + "/one/manifest.json"), ("Two", u + "/two"), ("Bad", u + "/SECRET")], "movie", "tt1254207")
         self.assertEqual([(x["name"], x["ready"]) for x in got], [("Open.Film.2160p.REMUX.mkv", True), ("Open.Film.1080p", False)])
         self.assertEqual(errors, ["Bad: HTTP 404"])
+
+    def test_an_addon_that_answers_badly_is_named_and_the_others_copies_are_kept(self):
+        u, odd = serve(self, Addon), serve(self, Odd)
+        got, errors = S.search([("One", u + "/one"), ("Ssh", odd + "/nothttp"), ("Cut", odd + "/cut"), ("Number", odd + "/number/SECRET")],
+                               "movie", "tt1254207")
+        self.assertEqual(len(got), 2)
+        self.assertEqual([e.split(" (")[0] for e in errors], [f"{n}: no usable answer" for n in ("Ssh", "Cut", "Number")])
+        self.assertNotIn("SECRET", " ".join(errors))
 
 
 class Profile(unittest.TestCase):

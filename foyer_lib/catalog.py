@@ -231,28 +231,41 @@ class Catalog:
                 job = self.meta_queue.pop(0)
                 self.meta_status["pending"] = len(self.meta_queue)
             try:
-                if job[0] == "title":
-                    t = self.titles.get(job[1])
-                    if t:
-                        self._fetch_title(t)
-                else:
-                    k, title, year = job[1]
-                    c = self.tmdb.find(title or "", year, "movie")
-                    self.meta[k] = ({"tmdb_id": c[0]["id"], "title": c[0]["title"], "year": c[0]["year"], "poster": c[0]["poster"],
-                                     "backdrop": c[0]["backdrop"], "lite": True, "at": int(time.time())}
-                                    if c else {"miss": True, "at": int(time.time())})
-                self.meta_status["done"] += 1
-                self.meta_status["error"] = None
-            except PermissionError as e:
-                self.meta_status["error"] = str(e)
-                with self.meta_cv:
-                    self.meta_queue = []
-            except tmdb.Offline as e:
-                self.meta_status["error"] = str(e)
-                time.sleep(30)
-            if self.meta_status["done"] % 10 == 0 or not self.meta_queue:
-                self._save_meta()
-                self.dirty.set()
+                self._meta_job(job)
+                if self.meta_status["done"] % 10 == 0 or not self.meta_queue:
+                    self._save_meta()
+                    self.dirty.set()
+            except Exception as e:             # this thread fetches every title's details: nothing may end it
+                print("foyer: film details not saved:", repr(e), flush=True)
+
+    def _meta_job(self, job):
+        """One title's details. Whatever goes wrong is noted for the page, and the title is asked again at the next scan."""
+        name = ""
+        try:
+            if job[0] == "title":
+                t = self.titles.get(job[1])
+                if t:
+                    name = t.get("title") or ""
+                    self._fetch_title(t)
+            else:
+                k, title, year = job[1]
+                name = title or ""
+                c = self.tmdb.find(title or "", year, "movie")
+                self.meta[k] = ({"tmdb_id": c[0]["id"], "title": c[0]["title"], "year": c[0]["year"], "poster": c[0]["poster"],
+                                 "backdrop": c[0]["backdrop"], "lite": True, "at": int(time.time())}
+                                if c else {"miss": True, "at": int(time.time())})
+            self.meta_status["done"] += 1
+            self.meta_status["error"] = None
+        except PermissionError as e:
+            self.meta_status["error"] = str(e)
+            with self.meta_cv:
+                self.meta_queue = []
+        except tmdb.Offline as e:
+            self.meta_status["error"] = str(e)
+            time.sleep(30)
+        except Exception as e:                 # an answer Foyer didn't expect, for this one title
+            self.meta_status["error"] = f"TMDB's details for {name or 'one title'} couldn't be used"
+            print(f"foyer: {self.meta_status['error']}: {e!r}", flush=True)
 
     def _fetch_title(self, t):
         k = self.meta_key(t)
