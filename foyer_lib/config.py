@@ -17,6 +17,7 @@ DEFAULTS = {
     "rules": "",
     "data_dir": "~/.local/share/foyer",
     "cache_dir": "~/.cache/foyer",
+    "cache_mb": "2000",                  # the posters, backdrops and frame grabs kept there; the least recently shown go first. 0 = no limit
     "shelf_history": "~/.local/share/mpv-shelf/history.json",
     # Optional backup for files the mount can't read: the WebDAV address of the library folder (https://user:password@host/folder/).
     "webdav_url": "",
@@ -109,6 +110,10 @@ def load():
     s["intro_titles"] = [(t.strip(), v.strip()) for t, v in cp.items("intros")] if cp.has_section("intros") else []
     s["port"] = int(s["port"])
     s["min_film_mb"] = float(s["min_film_mb"])
+    try:
+        s["cache_mb"] = max(0.0, float(s["cache_mb"] or 0))
+    except ValueError:
+        s["cache_mb"] = 2000.0
     try:
         s["buffer"] = max(0.0, float(s["buffer"] or 0))
     except ValueError:

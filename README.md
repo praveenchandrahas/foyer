@@ -120,7 +120,7 @@ Optional, off until you set `sources` or `sources_from` in `foyer.ini`. Search t
 - **Settings:** `~/.config/foyer/foyer.ini`.
 - **State:** `~/.local/share/foyer/` holds watch history, My List, pins, match fixes, scenes (and which titles were already searched for them) and the TMDB and track caches.
 - **Daily copies of the state:** `~/.local/share/foyer/backups/`, one a day, the last 30. If `state.json` is ever damaged, Foyer sets it aside, goes back to the newest good copy and says so. They are on the same disk; set `backup_to` to an [rclone](https://rclone.org/) folder (such as `gdrive:Foyer backup`) and Foyer also copies the state and those copies there every hour when something changed. `foyer.ini` and your scene book go along, so use a private folder if it holds keys. Nothing is ever deleted there.
-- **Images:** `~/.cache/foyer/` holds posters, backdrops and frame grabs.
+- **Images:** `~/.cache/foyer/` holds posters, backdrops and frame grabs, 2 GB of them at most (`cache_mb` in `foyer.ini`; 0 for no limit). Past that, the ones shown longest ago are removed, and fetched or grabbed again when a page asks for them. Settings shows how much is kept.
 
 Watch history is shared with [mpv-shelf](https://github.com/praveenchandrahas/mpv-shelf) when it's installed: the newest position wins, so Continue Watching agrees with the player's own shelf.
 
