@@ -75,6 +75,7 @@ class Catalog:
         self.player.on_mark = self._mark_from_player
         self.playback = Playback(self)
         self.player.on_go_on = self._go_on_from_player
+        self.player.on_saved = self.dirty.set          # a film was stopped: its card, and what is remembered of it, follow in a moment
         self.offsite = offsite.Offsite(cfg, self.store)
         self.pictures = cachelimit.Limit(cfg)
         self.player.relayed = self.playback.relayed_path
@@ -411,6 +412,9 @@ class Catalog:
                     by_release.setdefault(r["id"], (t, r))
                     for c in r.get("copies") or []:
                         by_path[c] = info
+                if t["kind"] in ("film", "concert", "show"):
+                    self._follow(t)
+            self.store.keep_seen()
             # scene clips belong to their film's page too
             for t in titles.values():
                 if t["kind"] == "clip" and t.get("fid") and t["fid"] in titles:
@@ -543,6 +547,31 @@ class Catalog:
             except Exception as e:
                 self.autoscene_status["error"] = str(e)[:200]
                 self.store.record_scene_attempt(tid, "error", method="auto", error=str(e)[:200])
+
+    # ------------------------------------------------------------ watched, and where you stopped, stay with the film
+    def _follow(self, t):
+        """History is kept per file, and files come and go: a copy is replaced by a better one, a debrid link by another.
+        What was last seen of a film (or an episode) is remembered beside it, under Foyer's id for the title and under TMDB's
+        (a new copy with an odd name can get another id). When the copy it was seen in is gone, the tick and the place are
+        carried to the best copy that is there, of the same kind (flat or 3D) if there is one."""
+        m = t.get("meta") or {}
+        ids = [t["id"]] + ([f"tmdb-{'tv' if tmdb.key(t)[0] else 'movie'}-{m['tmdb_id']}"] if m.get("tmdb_id") else [])
+        units = ([(f"-{sn}-{en}", rels) for sn, eps in t["seasons"].items() for en, rels in eps.items()] if t["kind"] == "show"
+                 else [("", t.get("releases") or [])])
+        for part, rels in units:
+            last = max((r for r in rels if r.get("hist")), key=lambda r: r["hist"].get("updated") or 0, default=None)
+            live = last and {**{k: last["hist"].get(k) for k in ("pos", "dur", "watched", "updated")},
+                             "path": last["path"], "three": bool(last.get("is3d"))}
+            old = self.store.follow([i + part for i in ids], live)
+            if not old or not rels:
+                continue
+            flat = [r for r in rels if not r.get("disc")]
+            r = next((x for x in flat if bool(x.get("is3d")) == bool(old.get("three"))), None) or (flat or rels)[0]
+            pos, was, now = old.get("pos") or 0, old.get("dur"), r.get("dur")
+            if pos and was and now and abs(now - was) > 30:           # another cut: about the same place, by running time
+                pos = round(pos * now / was, 1)
+            r["hist"] = {"watched": bool(old.get("watched")), "pos": pos, "dur": now or was, "updated": old.get("updated"), "carried": True}
+            r["_gone"] = {"path": old.get("path"), "pos": old.get("pos") or 0}
 
     def _show_siblings(self, t, r):
         folder = os.path.dirname(r["path"])

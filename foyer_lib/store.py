@@ -1,6 +1,9 @@
 """Foyer's own state (state.json): watchlist, pins (your chosen release and track), corrected TMDB matches, settings,
 and watch history. History is merged with mpv-shelf's history.json, which shelf.lua writes for any library file mpv
-plays: per file, the newer entry wins, so Continue Watching agrees whichever way a film was started."""
+plays: per file, the newer entry wins, so Continue Watching agrees whichever way a film was started.
+
+History is kept per file. Beside it, `seen` keeps what was last seen of each film and episode, whichever file that was in,
+so a film stays watched, and a half-watched one keeps its place, when its copy is replaced by another (see follow())."""
 import hashlib
 import json
 import os
@@ -24,10 +27,11 @@ class Store:
         self.backups = os.path.join(cfg["data_dir"], "backups")
         self.notice = None                  # something about the saved state the page should tell once
         self.s = self._load()
-        for k in ("watchlist", "pins", "match", "history", "settings", "scenes", "scene_attempts", "samples"):
+        for k in ("watchlist", "pins", "match", "history", "settings", "scenes", "scene_attempts", "samples", "seen"):
             self.s.setdefault(k, {})
         self.s["settings"].setdefault("intro", "")
         self.changed = 0
+        self._seen_changed = False
 
     # ------------------------------------------------------------ the file, and its daily copies
     @staticmethod
@@ -177,6 +181,29 @@ class Store:
                 h.update(watched=bool(watched), pos=0, updated=now)
                 self.s["history"][p] = h
             self.save()
+
+    # ------------------------------------------------------------ what was seen of a film, whichever file it was in
+    def follow(self, keys, live):
+        """`keys` name one film or episode (it can have more than one name: Foyer's own id, and TMDB's). `live` is the newest
+        history among the copies that are there now, as {pos, dur, watched, updated, path, three}, or None. It is remembered
+        under every key. Returns what was remembered before when that is newer than `live`: the copy it was watched in is
+        gone, and its place and its tick are to be carried to a copy that is there. keep_seen() saves what changed."""
+        with self.lock:
+            seen = self.s["seen"]
+            old = max((seen[k] for k in keys if k in seen), key=lambda h: h.get("updated") or 0, default=None)
+            newest = live if live and (not old or (live.get("updated") or 0) >= (old.get("updated") or 0)) else old
+            if newest:
+                for k in keys:
+                    if seen.get(k) != newest:
+                        seen[k] = dict(newest)
+                        self._seen_changed = True
+            return old if newest is old and old is not live else None
+
+    def keep_seen(self):
+        with self.lock:
+            if self._seen_changed:
+                self._seen_changed = False
+                self.save()
 
     # ------------------------------------------------------------ the rest
     def toggle_watchlist(self, tid, on=None):
