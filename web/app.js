@@ -29,6 +29,7 @@ async function loadLibrary() {
   const j = await api("/api/library");
   S.items = j.items; S.version = j.version; S.settings = j.settings || {}; S.labels = j.labels || {};
   $("#nav-discover").hidden = !S.labels.find;
+  $("#nav-sound").hidden = !S.labels.sound;
   S.byId = new Map(S.items.map((s) => [s.id, s]));
   S.scenes = (j.scenes || []).filter((x) => S.byId.has(x.tid));
   S.reel = j.reel || [];                               // scenes and clips to play one after another, in order
@@ -328,7 +329,8 @@ async function render(keepScroll = false) {
   clearInterval(S.heroTimer);
   const y = window.scrollY;
   const pages = { home: vHome, films: vFilms, series: vSeries, showcase: vShowcase, "3d": v3D, intros: vIntros, list: vList, search: vSearch, discover: vDiscover,
-                  t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes, insights: vInsights };
+                  t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes, insights: vInsights, sound: vSound };
+  if (S.leave) { S.leave(); S.leave = null; }          // the page being left stops what it had running
   const fn = pages[top] || vHome;
   await fn(r);
   if (keepScroll || lastPath === r.path) window.scrollTo(0, y); else window.scrollTo(0, 0);
@@ -1164,6 +1166,135 @@ async function vInsights() {
   S.growth = points; drawGrowth();
 }
 
+// ---------------------------------------------------------------- sound: what the rig is doing, and its switches
+// Everything here comes from theater-ctld through Foyer's server, and every switch is that daemon's own action: when it
+// asks before acting (a second of silence, or louder), the question is shown and nothing happens until it is answered.
+const SPK_512 = { FL: [.20, .22, "bed"], FC: [.50, .15, "bed"], FR: [.80, .22, "bed"], SL: [.07, .64, "bed"], SR: [.93, .64, "bed"],
+                  TFL: [.33, .45, "height"], TFR: [.67, .45, "height"], LFE: [.075, .30, "sub"] };
+const SPK_NAMES = { FL: "Front left", FC: "Centre", FR: "Front right", SL: "Surround left", SR: "Surround right", TFL: "Ceiling left", TFR: "Ceiling right", LFE: "Sub" };
+const MODES = [["auto", "Auto", "by what is playing"], ["film", "As mixed", "no upmix"], ["bed", "5.1 upmix", "5.1 to 5.1.2"], ["stereo", "Stereo upmix", "2.0 to 5.1.2"]];
+function speakerPlan(names, channels) {
+  const out = {}; let subs = 0;
+  if (names.join() === "FL,FR,TFL,TFR,FC,LFE,SL,SR") channels = null;        // the 5.1.2 this was built for: its own drawing
+  for (const [i, n] of names.entries()) {
+    const c = (channels || []).find((x) => x.name === n), a = ((c && Number(c.az)) || 0) * Math.PI / 180;
+    if (!channels && SPK_512[n]) out[n] = SPK_512[n];
+    else if (c && c.role === "sub") out[n] = [.075 + .85 * subs++, .30, "sub"];
+    else if (c && c.role === "height") out[n] = [.5 + Math.sin(a) * .17, .72 - Math.cos(a) * .30, "height"];
+    else if (c) out[n] = [.5 + Math.sin(a) * .43, .72 - Math.cos(a) * .57, "bed"];
+    else out[n] = SPK_512[n] || [.1 + .8 * (i / Math.max(1, names.length - 1)), .5, "bed"];
+  }
+  return out;
+}
+function buildMeters(names, channels) {
+  const plan = speakerPlan(names, channels), box = $("#room");
+  if (!box) return;
+  box.innerHTML = `<div class="screen">Screen</div><div class="seat" style="left:50%;top:72%" title="Where you sit"></div>` + names.map((n, i) => {
+    const [x, y, kind] = plan[n];
+    return `<div class="spk ${kind}" data-ch="${i}" style="left:${(Math.max(.06, Math.min(.94, x)) * 100).toFixed(1)}%;top:${(Math.max(.1, Math.min(.9, y)) * 100).toFixed(1)}%" tabindex="0" ${tipAttrs("no signal", SPK_NAMES[n] || n)}>
+      <span class="m"><i></i><b></b></span><span class="n">${esc(n)}</span></div>`; }).join("");
+}
+function onLevels(d) {
+  if (d.layout) { S.sound.names = d.layout; buildMeters(d.layout, d.channels); return; }
+  const note = $("#room-note");
+  if (note) note.textContent = d.ok === false ? (d.reason || "No levels from CamillaDSP") : "";
+  if (!d.ok) return;
+  for (const el of $$("#room .spk")) {
+    const i = +el.dataset.ch, rms = d.rms?.[i] ?? -120, peak = d.peak?.[i] ?? -120, f = (db) => `${(Math.max(0, Math.min(1, (db + 60) / 60)) * 100).toFixed(1)}%`;
+    el.querySelector("i").style.height = f(rms); el.querySelector("b").style.bottom = f(peak);
+    el.classList.toggle("hot", peak > -1);
+    el.dataset.tv = peak > -100 ? `${peak.toFixed(0)} dB peak` : "no signal";
+  }
+}
+function soundFacts(st) {
+  const eq = st.eq || {}, dsp = st.dsp || {}, m = st.mpv || {}, live = st.live || {}, src = m.source, en = dsp.engine || {};
+  const verdict = !m.playing ? ["Nothing is playing through the player", ""] : { cam: ["Through the room correction", "good"], direct: ["Direct to the interface: no room correction", "warn"],
+    mixed: ["The routing isn't finished yet", "warn"], "usb-missing": ["The USB interface isn't connected: the sound is on this computer's own output", "bad"] }[m.verdict] || ["Playing", ""];
+  const warn = [];
+  if (st.pipewire === false) warn.push(["bad", "PipeWire can't be reached, so nothing can be said about the routing."]);
+  if (m.playing && m.verdict === "usb-missing") warn.push(["bad", verdict[0] + "."]);
+  if (m.playing && m.verdict === "direct" && eq.switch === "on") warn.push(["warn", "The film is going straight to the interface although the room correction is on. The router normally fixes this within a second."]);
+  if (dsp.pmode && dsp.pmode !== "auto") warn.push(["warn", `The mode is pinned to "${(MODES.find((x) => x[0] === dsp.pmode) || [0, dsp.pmode])[1]}": every source is played that way until you set Auto again.`]);
+  if (live.ok && live.clipped_samples > 0) warn.push(["bad", `CamillaDSP has clipped ${num(live.clipped_samples)} samples since it started: something is too loud going in.`]);
+  if (st.underruns_60s > 0) warn.push(["warn", `${num(st.underruns_60s)} gaps in the sound in the last minute (the buffer ran empty).`]);
+  if (en.state === "failed") warn.push(["warn", "The adaptive engine didn't come up; the fixed upmix is used."]);
+  const rows = [
+    ["Source", src ? `${[src.codec, src.profile].filter(Boolean).join(" ")} · ${src.channels ?? "?"} channels` : m.playing ? "Not identified yet" : "Nothing playing", src ? src.why : ""],
+    ["Profile", dsp.profile || "not known", dsp.pmode === "auto" ? "chosen by what is playing" : dsp.pmode ? "pinned by you" : ""],
+    ["Route", verdict[0], m.route ? `${m.route.via} of ${m.route.channels} channels through CamillaDSP` : ""],
+    ["Room correction", eq.switch === "on" ? "On" : eq.switch === "off" ? "Off: bass EQ, delays and trims bypassed" : "not known", eq.camilla_summary || ""],
+    ["CamillaDSP", live.ok ? `${live.state || "?"} · ${live.load_percent != null ? Number(live.load_percent).toFixed(0) + "% load" : "load not known"}` : (eq.camilla || "not known"),
+      live.ok ? `${num(live.capture_rate || 0)} Hz · buffer ${num(live.buffer_level || 0)} · ${num(live.clipped_samples || 0)} clipped` : (live.reason || "")],
+    ["Services", `router ${eq.router || "?"} · CamillaDSP ${eq.camilla || "?"}`, st.usb_up === false ? "USB interface missing" : st.usb_up ? "USB interface connected" : ""]];
+  return { verdict, warn, rows };
+}
+function soundControls(st) {
+  const eq = st.eq || {}, dsp = st.dsp || {}, fl = dsp.flavours || {}, en = dsp.engine || {};
+  const btn = (req, label, on, sub) => `<button class="seg${on ? " on" : ""}" data-rig='${esc(JSON.stringify(req))}'${on ? ' aria-pressed="true"' : ""}>${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ""}</button>`;
+  const group = (name, why, buttons) => `<div class="ctl"><div class="ctl-n"><b>${esc(name)}</b><span>${esc(why)}</span></div><div class="segs">${buttons.join("")}</div></div>`;
+  return group("Room correction", "bass EQ, delays and level trims. Off is louder", [btn({ action: "eq", value: "on" }, "On", eq.switch === "on"), btn({ action: "eq", value: "off" }, "Off", eq.switch === "off")])
+    + group("Mode", "Auto picks by the source; the others stay until you set Auto again", MODES.map(([v, l, s]) => btn({ action: "mode", value: v }, l, dsp.pmode === v, s)))
+    + group("5.1 upmix", "how much the ceiling speakers get from a 5.1 track", ["subtle", "balanced", "wide"].map((v) => btn({ action: "flavour", kind: "bed", value: v }, v[0].toUpperCase() + v.slice(1), fl.bed === v)))
+    + group("Stereo upmix", "how a stereo track is spread over the room", ["voice", "balanced", "wide"].map((v) => btn({ action: "flavour", kind: "stereo", value: v }, v[0].toUpperCase() + v.slice(1), fl.stereo === v)))
+    + group("Adaptive engine", "the ambience engine for stereo sources", [btn({ action: "engine", value: "on" }, "On", en.state === "on"), btn({ action: "engine", value: "off" }, "Off", en.state === "off")]);
+}
+function paintSound(st) {
+  const body = $("#sound-body"); if (!body) return;
+  if (!st.ok) {
+    $("#sound-sub").textContent = "The rig isn't answering";
+    body.innerHTML = `<div class="empty">${esc(st.why || "theater-ctld isn't answering")}.<br><br>The Sound page needs Roomtone's status and control daemon on this computer:
+      run <code>gui/install-ctld.sh</code> in the Roomtone folder, or set <code>rig_url</code> in foyer.ini.</div>`;
+    S.sound.shown = false; return;
+  }
+  const f = soundFacts(st);
+  $("#sound-sub").textContent = f.verdict[0];
+  if (!S.sound.shown) {                          // the frame once; after that only what changed, so the meters keep running
+    body.innerHTML = `<div id="sound-warn"></div><div class="vgrid">
+      <section class="viz"><h2>The room<span class="why">what each speaker is getting, after the correction</span></h2><div class="room" id="room"></div><p class="viz-none" id="room-note"></p></section>
+      <section class="viz"><h2>What is playing<span class="why">from the file to the speakers</span></h2><div class="facts2" id="sound-facts"></div></section>
+      <section class="viz wide"><h2>Switches<span class="why">each one is theater-ctld's own; it asks first when a film would go silent for a moment</span></h2><div id="sound-ctl"></div></section></div>
+      <p class="reel-note">Measuring and correcting the room, and the speaker layout, stay on their own pages:
+        <a class="lnk" href="${esc(st.page)}/autocal" target="_blank" rel="noopener noreferrer">Calibration ↗</a> · <a class="lnk" href="${esc(st.page)}/layout" target="_blank" rel="noopener noreferrer">Speaker layout ↗</a> ·
+        <a class="lnk" href="${esc(st.page)}/" target="_blank" rel="noopener noreferrer">theater-ctld's own page ↗</a></p>`;
+    S.sound.shown = true;
+    buildMeters(S.sound.names || Object.keys(SPK_512), null);
+    try { S.sound.es = new EventSource("/api/rig/levels"); S.sound.es.onmessage = (e) => { try { onLevels(JSON.parse(e.data)); } catch {} }; } catch {}
+  }
+  $("#sound-warn").innerHTML = f.warn.map(([k, t]) => `<div class="note ${k}">${esc(t)}</div>`).join("");
+  $("#sound-facts").innerHTML = f.rows.map(([k, v, s]) => `<div><span class="k">${esc(k)}</span><b>${esc(v)}</b><span class="s">${esc(s || "")}</span></div>`).join("");
+  const key = JSON.stringify([st.eq?.switch, st.dsp?.pmode, st.dsp?.flavours, st.dsp?.engine?.state]);
+  if (key !== S.sound.key) { S.sound.key = key; $("#sound-ctl").innerHTML = soundControls(st); }
+}
+async function pollSound() {
+  const st = await api("/api/rig").catch((e) => ({ ok: false, why: e.message }));
+  if (route().parts[0] === "sound") paintSound(st);
+}
+function vSound() {
+  S.sound = {};
+  view.innerHTML = `<div class="page sound insights"><div class="page-head"><h1>Sound</h1><span class="sub" id="sound-sub">Asking the rig…</span></div><div id="sound-body"></div></div>`;
+  pollSound();
+  const t = setInterval(() => { if (!document.hidden) pollSound(); }, 2000);
+  S.leave = () => { clearInterval(t); S.sound?.es?.close(); S.sound = null; };
+}
+// a switch: do it; if the daemon asks first, show its question, and only a yes sends it again
+async function rigAct(req) {
+  const send = async (body) => { const r = await fetch("/api/rig/action", { method: "POST", headers: { "Content-Type": "application/json", "X-Foyer": "1" }, body: JSON.stringify(body) });
+    return [r.status, await r.json().catch(() => ({}))]; };
+  let [code, j] = await send(req);
+  if (code === 409 && j.error === "confirm") {
+    const yes = await new Promise((ok) => {
+      openModal(`<h3>Do this while something is playing?</h3><p id="rig-q"></p>
+        <div style="margin-top:18px;display:flex;gap:8px"><button class="btn small gold" id="rig-yes">Yes, do it</button><button class="btn small ghost" id="rig-no">Leave it</button></div>`);
+      $("#rig-q").textContent = `${j.message || "The sound will be affected for a moment"}.`;
+      $("#rig-yes").onclick = () => { closeModal(); ok(true); }; $("#rig-no").onclick = () => { closeModal(); ok(false); };
+    });
+    if (!yes) return;
+    [code, j] = await send({ ...req, confirm: true });
+  }
+  toast(code === 200 ? (j.noop ? "Already set" : "Done") : `That didn't work: ${j.message || j.error || code}`, code === 200 ? 2200 : 7000);
+  pollSound();
+}
+
 // ---------------------------------------------------------------- actions
 async function play(id, args = {}) {
   const { label, ...what } = args, s = S.byId.get(id);
@@ -1261,9 +1392,10 @@ async function settings() {
 
 // one listener for every click
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("#np-mark,#reel-play,#reel-clear,[data-reel-move],[data-reel],[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
+  const t = e.target.closest("#np-mark,#reel-play,#reel-clear,[data-rig],[data-reel-move],[data-reel],[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
   if (!t) return;
   if (t.matches(".np button[data-a]")) { e.preventDefault(); await control(t.dataset.a, t.dataset.v); return; }
+  if (t.dataset.rig) { rigAct(JSON.parse(t.dataset.rig)); return; }
   if (t.dataset.reelMove) { e.preventDefault(); e.stopPropagation();
     refreshAfter(() => api("/api/reel", { action: "move", id: t.dataset.reelId, sid: t.dataset.sid || null, by: +t.dataset.reelMove })); return; }
   if (t.dataset.reel) { e.preventDefault(); e.stopPropagation(); const id = t.dataset.reel, sid = t.dataset.sid || null;
