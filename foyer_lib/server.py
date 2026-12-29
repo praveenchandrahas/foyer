@@ -188,7 +188,7 @@ def make_handler(cat):
                                            "scan": cat.scan_status, "now": cat.player.now, "tmdb": cat.tmdb.ok(),
                                            "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status, "notice": cat.store.notice, "backup": cat.offsite.status(),
                                            "faces": {"installed": cat.faces.installed(), **cat.faces.status, "top": cat.faces.top},
-                                           "pictures": cat.pictures.status()})
+                                           "pictures": cat.pictures.status(), "lane": cat.lane.status()})
                 if p in ("/api/rig", "/api/rig/levels"):
                     if not self.local():
                         return self.send_json({"error": "the theatre's sound is shown and driven from this computer only"}, 403)
@@ -213,6 +213,10 @@ def make_handler(cat):
                     return self.send_json(now)
                 if p == "/api/faces":
                     return self.send_json({"installed": cat.faces.installed(), **cat.faces.status, "top": cat.faces.top})
+                m = re.fullmatch(r"/api/lanes/([0-9a-f]{12})", p)
+                if m:
+                    d = cat.lanes(m.group(1))
+                    return self.send_json(d) if d else self.send_json({"error": "nothing to draw for this title"}, 404)
                 m = re.fullmatch(r"/api/title/([0-9a-f]{12})", p)
                 if m:
                     d = cat.detail(m.group(1))

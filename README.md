@@ -154,6 +154,14 @@ While a title from the library plays, Foyer writes down what the room was sent. 
 
 Each showing also gets a **receipt** in the play log, shown as **Last showing** on the film's page: when and how much was watched, how the file reached the player (the library folder, Foyer's relay for WebDAV or an addon's link, or a disc), the rig's profile, mode and room-correction switch at the start, the loudest peak sent to each speaker, CamillaDSP's clipped samples during the showing, mpv's dropped frames, and the stalls (the picture waiting 2 s or more for the file, other than just after a jump). Anything that wasn't read is shown as "not measured", with the reason, never as a zero.
 
+## The score on a film's page
+
+A film's page has a **Score**: five lanes across its running time.
+
+- **Picture:** the film's own colours, one stripe per seekthumbs thumbnail (usually one every 20 s). Pointing at it gives the brightness, how colourful the picture is, and how much of it is near black. These come from the small preview thumbnails, letterbox bars left out, so they are relative: a dark stretch against a bright one, not light measured on the screen. A background job reads them once per film, with one ffmpeg per film, about half a second each; Settings shows how far it has got. A gap is a thumbnail seekthumbs doesn't have.
+- **Screen, Surrounds, Ceiling, Sub:** from the film's [score](#what-the-room-did-scores-and-receipts), the loudest speaker of each group as it was sent to the amplifiers, after EQ and after mpv's volume (Foyer doesn't take the volume out; when it wasn't 100 % the tooltip says so). The groups come from the layout theater-ctld gives: the front speakers, the side and rear ones, the heights, and the sub. They stay empty until a film has been recorded, and a stretch no showing reached stays empty rather than showing silence.
+- **Use it:** click anywhere to play from there (like a scene, it doesn't move your place in the film), or focus it and use the arrow keys (Shift for a minute) and Enter. Your marked scenes show as small markers along the top.
+
 ## Who's on screen (research only)
 
 > **Research use only, not for production.** This feature uses [InsightFace](https://github.com/deepinsight/insightface)'s `buffalo_l` models, whose licence allows non-commercial research use only. They are not part of Foyer and are not covered by its Apache-2.0 licence: `tools/faces/install.sh` fetches them onto your computer. Leave the helper uninstalled and the feature isn't there.
@@ -176,6 +184,7 @@ It doesn't recognise people in general. The library says which film is on and TM
 - **Settings:** `~/.config/foyer/foyer.ini`.
 - **State:** `~/.local/share/foyer/` holds watch history (per file, and what was last seen of each film), My List, pins, match fixes, scenes (and which titles were already searched for them), your reel, and the TMDB and track caches.
 - **Faces (if installed):** `~/.local/share/foyer/faces/`: the helper, its models, the cast portraits and their vectors, and which films are ready. Not part of the off-disk backup; it can all be made again.
+- **Picture lanes:** `~/.local/share/foyer/pictures/`, one small file per film, made again from the thumbnails when they change.
 - **Scores:** `~/.local/share/foyer/scores/`, one compressed file per film (a two-hour film is a few hundred KB). They go along with the off-disk backup, since they can only be made again by watching.
 - **The play log:** `~/.local/share/foyer/plays.jsonl` gets one line for each sitting with a film (what, when, how long, how far, and the showing's receipt; the file's name, not its path), from the moment you run a version that has it. Insights draws from it. Before it began, Foyer only kept where each film stood, so earlier days show as "watched, how long isn't known". A scene or a reel is logged as such and doesn't count as time watched. It goes along with the off-disk backup.
 - **Daily copies of the state:** `~/.local/share/foyer/backups/`, one a day, the last 30. If `state.json` is ever damaged, Foyer sets it aside, goes back to the newest good copy and says so. They are on the same disk; set `backup_to` to an [rclone](https://rclone.org/) folder (such as `gdrive:Foyer backup`) and Foyer also copies the state and those copies there every hour when something changed. `foyer.ini` and your scene book go along, so use a private folder if it holds keys. Nothing is ever deleted there.

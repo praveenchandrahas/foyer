@@ -106,7 +106,7 @@ def load(data_dir, key):
         return None
 
 
-def merge(data_dir, key, title, channels, rows, showing=None):
+def merge(data_dir, key, title, channels, rows, showing=None, plan=None):
     """Add a showing's rows to the title's score: seconds it already holds are kept. Channels are matched by name, so a
     layout that gains a speaker adds a column rather than shifting the others. Written whole and then renamed."""
     with _save_lock:
@@ -119,6 +119,10 @@ def merge(data_dir, key, title, channels, rows, showing=None):
                 col[n] = len(s["channels"])
                 s["channels"].append(n)
         width = len(s["channels"])
+        if plan:                                    # each channel's role and direction, as the layout gave them
+            have = {p.get("name"): p for p in s.get("plan") or [] if isinstance(p, dict)}
+            have.update({p["name"]: p for p in plan if isinstance(p, dict) and p.get("name")})
+            s["plan"] = [have.get(n) or {"name": n} for n in s["channels"]]
         for sec, row in rows.items():
             k = str(int(sec))
             if k in s["rows"]:
@@ -167,6 +171,7 @@ class Showing:
         self.key, self.path, self.title = key, path_, title
         self.fold = Fold(have)
         self.channels = None
+        self.plan = None                    # [{"name", "role", "az"}] in channel order, from the layout line
         self.loudest = None
         self.frames = 0
         self.skipped = {}                   # level frames not taken, by why: kept with the showing, to find out what went wrong
@@ -287,6 +292,9 @@ class Recorder:
             if s.channels and names != s.channels:      # the layout changed mid-film: keep what was read under the old names
                 self._flush(s, everything=True)
             s.channels = names
+            by_port = {c.get("port"): c for c in j.get("channels") or [] if isinstance(c, dict)}
+            s.plan = [{"name": n, **({"role": by_port[i].get("role"), "az": by_port[i].get("az")} if i in by_port else {})}
+                      for i, n in enumerate(names)]
             return
         if not j.get("ok"):
             s.why = j.get("reason") or "theater-ctld sent no levels"
@@ -327,7 +335,7 @@ class Recorder:
             rows = s.fold.take(None if everything else s.fold.sec)
             if (rows or showing) and s.channels:
                 try:
-                    merge(self.dir, s.key, s.title, s.channels, rows, showing)
+                    merge(self.dir, s.key, s.title, s.channels, rows, showing, s.plan)
                     s.saved += len(rows)
                 except (OSError, ValueError) as e:
                     print("foyer: a score wasn't saved:", e, flush=True)
