@@ -196,7 +196,12 @@ class Recording(unittest.TestCase):
         Ctld.idle = True                                             # as the real daemon streams when nothing is being processed
         self.play(10.0)
         self.assertTrue(wait_for(lambda: self.rec.cur and self.rec.cur.why))
-        self.assertEqual(self.rec.close("/lib/a.mkv")["why"], "CamillaDSP gave no levels (it wasn't processing sound)")
+        room = self.rec.close("/lib/a.mkv")
+        self.assertEqual(room["why"], "CamillaDSP gave no levels (it wasn't processing sound)")
+        self.assertNotIn("clipped", room)                            # a count from a DSP that wasn't processing isn't a zero
+        s = score.load(self.dir, "tmdb-movie-1")                     # no rows, but the showing says why, for finding out later
+        self.assertEqual((s["rows"], s["showings"][0]["frames"], s["showings"][0]["why"]), ({}, 0, room["why"]))
+        self.assertGreater(s["showings"][0]["skipped"]["no levels"], 0)
 
     def test_no_daemon_at_all(self):
         self.rec.rig = rig.Rig({"rig_url": "http://127.0.0.1:9"})
