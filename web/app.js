@@ -330,7 +330,7 @@ async function render(keepScroll = false) {
   const y = window.scrollY;
   const pages = { home: vHome, films: vFilms, series: vSeries, showcase: vShowcase, "3d": v3D, intros: vIntros, list: vList, search: vSearch, discover: vDiscover,
                   t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes, insights: vInsights, sound: vSound,
-                  ask: vAsk, room: vRoom };
+                  ask: vAsk, room: vRoom, blind: vBlind };
   if (S.leave) { S.leave(); S.leave = null; }          // the page being left stops what it had running
   const fn = pages[top] || vHome;
   await fn(r);
@@ -938,6 +938,7 @@ async function vTitle(r) {
     : `<span class="badge d3">3D</span>${d.resume3d ? `Resume in 3D <span class="sub">${fmtTime(d.resume3d.pos)}</span>` : "Play in 3D"}`}</button>` : "";
   const trailer = m.trailer ? `<a class="btn" href="https://www.youtube.com/watch?v=${esc(m.trailer)}" target="_blank" rel="noopener noreferrer">Trailer ↗</a>` : "";
   const wl = `<button class="btn${sm.wl ? " on" : ""}" data-wl="${id}">${sm.wl ? CHECK : PLUS}My List</button>`;
+  const prog = ["film", "concert"].includes(d.kind) && best && !sm.dead ? `<button class="btn" data-programme="${id}" title="Your reel, then this film from the start, with an interval in a quiet stretch near the middle once the film has a recorded score">Programme</button>` : "";
   const watched = d.kind !== "show" ? `<button class="btn${sm.w ? " on" : ""}" data-watched="${id}" data-on="${sm.w ? 0 : 1}">${CHECK}${sm.w ? "Watched" : "Mark watched"}</button>` : "";
   const fix = ["film", "show", "concert"].includes(d.kind) ? `<button class="btn ghost small" data-fix="${id}">Wrong film? Fix match</button>` : "";
   const playsAs = best && !sm.dead && d.kind !== "show" && best.reasons?.length ? `<p class="plays-as">Plays: <b>${esc(best.reasons.join(" · "))}</b></p>` : "";
@@ -955,7 +956,7 @@ async function vTitle(r) {
       <div class="badges">${badgesOf(sm, 8)}${sm.q?.up ? `<span class="badge warn" title="Some versions carry an added Atmos/DTS:X remix">ADDED MIX IN SOME VERSIONS</span>` : ""}</div>
       ${m.tagline ? `<p class="tagline">${esc(m.tagline)}</p>` : ""}
       <p class="overview">${esc(m.overview || sm.tg || "")}</p>
-      <div class="btns">${primary}${secondary}${other}${wl}${watched}${trailer}</div>${gone}${resumes}${going ? playsAs.replace("Plays:", "Best version:") : playsAs}
+      <div class="btns">${primary}${secondary}${other}${prog}${wl}${watched}${trailer}</div>${gone}${resumes}${going ? playsAs.replace("Plays:", "Best version:") : playsAs}
       <div style="margin-top:14px">${fix}</div></div>`;
   let html = `<div class="detail-hero"><div class="bg" style="background-image:url('${esc(bg)}')"></div>
     <div class="detail-body">${poster ? `<div class="detail-poster"><img src="${esc(poster)}" alt=""></div>` : ""}${info}</div></div>`;
@@ -1392,7 +1393,7 @@ async function pollSound() {
 }
 function vSound() {
   S.sound = {};
-  view.innerHTML = `<div class="page sound insights"><div class="page-head"><h1>Sound</h1><span class="sub" id="sound-sub">Asking the rig…</span></div><div id="sound-body"></div></div>`;
+  view.innerHTML = `<div class="page sound insights"><div class="page-head"><h1>Sound</h1><span class="sub" id="sound-sub">Asking the rig…</span><span class="grow"></span><a class="btn small ghost" href="#/blind">Blind test ›</a></div><div id="sound-body"></div></div>`;
   pollSound();
   const t = setInterval(() => { if (!document.hidden) pollSound(); }, 2000);
   S.leave = () => { clearInterval(t); S.sound?.es?.close(); S.sound = null; };
@@ -1515,7 +1516,7 @@ async function settings() {
 
 // one listener for every click
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-faces-build],#np-faces,#np-mark,#reel-play,#reel-clear,[data-rig],[data-reel-move],[data-reel],[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
+  const t = e.target.closest("[data-programme],[data-faces-build],#np-faces,#np-mark,#reel-play,#reel-clear,[data-rig],[data-reel-move],[data-reel],[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
   if (!t) return;
   if (t.matches(".np button[data-a]")) { e.preventDefault(); await control(t.dataset.a, t.dataset.v); return; }
   if (t.dataset.rig) { rigAct(JSON.parse(t.dataset.rig)); return; }
@@ -1524,6 +1525,8 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.reel) { e.preventDefault(); e.stopPropagation(); const id = t.dataset.reel, sid = t.dataset.sid || null;
     refreshAfter(async () => { const j = await api("/api/reel", { action: "toggle", id, sid });
       toast(j.reel.some((i) => i.t === id && (i.s || null) === sid) ? "Added to your reel (Showcase › Your reel)" : "Taken out of your reel"); }); return; }
+  if (t.dataset.programme) { const id = t.dataset.programme;
+    follow("Programme", "Checking that the reel's files can be read", "programme", (job) => api("/api/programme", { id, job })); return; }
   if (t.id === "reel-play") { follow("Your reel", "Checking that its files can be read", "reel", (job) => api("/api/reel", { action: "play", job })); return; }
   if (t.id === "reel-clear") { refreshAfter(async () => { await api("/api/reel", { action: "clear" }); toast("The reel is empty"); }); return; }
   if (t.dataset.play) { e.preventDefault(); e.stopPropagation(); play(t.dataset.play, t.dataset.args ? JSON.parse(t.dataset.args) : {}); return; }
@@ -1848,6 +1851,90 @@ function roomScene(cv, R) {
   let rt; const onResize = () => { clearTimeout(rt); rt = setTimeout(draw, 120); }; window.addEventListener("resize", onResize);
   draw();
   return { set(l, s, recorded) { lv = l; scr = s; rec = recorded; draw(); }, stop() { alive = false; window.removeEventListener("resize", onResize); } };
+}
+
+// ---------------------------------------------------------------- blind tests: one scene, two settings, the order kept by Foyer
+const FLAVS = { bed: ["subtle", "balanced", "wide"], stereo: ["voice", "balanced", "wide"] };
+async function vBlind() {
+  view.innerHTML = `<div class="page blind"><div class="page-head"><h1>Blind test</h1><span class="sub">one of your scenes, two settings of the rig, and you say which you preferred</span>
+    <span class="grow"></span><a class="btn small ghost" href="#/sound">Sound ›</a></div><div id="blind-run"></div><div id="blind-setup"></div><div id="blind-past"></div></div>`;
+  let B; try { B = await api("/api/blind"); } catch (e) { $("#blind-setup").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (!$("#blind-setup")) return;
+  blindSetup(); blindShow(B.test); blindPast(B.history);
+  const t = setInterval(async () => { if (document.hidden) return; try { const j = await api("/api/blind"); blindShow(j.test); if (S.blindDone !== j.test?.id && j.test && !j.test.on && j.test.result) { S.blindDone = j.test.id; blindPast(j.history); } } catch {} }, 1000);
+  S.leave = () => clearInterval(t);
+}
+function blindSetup() {
+  const scenes = S.scenes.filter((x) => x.season == null && S.byId.get(x.tid)?.k !== "show");
+  const opt = (v, l) => `<option value="${esc(v)}">${esc(l)}</option>`;
+  const byFilm = new Map(); scenes.forEach((x) => { const f = S.byId.get(x.tid)?.t || "?"; if (!byFilm.has(f)) byFilm.set(f, []); byFilm.get(f).push(x); });
+  const sel = [...byFilm].sort((a, b) => a[0].localeCompare(b[0])).map(([f, xs]) => `<optgroup label="${esc(f)}">${xs.map((x) =>
+    opt(`${x.tid}|${x.sid}`, `${x.name} · ${fmtTime(x.pos)}${x.end ? ` to ${fmtTime(x.end)}` : ""}`)).join("")}</optgroup>`).join("");
+  $("#blind-setup").innerHTML = scenes.length ? `<div class="section"><h2>A new test</h2><div class="blind-form">
+      <label>Scene<select id="bt-scene">${sel}</select></label>
+      <label>Compare<select id="bt-kind">${opt("eq", "EQ on vs EQ off")}${opt("bed", "Bed flavour (5.1 and 7.1 films)")}${opt("stereo", "Stereo flavour (stereo sources)")}</select></label>
+      <span id="bt-flav" hidden><label>A<select id="bt-a"></select></label><label>B<select id="bt-b"></select></label></span>
+      <label>Rounds<input type="number" id="bt-rounds" min="2" max="20" value="6"></label>
+      <label>Seconds of the scene<input type="number" id="bt-len" min="5" max="300" value="45"></label>
+      <label class="check"><input type="checkbox" id="bt-match" checked> Match levels</label>
+      <button class="btn primary" id="bt-start">Start the test</button></div>
+    <p class="lanes-note">Each round plays the scene twice, once under each setting, in an order only Foyer knows; you say which you preferred. The player is closed for every switch, so theater-ctld never has to ask, and Foyer never answers its question for you. Every playing starts after the same 4-second gap, switch or not. With <b>Match levels</b>, the louder setting is turned down in mpv by the difference theater-ctld measured on this scene, from the second round on (the first can't be matched). The setting you have now is put back at the end. Nothing from the test goes into the film's score.</p></div>`
+    : `<div class="empty">Blind tests play one of your scenes. Mark one on a film's page first (✎ to give it an end).</div>`;
+  if (!scenes.length) return;
+  const flav = () => { const k = $("#bt-kind").value, on = k !== "eq"; $("#bt-flav").hidden = !on;
+    if (on) { const vs = FLAVS[k]; $("#bt-a").innerHTML = vs.map((v) => opt(v, v)).join(""); $("#bt-b").innerHTML = vs.map((v) => opt(v, v)).join(""); $("#bt-b").value = vs[2]; } };
+  $("#bt-kind").addEventListener("change", flav);
+  $("#bt-start").addEventListener("click", async () => {
+    const [id, sid] = $("#bt-scene").value.split("|"), k = $("#bt-kind").value;
+    const setting = k === "eq" ? { kind: "eq" } : { kind: "flavour", which: k, a: $("#bt-a").value, b: $("#bt-b").value };
+    try { const j = await api("/api/blind", { action: "start", id, sid, setting, rounds: +$("#bt-rounds").value, length: +$("#bt-len").value, match: $("#bt-match").checked });
+      blindShow(j.test); } catch (e) { toast(e.message, 6000); }
+  });
+}
+function blindShow(t) {
+  const el = $("#blind-run"); if (!el) return;
+  if (!t || (!t.on && !t.result)) { el.innerHTML = ""; return; }
+  const key = JSON.stringify([t.id, t.phase, t.round, t.playing, t.message]);
+  if (el.dataset.key === key) return; el.dataset.key = key;
+  $("#blind-setup").hidden = !!t.on;
+  const head = `<h2>${esc(t.film)} · ${esc(t.scene)}<span class="why">${fmtTime(t.start)} to ${fmtTime(t.end)} · ${esc(t.what)}</span></h2>`;
+  if (t.on) {
+    const pick = t.phase === "pick";
+    el.innerHTML = `<div class="section blind-on">${head}
+      <div class="blind-step"><div class="blind-round">Round ${Math.min(t.round + 1, t.rounds)} of ${t.rounds}</div><div class="blind-msg">${esc(t.message || "")}</div>
+        <div class="blind-ab"><span class="${t.playing === 1 ? "on" : ""}">1</span><span class="${t.playing === 2 ? "on" : ""}">2</span></div></div>
+      <div class="btns">${pick ? `<button class="btn primary" data-bt-pick="1">I preferred 1</button><button class="btn primary" data-bt-pick="2">I preferred 2</button>
+        <button class="btn" data-bt-pick="0">Can't tell</button><button class="btn ghost small" data-bt-again="1">Hear 1 again</button><button class="btn ghost small" data-bt-again="2">Hear 2 again</button>` : ""}
+        <span class="grow"></span><button class="btn ghost small" id="bt-stop">Stop the test</button></div></div>`;
+    $$("[data-bt-pick]").forEach((b) => b.addEventListener("click", () => blindAct({ action: "pick", choice: +b.dataset.btPick })));
+    $$("[data-bt-again]").forEach((b) => b.addEventListener("click", () => blindAct({ action: "again", n: +b.dataset.btAgain })));
+    $("#bt-stop").addEventListener("click", () => blindAct({ action: "stop" }));
+    return;
+  }
+  el.innerHTML = `<div class="section blind-on">${head}${t.phase === "failed" ? `<div class="empty small">${esc(t.message)}</div>` : ""}${blindResult(t.result)}</div>`;
+  wireCopy(el);
+}
+async function blindAct(body) { try { const j = await api("/api/blind", body); blindShow(j.test); } catch (e) { toast(e.message, 5000); } }
+function blindResult(r) {
+  if (!r) return "";
+  const rows = r.rounds.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.order[0])}</td><td>${esc(x.order[1])}</td><td>${x.pick ? `<b>${esc(x.pick)}</b>` : "can't tell"}</td><td>${x.matched ? "matched" : "—"}</td></tr>`).join("");
+  return `<div class="blind-result"><p class="blind-tally"><b>${esc(r.a)}</b> preferred ${r.a_picked} · <b>${esc(r.b)}</b> ${r.b_picked}${r.unsure ? ` · can't tell ${r.unsure}` : ""}
+      <span class="why">${r.a_picked + r.b_picked ? `a split at least this uneven comes from coin flips ${Math.round(r.p * 100)}% of the time` : "no picks"}</span></p>
+    ${rows ? `<table class="blind-table"><tr><th>Round</th><th>1 was</th><th>2 was</th><th>You preferred</th><th>Levels</th></tr>${rows}</table>` : ""}
+    ${r.level_diff_db != null ? `<p class="lanes-note">theater-ctld measured ${esc(r.a)} ${r.level_diff_db > 0 ? "+" : ""}${r.level_diff_db} dB against ${esc(r.b)} on this scene (what was sent to the speakers, not what reached the seat).</p>` : `<p class="lanes-note">No levels were read, so the playings weren't level-matched.</p>`}
+    ${r.restored === false ? `<p class="lanes-note">The setting couldn't be put back: check the Sound page.</p>` : ""}
+    <div class="blind-row"><code>${esc(r.row)}</code><button class="btn small ghost" data-copy="${esc(r.row)}">Copy row</button></div>
+    <p class="lanes-note">The row is for the SDHT status page (Claim | Evidence | Level). Saved with the date in blind.jsonl in Foyer's data folder.</p></div>`;
+}
+function blindPast(hist) {
+  const el = $("#blind-past"); if (!el) return;
+  el.innerHTML = hist?.length ? `<div class="section"><h2>Earlier tests</h2><div class="blind-past">${hist.map((r) => `<details><summary>${esc(r.at)} · ${esc(r.film)} · ${esc(r.what)}
+    <span class="why">${esc(r.a)} ${r.a_picked}, ${esc(r.b)} ${r.b_picked}${r.status !== "done" ? " (stopped early)" : ""}</span></summary>${blindResult(r)}</details>`).join("")}</div></div>` : "";
+  wireCopy(el);
+}
+function wireCopy(el) {
+  el.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast("Copied"); } catch { toast("Couldn't copy: select the row and copy it", 4000); } }));
 }
 
 // ---------------------------------------------------------------- keep fresh

@@ -603,3 +603,32 @@ a.vbar:hover .vb-l { color: var(--text); }
 .room-pick .q { color: var(--muted); font-size: 13.5px; min-width: 210px; }
 .room-pick .chip { padding: 5px 11px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line2); color: var(--text); font-size: 13px; text-decoration: none; }
 .room-pick .chip:hover { border-color: var(--gold); }
+
+/* ---- blind tests */
+.blind-form { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; }
+.blind-form label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 13px; }
+.blind-form label.check { flex-direction: row; align-items: center; padding-bottom: 9px; }
+.blind-form select, .blind-form input[type=number] { background: var(--card2); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px; }
+.blind-form select { max-width: 420px; }
+.blind-form input[type=number] { width: 90px; }
+#bt-flav { display: contents; }
+#bt-flav[hidden] { display: none; }
+.blind-on { padding: 18px 20px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--line); }
+.blind-step { display: flex; align-items: center; gap: 22px; margin: 8px 0 18px; flex-wrap: wrap; }
+.blind-round { font-size: 22px; font-weight: 700; }
+.blind-msg { color: var(--muted); flex: 1; }
+.blind-ab { display: flex; gap: 10px; }
+.blind-ab span { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; font-size: 22px; font-weight: 750; background: var(--card2); color: var(--dim); border: 1px solid var(--line2); }
+.blind-ab span.on { background: var(--gold); color: #120d04; border-color: var(--gold2); box-shadow: 0 0 24px rgba(232,182,90,.45); }
+.blind-on .btns { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.blind-on .btns .grow { flex: 1; }
+.blind-tally { font-size: 17px; margin: 6px 0 12px; }
+.blind-tally .why { display: block; color: var(--dim); font-size: 13px; margin-top: 4px; }
+.blind-table { border-collapse: collapse; font-size: 14px; margin-bottom: 10px; }
+.blind-table th, .blind-table td { padding: 5px 14px 5px 0; text-align: left; border-bottom: 1px solid var(--line); }
+.blind-table th { color: var(--dim); font-weight: 600; }
+.blind-row { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
+.blind-row code { flex: 1; font-size: 12px; color: var(--muted); background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-x: auto; white-space: nowrap; }
+.blind-past details { border-bottom: 1px solid var(--line); padding: 10px 0; }
+.blind-past summary { cursor: pointer; }
+.blind-past summary .why { color: var(--dim); font-size: 13px; margin-left: 8px; }

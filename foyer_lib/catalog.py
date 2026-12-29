@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import ask, autoscene, browse, cachelimit, faces, lanes, names, offsite, picture, playlog, probe, rank, rig, scan, score, seekpack, sources, store, tmdb, webdav
+from . import ask, autoscene, blind, browse, cachelimit, faces, lanes, names, offsite, picture, playlog, probe, rank, rig, scan, score, seekpack, sources, store, tmdb, webdav
 from .playback import Playback
 from .store import is_moment
 from .player import Player, clock
@@ -86,6 +86,8 @@ class Catalog:
         self.faces = faces.Faces(cfg, self)
         self.lane = picture.Lane(cfg, self)
         self.asker = ask.Asker(self)
+        self.blind = blind.BlindTests(self)
+        self.recorder.hold = self.blind.holds
         self.player.on_faces = self._faces_from_player
         self.player.relayed = self.playback.relayed_path
         self.dav = webdav.from_config(cfg)

@@ -11,7 +11,7 @@ import threading
 import time
 import urllib.parse
 
-from . import fingerprint, webdav
+from . import fingerprint, programme, score, webdav
 from .player import clock
 from .store import is_moment
 
@@ -163,6 +163,52 @@ class Playback:
                 "with a short gap where a sound processor switches" if turns else "") if x)
             self.launched(head.begin, note)
         return {"n": len(parts), "left_out": out, "cmd": cmd[1:], "note": note}
+
+    def programme(self, tid, job=None):
+        """The reel, then the feature from its start (after your intro, if one is set), with an interval in the feature's
+        longest quiet stretch near its middle when its score shows one. Scenes of the feature itself are left out of the
+        reel: they would give it away. The reel's playings aren't your place in any film; the feature's are."""
+        with self.job(job):
+            cat = self.cat
+            t = cat.titles[tid]
+            if t["kind"] not in ("film", "concert"):
+                raise CantPlay("A programme ends with a film or a concert")
+            self.tell(0.1, "Checking that the reel's files can be read")
+            parts, out = self.reel_parts()
+            own = [p for p in parts if p.title["id"] == tid]
+            parts = [p for p in parts if p.title["id"] != tid]
+            f = self.plan(tid, start="begin", mode="2d")
+            if f.release.get("disc"):
+                raise CantPlay("A programme plays in the main player, and this film's copy is a disc")
+            dur = f.release.get("dur") or ((t.get("meta") or {}).get("runtime") or 0) * 60
+            at, how = programme.interval_at(score.load(self.cfg["data_dir"], cat.score_key(t)), dur)
+            args = ["--force-window=yes"]
+            for p in parts:
+                args += ["--{"] + film_options(p) + [p.source, "--}"]
+            if f.intro:
+                args += [f.intro]
+            if at:
+                one = dataclasses.replace(f, begin=None, end=at)
+                two = dataclasses.replace(f, begin=at, end=None)
+                args += ["--{"] + film_options(one) + [f.source, "--}"]
+                args += ["--{"] + film_options(two) + ["--pause=yes", "--osd-playing-msg=Interval. Press Space to go on",
+                                                       "--osd-playing-msg-duration=8000", f.source, "--}"]
+            else:
+                args += ["--{"] + film_options(f) + [f.source, "--}"]
+            head = parts[0] if parts else f
+            paths = list(dict.fromkeys(p.release["path"] for p in parts))
+            self.tell(0.55, "Starting the player")
+            cmd = cat.player.launch(args, head.release["path"], {"id": head.title["id"], "sample": bool(parts), "reel": bool(parts),
+                                                                 "programme": tid}, reel=paths)
+            self._on = {"path": f.release["path"], "relayed": f.source != f.release["path"], "three": False, "sample": False}
+            name = (t.get("meta") or {}).get("title") or t.get("title")
+            note = "; ".join(x for x in (
+                f"{len(parts)} from your reel, then {name}" if parts else f"{name}, with nothing from your reel before it",
+                f"{len(own)} of the film's own scenes left out of the reel" if own else "",
+                f"{out} of the reel left out (unreadable, or 3D or a disc)" if out else "",
+                f"an interval at {clock(at)}, in a quiet stretch of {how['len']} s" if at else f"no interval: {how}") if x)
+            self.launched(parts[0].begin if parts else f.begin, note)
+        return {"n": len(parts), "interval": at, "why": None if at else how, "cmd": cmd[1:], "note": note}
 
     def reel_parts(self):
         """([a Plan per item that can play, in order], how many were left out). A scene plays to its end, or for `reel_scene`
