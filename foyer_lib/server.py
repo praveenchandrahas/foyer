@@ -17,7 +17,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import autoscene, faces, insights, lab, playback, room, sources, store, tmdb, webdav
+from . import autoscene, faces, insights, lab, playback, room, sources, store, tmdb, tour, webdav
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -194,6 +194,8 @@ def make_handler(cat):
                     if not self.local():
                         return self.send_json({"error": "the theatre's sound is shown and driven from this computer only"}, 403)
                     return self.send_json(cat.rig.status()) if p == "/api/rig" else self.levels()
+                if p == "/api/tour":
+                    return self.send_json(tour.build(cat))
                 if p == "/api/tickets":
                     try:
                         before = int(q["before"]) if q.get("before") else None
@@ -410,6 +412,8 @@ def make_handler(cat):
                     except ValueError as e:
                         return self.send_json({"ok": False, "error": str(e)}, 400)
                     return self.send_json({"ok": True, "test": v})
+                if p == "/api/tour":
+                    return self.send_json(cat.playback.tour(b.get("job")))
                 if p == "/api/programme":
                     return self.send_json(cat.playback.programme(b["id"], b.get("job")))
                 if p == "/api/lab":                     # start or stop Spatial-Lab; what it plays is driven from its own page

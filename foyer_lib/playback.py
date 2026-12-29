@@ -11,7 +11,7 @@ import threading
 import time
 import urllib.parse
 
-from . import fingerprint, programme, score, webdav
+from . import fingerprint, programme, score, tour, webdav
 from .player import clock
 from .store import is_moment
 
@@ -164,6 +164,42 @@ class Playback:
             self.launched(head.begin, note)
         return {"n": len(parts), "left_out": out, "cmd": cmd[1:], "note": note}
 
+    def tour(self, job=None):
+        """The guest tour (tour.py): its stops one after another in one run of the player, each opening with a card, and
+        a caption a moment before what it is there for. Nothing of it is taken for your place in a film."""
+        with self.job(job):
+            self.tell(0.1, "Choosing the stops from what was measured")
+            plan = tour.build(self.cat)
+            want, by = [], {}
+            for s in plan["stops"]:
+                t, r = self.cat.release(s["release"])
+                if t is None or t["id"] != s["tid"] or not r or r.get("disc") or r.get("is3d"):
+                    continue
+                want.append((t, r, s["start"], s["end"]))
+                by[(t["id"], s["start"])] = s
+            if not want:
+                raise CantPlay("There's nothing to tour yet: the stops come from Ask the library, which needs recorded showings or picture lanes")
+            self.tell(0.3, "Checking that the films can be read")
+            parts, out = self._sources(want)
+            if not parts:
+                raise CantPlay("None of the tour's films can be read right now")
+            args = ["--force-window=yes"]
+            for p in parts:
+                s = by[(p.title["id"], p.begin)]
+                args += ["--{"] + film_options(p) + [f"--osd-playing-msg={s['card']}", f"--osd-playing-msg-duration={tour.CARD_MS}", p.source, "--}"]
+            stops = [by[(p.title["id"], p.begin)] for p in parts]
+            paths = {(p.title["id"], p.begin): p.release["path"] for p in parts}
+            cues = tour.cues(stops, lambda s: paths.get((s["tid"], s["start"])))
+            head = parts[0]
+            self.tell(0.55, "Starting the player")
+            cmd = self.cat.player.launch(args, head.release["path"], {"id": head.title["id"], "sample": True, "reel": True, "tour": True},
+                                         reel=list(dict.fromkeys(p.release["path"] for p in parts)), cues=cues)
+            self._on = {"path": head.release["path"], "relayed": head.source != head.release["path"], "three": False, "sample": True}
+            secs = sum(p.end - p.begin for p in parts)
+            note = f"{len(parts)} stops, about {max(1, round(secs / 60))} minutes" + (f"; {out} left out (unreadable right now)" if out else "")
+            self.launched(head.begin, note)
+        return {"n": len(parts), "left_out": out, "secs": secs, "cmd": cmd[1:], "note": note}
+
     def programme(self, tid, job=None):
         """The reel, then the feature from its start (after your intro, if one is set), with an interval in the feature's
         longest quiet stretch near its middle when its score shows one. Scenes of the feature itself are left out of the
@@ -231,6 +267,12 @@ class Playback:
                 out += 1
                 continue
             want.append((t, r, begin, end))
+        parts, gone = self._sources(want)
+        return parts, out + gone
+
+    def _sources(self, want):
+        """([a Plan per (title, copy, begin, end) whose file can be read, as the player should open it], how many can't)."""
+        out = 0
         paths = list(dict.fromkeys(r["path"] for _, r, _, _ in want))
         if paths:                                    # each file once, all of them at the same time
             with concurrent.futures.ThreadPoolExecutor(min(8, len(paths))) as ex:

@@ -33,7 +33,8 @@ DEFAULTS = {
     "port": "8686",
     "player": "mpv-object-audio",
     "buffer": "5",                       # seconds of film to have in hand before the picture moves (also after a stall); 0 = start at once
-    "reel_scene": "180",                 # seconds a scene without an end of its own plays in a reel
+    "reel_scene": "180",
+    "tour_s": "300",                     # the guest tour: about this many seconds in all                 # seconds a scene without an end of its own plays in a reel
     # The theatre's sound: Roomtone's theater-ctld, which Foyer's Sound page shows and drives. Empty turns the page off.
     "rig_url": "http://127.0.0.1:8765",
     "scores": "yes",
