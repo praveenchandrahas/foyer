@@ -6,7 +6,8 @@
     python3 tools/demo.py --seed          # with it running: a My List, a few scenes, a random intro
 
 Film files are sparse (they take no disk space; they can't be played). Titles, people, posters, backdrops, logos, track
-lists, watch history and scenes are all made up here. Needs Pillow for the artwork.
+lists, watch history and scenes are all made up here, and so are the measurements: the picture lanes, the recorded scores,
+the room's speaker layout and the blind tests. Needs Pillow for the artwork.
 """
 import json
 import math
@@ -91,6 +92,30 @@ DEMOS = [("Northlight", "Rainfall", "4K DoVi HDR10 & Dolby Atmos TrueHD"), ("Nor
          ("Aurora Labs", "Glass Forest", "4K HDR10 & DTS-X"), ("Hollow Peak", "Choir in the Round", "FHD SDR & Auro-3D 9.1"),
          ("Hollow Peak", "Cathedral Bells", "FHD SDR & Auro-3D 13.1"), ("Aurora Labs", "Overhead Rain", "4K DoVi HDR10 & Dolby Atmos TrueHD")]
 INTROS = [("first-light-ident", "Demo Studio: First Light", 260), ("countdown-ident", "Demo Studio: Countdown", 30)]
+
+SCENES = [("Tidewater", "The beach crossing", 2710), ("Tidewater", "Spitfires over the mole", 5130),
+          ("The Glass Meridian", "The ring-gate launch", 4380), ("The Long Orbit", "Docking spin", 6640)]
+
+# Made-up measurements, so the Score, Ask the library, the room and Blind test have something to show. Nothing here was
+# measured: title -> (scored: has a recorded score, brightness, colour, ceiling, bass, a long near-black stretch at this
+# share of the film or None).
+MEASURED = {
+    "Tidewater": (True, .9, .7, .8, 1.0, None),
+    "The Glass Meridian": (True, 1.0, 1.1, 1.15, .85, .58),
+    "The Long Orbit": (True, .8, .8, 1.05, 1.1, .47),
+    "Ember Protocol": (True, 1.1, 1.0, .9, 1.15, None),
+    "Monsoon Kings": (True, 1.05, 1.25, 1.0, 1.05, None),
+    "Cinder & Ash": (True, .95, 1.15, .95, .95, .7),
+    "Paper Lanterns": (False, 1.25, 1.4, 0, 0, None),
+    "Fathom": (False, .55, .9, 0, 0, .33),
+    "Wildlight": (False, 1.1, 1.3, 0, 0, None),
+    "Saltwind": (False, 1.35, .8, 0, 0, None),
+}
+# A textbook 7.1.4 (azimuth: positive to the left; elevation), as the level stream names its channels and the room layout
+# names its speakers. Not anyone's measured room.
+SPEAKERS = [("FL", "FL", "bed", 30, 0), ("FR", "FR", "bed", -30, 0), ("FC", "C", "bed", 0, 0), ("LFE", "SUB", "sub", None, None),
+            ("BL", "BL", "bed", 145, 0), ("BR", "BR", "bed", -145, 0), ("SL", "SL", "bed", 95, 0), ("SR", "SR", "bed", -95, 0),
+            ("TFL", "TFL", "height", 45, 45), ("TFR", "TFR", "height", -45, 45), ("TBL", "TBL", "height", 135, 45), ("TBR", "TBR", "height", -135, 45)]
 
 
 # ------------------------------------------------------------------------------------------------ artwork
@@ -305,6 +330,144 @@ def sparse(path, gb, mtime):
     os.utime(path, (mtime, mtime))
 
 
+# ------------------------------------------------------------------------------------------------ made-up measurements
+def picture_lane(dur, hue, bright, colour, dark_at, seed):
+    """Rows in picture.py's form, one per 20 s preview: [r, g, b, brightness 0..1000, colourfulness, near-black %]."""
+    rnd = random.Random(seed)
+    n = math.ceil(dur / 20)
+    credits = n - rnd.randint(12, 18)
+    dark = (int(n * dark_at), int(n * dark_at) + rnd.randint(12, 20)) if dark_at else (-1, -1)
+    rows, seg, left = [], None, 0
+    for i in range(n):
+        if left <= 0:
+            left = rnd.randint(3, 16)
+            look = rnd.choices(["day", "night", "inside", "blaze", "dim"], [3, 2, 3, 1, 2])[0]
+            light = {"day": .42, "night": .13, "inside": .26, "blaze": .5, "dim": .1}[look] * bright
+            seg = (hue + rnd.choice([0, 0, 12, -18, 35, 180, 200]), min(.95, rnd.uniform(.25, .65) * colour), light)
+        left -= 1
+        h, s, light = seg
+        if i < 3 or i >= credits:                              # the studio logos, and the end credits
+            h, s, light = hue, .1, .035
+        elif dark[0] <= i < dark[1]:                           # a long night scene: the projector's weak spot
+            h, s, light = hue + 200, .3, .05
+        light = max(.02, min(.8, light * rnd.uniform(.8, 1.2)))
+        r, g, b = hsl(h + rnd.uniform(-6, 6), s, light)
+        luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+        rows.append([r, g, b, round(1000 * luma), round(s * 95 * min(1, light * 3) + rnd.uniform(0, 6)),
+                     max(0, min(100, round(110 - light * 620 + rnd.uniform(-6, 6))))])
+    return rows
+
+
+def score_rows(dur, ceiling, bass, seed, loud=()):
+    """{second: row} in score.py's form for SPEAKERS: peak and mean RMS (dBFS) per channel, as if recorded at volume 100.
+    The film's saved scenes (`loud`, in seconds) are set pieces."""
+    rnd = random.Random(seed)
+    rows, sec, loud = {}, 0, sorted(loud)
+    while sec < dur:
+        kind = rnd.choices(["quiet", "talk", "tension", "action"], [2, 5, 3, 2])[0]
+        n = rnd.randint(20, 70) if kind == "quiet" else rnd.randint(40, 240)
+        if loud and sec >= loud[0] - 40:                       # a saved scene: it hits a few seconds in
+            kind, n = "action", rnd.randint(100, 160)
+            loud.pop(0)
+        elif loud and sec + n > loud[0] - 40:
+            n = loud[0] - 40 - sec
+        lo, hi = {"quiet": (.05, .14), "talk": (.2, .34), "tension": (.3, .45), "action": (.66, .95)}[kind]
+        level, sur, top = rnd.uniform(lo, hi), rnd.uniform(.7, 1.05), rnd.uniform(.5, 1.1) * ceiling
+        if kind == "action":
+            for k in range(rnd.randint(8, 16)):                # the hush before it hits
+                rows[sec + k] = level_row(.05, 1, top, bass, rnd, talk=False)
+            sec += k + 1
+        drift = 1.0
+        for k in range(n):
+            if sec >= dur:
+                break
+            drift = max(.6, min(1.35, drift + rnd.uniform(-.07, .07)))          # a scene rises and falls ...
+            hit = rnd.uniform(.15, .35) if rnd.random() < .03 else 0             # ... with the odd slammed door
+            rows[sec] = level_row(min(.98, level * drift * rnd.uniform(.85, 1.12) + hit), sur, top, bass, rnd, talk=kind == "talk")
+            sec += 1
+    return rows
+
+
+def level_row(i, sur, top, bass, rnd, talk):
+    """One second: how loud each of SPEAKERS was, for an intensity i from 0 (silence) to 1 (the loudest scene)."""
+    def db(base, span, f=1.0):
+        return round(max(-90.0, min(-3.0, base + span * i * f + rnd.uniform(-1.5, 1.5))), 1)
+    side = 4 if talk else 0                                    # dialogue sits in the centre
+    r = [db(-56, 40) - side, db(-56, 40) - side, db(-50, 36) + (6 if talk else 0), db(-84, 62, (i ** .6) * bass),
+         db(-62, 42, sur), db(-62, 42, sur), db(-60, 42, sur), db(-60, 42, sur),
+         db(-72, 48, top), db(-72, 48, top), db(-74, 48, top), db(-74, 48, top)]
+    r = [round(max(-90.0, min(-3.0, x)), 1) for x in r]
+    return {"p": [round(min(-0.1, x + rnd.uniform(6, 14)), 1) for x in r], "r": r, "n": 20, "v": 100}
+
+
+def measurements(root, data, cache, paths, probes, now):
+    """Picture lanes and scores for the films in MEASURED, frames for Ask the library's answers, an Omniphony-style room
+    layout, and two finished blind tests: all invented, in the files and formats Foyer reads."""
+    from foyer_lib import ask, blind, scan, score
+    plan = [{"name": n, "role": role, **({"az": az} if az is not None else {})} for n, _, role, az, _ in SPEAKERS]
+    chans = [s[0] for s in SPEAKERS]
+    films = {f[0]: (i, f) for i, f in enumerate(FILMS)}
+    os.makedirs(os.path.join(data, "pictures"), exist_ok=True)
+    for title, (scored, bright, colour, ceiling, bass, dark_at) in MEASURED.items():
+        i, f = films[title]
+        hue, motif = f[6], f[7]
+        key = f"tmdb-movie-{900000 + i}"                       # what Foyer files a film's measurements under: its TMDB id
+        p = paths[title][0]
+        dur = probes[p]["dur"]
+        rid = scan.hid(p)
+        lane = {"v": 1, "title": title, "release": rid, "name": os.path.basename(os.path.dirname(p)), "path": p, "size": probes[p]["size"],
+                "made": now, "interval": 20.0, "w": 320, "h": 180, "bars": [3, 3] if "IMAX" not in p else [0, 0],
+                "rows": picture_lane(dur, hue, bright, colour, dark_at, i)}
+        with open(os.path.join(data, "pictures", score.safe(key) + ".json"), "w") as fh:
+            json.dump(lane, fh, separators=(",", ":"))
+        answers = ask.picture_answers(lane)
+        if scored:
+            rows = score_rows(dur, ceiling, bass, 100 + i, [pos for t, _, pos in SCENES if t == title])
+            hole = (int(dur * .3), int(dur * .3) + 140)       # a stretch the showing didn't reach, and the end credits
+            kept = {s: r for s, r in rows.items() if s < dur - 90 and not hole[0] <= s < hole[1]}
+            sc = score.merge(data, key, title, chans, kept, {"at": now - 86400 * (6 + i), "frames": len(kept) * 20}, plan)
+            answers.update(ask.sound_answers(sc))
+        # a frame for each answer, where Ask the library looks for one (any copy of the film may be asked for)
+        os.makedirs(os.path.join(cache, "thumb"), exist_ok=True)
+        for k, (start, end, _, _) in enumerate(answers.values()):
+            at = math.floor(start + min(30, (end - start) / 2))
+            frame = scene(480, 270, hue + 15 * k, motif, i * 100 + k)
+            for q in paths[title]:
+                frame.save(os.path.join(cache, "thumb", f"{scan.hid(q)}-{at}.jpg"), quality=85)
+
+    # the room: a made-up Omniphony config.yaml; only its render.current_layout block is read
+    lines = ["# A made-up Omniphony layout for Foyer's demo: a textbook 7.1.4, not a measured room", "render:", "  current_layout:",
+             "    name: Demo 7.1.4", "    speakers:"]
+    for _, name, role, az, el in SPEAKERS:
+        if role == "sub":
+            x, y, z = 0.0, 1.0, -0.3
+        else:
+            a, e = math.radians(az), math.radians(el)
+            x, y, z = -math.sin(a) * math.cos(e), math.cos(a) * math.cos(e), math.sin(e)
+        lines += [f"      - name: {name}", f"        x: {x:.3f}", f"        y: {y:.3f}", f"        z: {z:.3f}",
+                  f"        spatialize: {'false' if role == 'sub' else 'true'}"]
+    with open(os.path.join(root, "omniphony.yaml"), "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+    # two finished blind tests, written as Foyer writes them
+    with open(os.path.join(data, "blind.jsonl"), "w") as fh:
+        for title, scene_name, start, spec, picks, diff, days in (
+                ("The Glass Meridian", "The ring-gate launch", 4380, {"kind": "flavour", "which": "bed", "a": "balanced", "b": "wide"},
+                 ["b", "a", "b", None, "b", "b"], 0.4, 9),
+                ("Tidewater", "The beach crossing", 2710, {"kind": "eq"}, ["a", "a", "b", "a", "a", "a"], -2.3, 2)):
+            i, f = films[title]
+            _, _, _, labels = blind.setting_of(spec)
+            rnd = random.Random(days)
+            orders = [rnd.sample(["a", "b"], 2) for _ in picks]
+            louder = "b" if diff < 0 else "a"
+            t = {"id": (now - days * 86400) * 1000, "tid": scan.hid("film", names.normalise_key(title), f[1]), "film": title,
+                 "scene": scene_name, "start": start, "end": start + 45, "labels": labels, "orders": orders, "picks": picks, "match": True,
+                 "plays": [{"round": r, "side": s, "vol": round(100 * 10 ** (-abs(diff) / 60), 1) if r and s == louder else None}
+                           for r in range(len(picks)) for s in "ab"],
+                 "level": {"a": [-24.0 + diff, -24.2 + diff], "b": [-24.0, -24.2]}}
+            fh.write(json.dumps(blind.summarise(t, "done", True), separators=(",", ":")) + "\n")
+
+
 def main():
     root = os.path.abspath(os.path.expanduser(sys.argv[1] if len(sys.argv) > 1 else "~/.cache/foyer-demo"))
     lib, data, cache, intros = (os.path.join(root, x) for x in ("library", "data", "cache", "intros"))
@@ -388,6 +551,7 @@ def main():
     for p in paths[st][:2]:
         hist[p] = {"pos": 0, "dur": 3480, "watched": True, "updated": now - 3600 * 30}
     hist[paths[st][2]] = {"pos": 1210, "dur": 3480, "watched": False, "updated": now - 3600 * 5}
+    measurements(root, data, cache, paths, probes, now)
     state = {"watchlist": {}, "pins": {}, "match": {}, "history": hist, "settings": {"intro": ""}, "scenes": {}}
     with open(os.path.join(data, "state.json"), "w") as f:
         json.dump(state, f)
@@ -405,6 +569,15 @@ port = 8687
 # the track lists are made up here, so nothing is probed; and the files can't play, so Play runs `true`, which does nothing
 probe = no
 player = true
+# no sound rig, no face helper and a player socket of its own: the demo talks to nothing outside its folder
+rig_url =
+faces = no
+ipc_socket = {root}/mpv.sock
+# the room view's speakers, from a made-up Omniphony layout, in a made-up room
+room_layout = {root}/omniphony.yaml
+room_ft = 13,17,9
+seat_from_back_ft = 5
+ear_ft = 3.3
 """)
     print(f"Demo library in {root}\n  FOYER_CONFIG={root}/foyer.ini ./foyer serve     # then open http://127.0.0.1:8687/")
     return root, paths
@@ -422,8 +595,7 @@ def seed(base="http://127.0.0.1:8687"):
     by = {i["t"]: i for i in get("/api/library")["items"]}
     for t in ("Glasswing", "Monsoon Kings", "Saltwind", "Atlas of Small Things", "The Lantern Coast"):
         post("/api/watchlist", {"id": by[t]["id"]})
-    for t, name, pos in (("Tidewater", "The beach crossing", 2710), ("Tidewater", "Spitfires over the mole", 5130),
-                         ("The Glass Meridian", "The ring-gate launch", 4380), ("The Long Orbit", "Docking spin", 6640)):
+    for t, name, pos in SCENES:
         rel = get(f"/api/title/{by[t]['id']}")["releases"][0]["id"]
         post("/api/scene", {"action": "add", "id": by[t]["id"], "release": rel, "name": name, "pos": pos})
     show = by["The Lantern Coast"]["id"]

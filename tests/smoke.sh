@@ -44,6 +44,13 @@ try:
 except urllib.error.HTTPError as e:
     refused = e.code == 403
 check("a write without the X-Foyer header is refused", refused)
+lanes = get(f"/api/lanes/{by['Tidewater']['id']}")
+check("the demo's made-up picture lane and score are drawn on the film's page", bool(lanes["picture"] and lanes["sound"]))
+ask = {q["id"]: q for q in get("/api/ask")["questions"]}
+check("Ask the library answers from them", all(ask[q]["films"] for q in ("overhead", "jump", "bass", "bright", "colour", "dark")))
+room = get("/api/room")
+check("the room view reads the made-up Omniphony layout", not room["error"] and len(room["speakers"]) == 12)
+check("the made-up blind tests are listed", len(get("/api/blind")["history"]) == 2)
 import demo
 demo.seed(base)
 lib = get("/api/library")
