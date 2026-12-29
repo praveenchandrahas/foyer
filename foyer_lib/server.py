@@ -194,6 +194,12 @@ def make_handler(cat):
                     if not self.local():
                         return self.send_json({"error": "the theatre's sound is shown and driven from this computer only"}, 403)
                     return self.send_json(cat.rig.status()) if p == "/api/rig" else self.levels()
+                if p == "/api/tickets":
+                    try:
+                        before = int(q["before"]) if q.get("before") else None
+                    except ValueError:
+                        return self.send_json({"error": "before must be a time"}, 400)
+                    return self.send_json(cat.wall.page(before))
                 if p == "/api/insights":
                     with cat.lock:
                         seen = insights.build(cat)

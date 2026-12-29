@@ -330,7 +330,7 @@ async function render(keepScroll = false) {
   const y = window.scrollY;
   const pages = { home: vHome, films: vFilms, series: vSeries, showcase: vShowcase, "3d": v3D, intros: vIntros, list: vList, search: vSearch, discover: vDiscover,
                   t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes, insights: vInsights, sound: vSound,
-                  ask: vAsk, room: vRoom, blind: vBlind };
+                  ask: vAsk, room: vRoom, blind: vBlind, tickets: vTickets };
   if (S.leave) { S.leave(); S.leave = null; }          // the page being left stops what it had running
   const fn = pages[top] || vHome;
   await fn(r);
@@ -825,6 +825,8 @@ function showingHtml(sh, runtimeMin) {
   const total = (runtimeMin || 0) * 60;
   const scored = sh.scored ? `${fmtSecs(sh.scored)}${total ? ` of ${fmtLong(total)}` : ""} written down` : "nothing yet";
   f.push(["Score", sh.recording ? scored + `<br><span class="why">what each speaker was sent, second by second, from the showings so far</span>` : `${scored} · ${NOT("recording is off (scores or rig_url in foyer.ini)")}`]);
+  if (sh.records?.length) f.unshift(["New record", sh.records.map((r) => `<b class="rec-badge">${esc(r.label)}</b>${r.text ? ` ${esc(r.text)}` : ""}`).join("<br>")
+    + `<br><span class="why">beaten by this showing; all of them on the <a href="#/tickets">ticket wall</a></span>`]);
   return `<div class="section" id="showing"><h2>Last showing<span class="why">what the room was sent, read from the chain</span></h2>
     <div class="facts">${f.map(([k, v]) => `<div class="fact"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("")}</div></div>`;
 }
@@ -1969,6 +1971,68 @@ function roomScene(cv, R) {
   let rt; const onResize = () => { clearTimeout(rt); rt = setTimeout(draw, 120); }; window.addEventListener("resize", onResize);
   draw();
   return { set(l, s, recorded) { lv = l; scr = s; rec = recorded; draw(); }, stop() { alive = false; window.removeEventListener("resize", onResize); } };
+}
+
+// ---------------------------------------------------------------- the ticket wall: a stub per showing, and the room's records
+const monthOf = (at) => new Date(at * 1000).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+function recordTile(r) {
+  if (r.value == null) return `<div class="rec-tile none"><div class="k">${esc(r.label)}</div><div class="v">—</div><div class="s">nothing read yet</div></div>`;
+  const when = new Date(r.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return `<a class="rec-tile" href="#/t/${esc(r.tid)}" ${tipAttrs(r.label, r.how)}><div class="k">${esc(r.label)}</div><div class="v">${esc(r.text)}</div>
+    <div class="s">${esc(r.title || "")} · ${esc(when)}</div><div class="s">${r.was != null ? `beat ${esc(r.was_text)}` : "the first, so far unbeaten"}</div></a>`;
+}
+function ticketHtml(x, labels) {
+  const s = S.byId.get(x.id), when = new Date(x.at * 1000);
+  const date = when.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  const clock = when.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const name = x.kind === "show" && x.s != null ? `${x.title} · S${x.s} E${x.e}` : x.title;
+  const bar = x.stripes ? `<div class="tk-bar" aria-hidden="true" style="background:linear-gradient(90deg,${x.stripes.map((c, i, a) =>
+    `${c || "#111"} ${(i / a.length * 100).toFixed(2)}% ${((i + 1) / a.length * 100).toFixed(2)}%`).join(",")})"></div>`
+    : `<div class="tk-bar none" aria-hidden="true"></div>`;
+  const pk = [x.peaks.sub != null ? `sub ${x.peaks.sub.toFixed(1)}` : "", x.peaks.ceiling != null ? `ceiling ${x.peaks.ceiling.toFixed(1)}` : ""].filter(Boolean);
+  const rc = x.receipt || {};
+  const line2 = [`${fmtLong(x.secs)} played`, x.to ? `${fmtTime(x.from)} to ${fmtTime(x.to)}` : "", pk.length ? `peaks ${pk.join(" · ")} dBFS` : "",
+    typeof rc.stalls === "number" ? (rc.stalls ? `${rc.stalls} stall${rc.stalls === 1 ? "" : "s"}` : "no stalls") : ""].filter(Boolean).join(" · ");
+  const recs = x.records.map((id) => `<span class="rec-badge">${esc(labels[id] || id)}</span>`).join("");
+  const art = s ? (img(s.p, "w185") || thumb(s)) : null;
+  return `<a class="ticket${x.records.length ? " rec" : ""}" href="${s ? `#/t/${esc(x.id)}` : "#/tickets"}">
+    <div class="tk-stub"><span>Admit one</span><b>No. ${String(x.no).padStart(4, "0")}</b></div>
+    <div class="tk-main"><div class="tk-art">${s ? ph(s, s.t) : ""}${imgTag(art, x.title)}</div>
+      <div class="tk-body"><div class="tk-when">${esc(date)} · ${esc(clock)}</div><div class="tk-t">${esc(name)}${x.year ? ` <span>(${esc(x.year)})</span>` : ""}</div>
+        ${bar}<div class="tk-s">${esc(line2)}</div>${recs ? `<div class="tk-recs">${recs}</div>` : ""}</div></div></a>`;
+}
+async function vTickets() {
+  view.innerHTML = `<div class="page tickets"><div class="page-head"><h1>Ticket wall</h1><span class="sub" id="tk-sub">Reading the play log…</span></div>
+    <div id="tk-records"></div><div id="tk-wall"></div><div class="sentinel" id="tk-more"></div></div>`;
+  let W; try { W = await api("/api/tickets"); } catch (e) { $("#tk-sub").textContent = e.message; return; }
+  if (!$("#tk-wall")) return;
+  const labels = Object.fromEntries(W.records.map((r) => [r.id, r.label]));
+  $("#tk-sub").textContent = W.total ? `${W.total} showing${W.total === 1 ? "" : "s"} since ${new Date(W.since * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}` : "No showings yet";
+  $("#tk-records").innerHTML = `<div class="section rec-board"><h2>Room records<span class="why">from the receipts, in the order the showings happened · hover a record for how it's measured</span></h2>
+    <div class="rec-tiles">${W.records.map(recordTile).join("")}</div>
+    <p class="lab-note">Levels are what was sent to the speakers, after EQ and mpv's volume, as each showing's receipt read them: not what reached the seat. A showing without a receipt's levels takes no part in those records.</p></div>`;
+  if (!W.total) { $("#tk-wall").innerHTML = `<div class="empty">Every film, concert or episode you play for at least ten minutes gets a ticket here. Scenes and reels don't.</div>`; return; }
+  let month = null, last = null;
+  const add = (list) => {                    // a month that runs on from the page before goes on in a grid of its own, under no new heading
+    let html = "", open = false;
+    for (const x of list) {
+      const m = monthOf(x.at);
+      if (m !== month) { html += `${open ? "</div>" : ""}<h2 class="group-title">${esc(m)}</h2><div class="tk-grid">`; month = m; open = true; }
+      else if (!open) { html += `<div class="tk-grid">`; open = true; }
+      html += ticketHtml(x, labels); last = x.at;
+    }
+    $("#tk-wall").insertAdjacentHTML("beforeend", html + (open ? "</div>" : ""));
+  };
+  add(W.tickets);
+  let more = W.more, busy = false;
+  const io = new IntersectionObserver(async (es) => {
+    if (!es.some((e) => e.isIntersecting) || !more || busy) return;
+    busy = true;
+    try { const N = await api(`/api/tickets?before=${last}`); more = N.more; add(N.tickets); } catch { more = false; }
+    busy = false;
+  }, { rootMargin: "800px" });
+  io.observe($("#tk-more"));
+  S.leave = () => io.disconnect();
 }
 
 // ---------------------------------------------------------------- blind tests: one scene, two settings, the order kept by Foyer

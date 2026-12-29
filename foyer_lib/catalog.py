@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import ask, autoscene, blind, browse, cachelimit, faces, lab, lanes, names, offsite, picture, playlog, probe, rank, render, rig, scan, score, seekpack, sources, store, tmdb, webdav
+from . import ask, autoscene, blind, browse, cachelimit, faces, lab, lanes, names, offsite, picture, playlog, probe, rank, render, rig, scan, score, seekpack, sources, store, tickets, tmdb, webdav
 from .playback import Playback
 from .store import is_moment
 from .player import Player, clock
@@ -83,6 +83,7 @@ class Catalog:
         self.pictures = cachelimit.Limit(cfg)
         self.rig = rig.Rig(cfg)
         self.lab = lab.Lab(cfg, self.player)
+        self.wall = tickets.Wall(self)
         self.recorder = score.Recorder(cfg, self.rig, self.player)
         self.faces = faces.Faces(cfg, self)
         self.lane = picture.Lane(cfg, self)
@@ -605,7 +606,8 @@ class Catalog:
         secs = len(score.seconds(self.cfg["data_dir"], self.score_key(t)))
         if not last and not secs:
             return None
-        return {"sitting": last, "scored": secs, "recording": self.recorder.on and self.rig.on()}
+        broke = self.wall.broken_by(last["at"], tid) if last else []
+        return {"sitting": last, "scored": secs, "recording": self.recorder.on and self.rig.on(), "records": broke}
 
     def _show_siblings(self, t, r):
         folder = os.path.dirname(r["path"])
