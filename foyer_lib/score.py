@@ -195,6 +195,7 @@ class Recorder:
         self.cur = None
         self.done = {}                      # path -> (closed at, receipt)
         self._thread = None
+        self.hold = None                    # a callable: while it says so (a blind test), nothing is written
 
     def start(self):
         if self.on and not self._thread:
@@ -213,6 +214,8 @@ class Recorder:
         now, cur = self.player.now or {}, self.player.cur or {}
         info = cur.get("info") or {}
         p = now.get("path") if now.get("playing") else None
+        if self.hold and self.hold():           # playings under settings the score doesn't keep
+            p = None
         s = self.cur
         if s and s.path != p:
             self.close(s.path, keep=True)

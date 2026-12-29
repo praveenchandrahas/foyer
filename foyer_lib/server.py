@@ -215,6 +215,10 @@ def make_handler(cat):
                     return self.send_json(now)
                 if p == "/api/faces":
                     return self.send_json({"installed": cat.faces.installed(), **cat.faces.status, "top": cat.faces.top})
+                if p == "/api/blind":
+                    if not self.local():
+                        return self.send_json({"error": "blind tests switch the rig: from this computer only"}, 403)
+                    return self.send_json({"test": cat.blind.view(), "history": cat.blind.history()})
                 if p == "/api/ask":
                     return self.send_json(cat.asker.answers())
                 if p == "/api/room":
@@ -372,6 +376,26 @@ def make_handler(cat):
                         raise ValueError(a)
                     cat.assemble()
                     return self.send_json({"ok": True, "reel": cat.reel_list()})
+                if p == "/api/blind":                   # the order of a test stays here until it is over
+                    if not self.local():
+                        return self.send_json({"error": "blind tests switch the rig: from this computer only"}, 403)
+                    a = b.get("action")
+                    try:
+                        if a == "start":
+                            v = cat.blind.start(b["id"], b["sid"], b.get("setting"), b.get("rounds", 6), b.get("length"), b.get("match", True) is not False)
+                        elif a == "pick":
+                            v = cat.blind.pick(int(b["choice"]))
+                        elif a == "again":
+                            v = cat.blind.again(int(b["n"]))
+                        elif a == "stop":
+                            v = cat.blind.stop()
+                        else:
+                            raise ValueError("start, pick, again or stop")
+                    except ValueError as e:
+                        return self.send_json({"ok": False, "error": str(e)}, 400)
+                    return self.send_json({"ok": True, "test": v})
+                if p == "/api/programme":
+                    return self.send_json(cat.playback.programme(b["id"], b.get("job")))
                 if p == "/api/room/studio":            # the live view is Omniphony Studio's: Foyer only opens it
                     if not self.local():
                         return self.send_json({"error": "Omniphony Studio opens on this computer only"}, 403)
