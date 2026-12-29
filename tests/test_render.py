@@ -402,6 +402,55 @@ class Pipe(unittest.TestCase):
         starts = [c[0][c[0].index("-i") - 1] for c in self.calls[::3][1:]]
         self.assertEqual(starts, ["303", "333", "453"])                             # 3, 30 and 120 s past it, then given up
 
+    def second_copy(self, size=900_000_000):
+        path = os.path.join(self.tmp, "Film.One.2001.2160p.REMUX.mkv")
+        with open(path, "wb") as f:
+            f.truncate(1000)
+        other = dict(self.rel, id="eeeeeeeeeeee", path=path, name="Film.One.2001.2160p.REMUX.mkv", size=size,
+                     tracks=[dict(x) for x in self.rel["tracks"]])
+        self.film["releases"].append(other)
+        return other
+
+    def test_a_copy_that_cant_be_read_gives_way_to_the_next(self):
+        other = self.second_copy()
+        rows = {s: [(-6.0, -20.0)] * 5 for s in range(3)}
+        procs = [FakeProc(code=1), FakeProc(), FakeProc(),                     # the best copy: the WebDAV side answers 503
+                 FakeProc(), FakeProc(), FakeProc(astats(rows))]                # the next one
+        self.calls.clear()
+
+        def popen(cmd, **kw):
+            self.calls.append((cmd, kw))
+            return procs[len(self.calls) - 1] if len(self.calls) <= len(procs) else FakeProc()
+        self.ren.popen = popen
+        self.assertEqual(self.ren.run(), 1)
+        self.assertEqual([c[0][c[0].index("-i") + 1] for c in self.calls[::3]], [self.rel["path"], other["path"]])
+        rec = render.load(self.cfg["data_dir"], self.cat.score_key(self.film))
+        self.assertEqual(rec["release"], other["id"])
+        self.assertFalse(self.ren.stale(self.film))                             # as good as the best: not done again each round
+        self.assertEqual(self.ren.run(), 0)
+        other["tracks"] = [{"aid": 1, "desc": "DD+ 5.1", "default": True}]       # had it been a lossy copy, the best is asked again
+        self.assertTrue(self.ren.stale(self.film))
+
+    def test_when_no_copy_can_be_read_the_error_says_how_many_were_tried(self):
+        self.second_copy()
+        procs = [FakeProc(code=1), FakeProc(), FakeProc(), FakeProc(code=1), FakeProc(), FakeProc()]
+
+        def popen(cmd, **kw):
+            self.calls.append((cmd, kw))
+            return procs[len(self.calls) - 1] if len(self.calls) <= len(procs) else FakeProc()
+        self.ren.popen = popen
+        self.assertEqual(self.ren.run(), 0)
+        why = self.ren.state["skipped"][self.film["id"]]
+        self.assertIn("ffmpeg (reading the track) stopped (exit 1)", why)
+        self.assertIn("none of its other 1 copy could be read either", why)
+
+    def test_a_failing_renderer_is_not_a_reason_to_try_another_copy(self):
+        self.second_copy()
+        self.fakes(FakeProc(code=1))
+        self.assertEqual(self.ren.run(), 0)
+        self.assertIn("ffmpeg (measuring) stopped (exit 1)", self.ren.state["skipped"][self.film["id"]])
+        self.assertEqual(len(self.calls), 3)                                    # one copy, one piece
+
     def test_a_failing_program_is_named(self):
         self.fakes(FakeProc(code=1))
         self.assertEqual(self.ren.run(), 0)
