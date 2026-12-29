@@ -13,6 +13,7 @@ import urllib.parse
 
 from . import fingerprint, webdav
 from .player import clock
+from .store import is_moment
 
 BACK_S = 5                          # how far back a film goes on after it broke off
 GIVE_UP_S = 3600                    # how long a copy that failed midway is passed over
@@ -171,7 +172,11 @@ class Playback:
         want, out = [], 0
         for it in cat.reel_list():
             t, x = cat.titles[it["t"]], scenes.get((it["t"], it.get("s")))
-            if it.get("s"):
+            if is_moment(it.get("s")):
+                got = cat.release(it.get("r"))
+                r = got[1] if got[0] is t else first(t.get("releases") or [], lambda r: not r.get("disc") and not r.get("is3d"))
+                begin, end = it.get("at"), it.get("to")
+            elif it.get("s"):
                 r = cat.release(x["release"])[1] if x else None
                 begin, end = (x["pos"], x.get("end") or x["pos"] + default) if x else (None, None)
             else:

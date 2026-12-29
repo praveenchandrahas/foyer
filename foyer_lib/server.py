@@ -12,12 +12,14 @@ import json
 import mimetypes
 import os
 import re
+import shutil
+import subprocess
 import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import autoscene, faces, insights, playback, sources, store, tmdb, webdav
+from . import autoscene, faces, insights, playback, room, sources, store, tmdb, webdav
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -213,6 +215,18 @@ def make_handler(cat):
                     return self.send_json(now)
                 if p == "/api/faces":
                     return self.send_json({"installed": cat.faces.installed(), **cat.faces.status, "top": cat.faces.top})
+                if p == "/api/ask":
+                    return self.send_json(cat.asker.answers())
+                if p == "/api/room":
+                    return self.send_json(room.build(cat.cfg))
+                m = re.fullmatch(r"/api/room/([0-9a-f]{12})", p)
+                if m:
+                    try:
+                        to = q.get("to")
+                        d = cat.room_replay(m.group(1), int(float(q.get("from") or 0)), int(float(to)) if to else None)
+                    except ValueError:
+                        return self.send_json({"error": "from and to are seconds"}, 400)
+                    return self.send_json(d) if d else self.send_json({"error": "no such title"}, 404)
                 m = re.fullmatch(r"/api/lanes/([0-9a-f]{12})", p)
                 if m:
                     d = cat.lanes(m.group(1))
@@ -351,10 +365,21 @@ def make_handler(cat):
                         cat.store.reel_move(b["id"], b.get("sid"), int(b["by"]))
                     elif a in ("add", "remove", "toggle"):
                         cat.reel_set(b["id"], b.get("sid"), {"add": True, "remove": False}.get(a))
+                    elif a == "moments":                 # from Ask the library: stretches that aren't saved scenes
+                        for it in list(b["items"])[:50]:
+                            cat.reel_moment(it["id"], it["start"], it["end"], it.get("release"), it.get("name"))
                     else:
                         raise ValueError(a)
                     cat.assemble()
                     return self.send_json({"ok": True, "reel": cat.reel_list()})
+                if p == "/api/room/studio":            # the live view is Omniphony Studio's: Foyer only opens it
+                    if not self.local():
+                        return self.send_json({"error": "Omniphony Studio opens on this computer only"}, 403)
+                    exe = shutil.which("omniphony-studio")
+                    if not exe:
+                        return self.send_json({"error": "Omniphony Studio isn't installed here"}, 404)
+                    subprocess.Popen([exe], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                    return self.send_json({"ok": True})
                 if p == "/api/rig/action":
                     if not self.local():
                         return self.send_json({"error": "the theatre's sound is driven from this computer only"}, 403)

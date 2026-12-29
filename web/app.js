@@ -329,7 +329,8 @@ async function render(keepScroll = false) {
   clearInterval(S.heroTimer);
   const y = window.scrollY;
   const pages = { home: vHome, films: vFilms, series: vSeries, showcase: vShowcase, "3d": v3D, intros: vIntros, list: vList, search: vSearch, discover: vDiscover,
-                  t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes, insights: vInsights, sound: vSound };
+                  t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes, insights: vInsights, sound: vSound,
+                  ask: vAsk, room: vRoom };
   if (S.leave) { S.leave(); S.leave = null; }          // the page being left stops what it had running
   const fn = pages[top] || vHome;
   await fn(r);
@@ -583,7 +584,10 @@ function vShowcase(r) {
 }
 // ---- the reel: scenes and clips played one after another
 const reelLen = (x) => (x.end ? x.end - x.pos : S.labels.reel_s || 180);
-const reelItems = () => S.reel.map((i) => ({ i, s: S.byId.get(i.t), x: i.s ? S.scenes.find((y) => y.sid === i.s && y.tid === i.t) : null })).filter((a) => a.s && (!a.i.s || a.x));
+// a moment (from Ask the library) is a stretch of a title that isn't a saved scene: it's drawn as one
+const momentOf = (i) => ({ tid: i.t, sid: i.s, name: i.n || `${fmtTime(i.at)} to ${fmtTime(i.to)}`, pos: i.at, end: i.to, release: i.r, same: true, moment: true });
+const reelItems = () => S.reel.map((i) => ({ i, s: S.byId.get(i.t), x: !i.s ? null : i.s.startsWith("m:") ? momentOf(i) : S.scenes.find((y) => y.sid === i.s && y.tid === i.t) }))
+  .filter((a) => a.s && (!a.i.s || a.x));
 function reelHtml() {
   const items = reelItems();
   if (!items.length) return `<div class="empty">Your reel is empty. Press <b>＋ Reel</b> on a scene or a demo clip to put it in. The reel plays them one after another: each scene from its start to its end.</div>`;
@@ -955,7 +959,7 @@ async function vTitle(r) {
       <div style="margin-top:14px">${fix}</div></div>`;
   let html = `<div class="detail-hero"><div class="bg" style="background-image:url('${esc(bg)}')"></div>
     <div class="detail-body">${poster ? `<div class="detail-poster"><img src="${esc(poster)}" alt=""></div>` : ""}${info}</div></div>`;
-  if (d.lanes) html += `<div class="section" id="score"><h2>Score<span class="why" id="lanes-why">what the picture and each group of speakers did, across the film</span></h2>
+  if (d.lanes) html += `<div class="section" id="score"><h2>Score<span class="why" id="lanes-why">what the picture and each group of speakers did, across the film</span><a class="h2-link" href="#/room?id=${id}">See it in the room ›</a></h2>
     <div class="lanes" id="lanes"><div class="lanes-names" aria-hidden="true"><span class="ln-pic">Picture</span><span>Screen</span><span>Surrounds</span><span>Ceiling</span><span>Sub</span></div>
     <div class="lanes-plot"><canvas id="lanes-cv" tabindex="0" role="img" aria-label="The film's score: picture and speaker lanes. Arrow keys move along it, Enter plays from there."></canvas><div class="lanes-tip" id="lanes-tip" hidden></div></div></div>
     <p class="lanes-note" id="lanes-note"></p></div>`;
@@ -1679,6 +1683,172 @@ $("#np-bar").addEventListener("click", (e) => {
   control("seekto", ((e.clientX - r.left) / r.width) * S.now.dur);
 });
 $("#settings-btn").addEventListener("click", settings);
+
+// ---------------------------------------------------------------- Ask the library: fixed questions, answered from what was measured
+async function vAsk() {
+  view.innerHTML = `<div class="page ask"><div class="page-head"><h1>Ask the library</h1><span class="sub" id="ask-sub">Reading the films' measurements…</span>
+    <span class="grow"></span><a class="btn small ghost" href="#/room">The room ›</a></div><div id="ask-body"></div></div>`;
+  let A; try { A = await api("/api/ask"); } catch (e) { $("#ask-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (!$("#ask-body")) return;
+  S.ask = A;
+  const h = A.have;
+  $("#ask-sub").textContent = `${h.picture} of ${h.films} films have a picture lane · ${h.sound} have a recorded score`;
+  $("#ask-body").innerHTML = A.questions.map((q, n) => askSection(q, n, h)).join("") +
+    `<p class="lanes-note">Answers come only from what Foyer measured: the picture from the seekthumbs previews (their coded brightness and colour, not light on the screen), the sound from showings recorded through CamillaDSP, at the volume they were played. A film without either is left out, not guessed at. Each film is answered once per question, at its best stretch. The picture's times come from the copy that has previews, which can be a different cut from the one that plays.</p>`;
+  $$("[data-ask-reel]").forEach((b) => b.addEventListener("click", () => askReel(+b.dataset.askReel)));
+}
+function askSection(q, n, have) {
+  const none = q.needs === "sound" && !have.sound && !have.shelf_sound
+    ? "No showing has been recorded yet. The answers come as you watch, with the sound going through CamillaDSP."
+    : q.needs === "picture" && !have.picture ? "No picture lanes yet: they're made in the background from the seekthumbs previews." : "";
+  const list = (xs, shelf) => `<div class="ask-list">${xs.map((x, i) => askItem(x, i, shelf)).join("")}</div>`;
+  const reel = q.films.length ? `<button class="btn small ghost" data-ask-reel="${n}" title="Put these stretches at the end of your reel, five minutes of each at most. They don't become saved scenes">＋ Make these a reel</button>` : "";
+  return `<div class="section ask-q"><h2>${esc(q.label)}<span class="why">${esc(q.how)}</span></h2>
+    ${none ? `<div class="empty small">${none}</div>` : q.films.length ? list(q.films, false) : `<div class="empty small">No film has a stretch like this in what was measured.</div>`}
+    ${q.shelf?.length ? `<h3 class="ask-shelf">On the demo shelf</h3>${list(q.shelf, true)}` : ""}
+    <div class="btns">${reel}</div></div>`;
+}
+function askItem(x, i, shelf) {
+  const s = S.byId.get(x.tid) || { id: x.tid, t: x.title };
+  const label = `${x.title}: ${fmtTime(x.start)}`;
+  const args = esc(JSON.stringify({ release: x.release || undefined, at: x.start, label }));
+  const pic = x.release ? `/thumb/${x.release}-${Math.floor(x.start + Math.min(30, (x.end - x.start) / 2))}.jpg` : thumb(s) || img(s.b, "w780");
+  return `<div class="ask-item">
+    <div class="ask-n">${i + 1}</div>
+    <div class="ask-art" data-play="${x.tid}" data-args='${args}' title="Play from ${fmtTime(x.start)}">${imgTag(pic, x.title, img(s.b, "w780"))}<span class="play-orb">${PLAY}</span></div>
+    <div class="ask-txt"><a class="t" href="#/t/${x.tid}">${esc(x.title)}${x.year ? ` <span class="y">${x.year}</span>` : ""}</a>
+      <div class="m">${esc(x.text)}</div><div class="w">${fmtTime(x.start)} to ${fmtTime(x.end)}${shelf ? " · demo shelf" : ""}</div></div>
+    <a class="btn small ghost" href="#/room?id=${x.tid}&from=${x.start}&to=${x.end}" title="Replay it in the room view">Room</a></div>`;
+}
+const REEL_MOMENT_S = 300;                  // a reel takes this much of a long stretch, from its start
+async function askReel(n) {
+  const q = S.ask?.questions[n]; if (!q) return;
+  const items = q.films.map((x) => ({ id: x.tid, start: x.start, end: Math.min(x.end, x.start + REEL_MOMENT_S), release: x.release, name: `${q.label}: ${x.title}` }));
+  await refreshAfter(async () => { await api("/api/reel", { action: "moments", items }); toast(`${items.length} stretches added to your reel, ${REEL_MOMENT_S / 60} minutes of each at most (Showcase › Your reel)`, 4500); });
+}
+
+// ---------------------------------------------------------------- the room: the measured layout, and a film's score replayed in it
+async function vRoom(r) {
+  view.innerHTML = `<div class="page room"><div class="page-head"><h1>The room</h1><span class="sub" id="room-sub">Reading Omniphony's layout…</span>
+    <span class="grow"></span><button class="btn small ghost" id="room-studio" title="Omniphony Studio shows the live sound field">Live view: Omniphony Studio ↗</button></div>
+    <div class="room-stage"><canvas id="room-cv" role="img" aria-label="The room drawn in 3D: the screen, the seat and each speaker. Drag to turn it."></canvas>
+      <div class="room-hint">drag to turn · double-click to reset</div></div>
+    <div class="room-bar" id="room-bar" hidden><button class="btn small" id="room-go">${PLAY}Replay</button>
+      <input type="range" id="room-t" min="0" max="1" step="0.1" value="0" aria-label="Where in the stretch"><span class="room-time" id="room-time"></span>
+      <button class="btn small ghost" id="room-play-film">Play it in the theatre</button></div>
+    <p class="lanes-note" id="room-note"></p><div id="room-pick"></div></div>`;
+  let R; try { R = await api("/api/room"); } catch (e) { $("#room-sub").textContent = e.message; return; }
+  if (!$("#room-cv")) return;
+  const rm = R.room, unset = rm.unset || [];
+  $("#room-sub").textContent = R.error ? R.error : `${R.speakers.length} speakers, from Omniphony's measured layout`;
+  const notes = [`Each speaker's direction from the seat is Omniphony's measurement (${esc(R.source)}); it's drawn where that direction meets a wall or the ceiling.`,
+    unset.length ? `The room's size (${esc(rm.ft)} ft) and the seat's place in it ${unset.includes("room_ft") ? "are" : "partly are"} not measured: set ${unset.map((k) => `<code>${k}</code>`).join(", ")} in foyer.ini.` : `Room ${esc(rm.ft)} ft, from foyer.ini.`];
+  R.speakers.filter((s) => s.why || s.placed).forEach((s) => notes.push(`${esc(s.name)}: ${esc(s.why || s.placed)}.`));
+  $("#room-note").innerHTML = notes.join("<br>");
+  $("#room-studio").addEventListener("click", async () => { try { await api("/api/room/studio", {}); toast("Opening Omniphony Studio"); } catch (e) { toast(e.message, 5000); } });
+  const room = roomScene($("#room-cv"), R);
+  S.leave = () => room.stop();
+  if (r.q.id) roomReplay(room, r.q.id, +r.q.from || 0, r.q.to ? +r.q.to : null);
+  else roomPick();
+}
+// the room page with no film: offer the stretches Ask the library found
+async function roomPick() {
+  let A = S.ask; if (!A) try { A = S.ask = await api("/api/ask"); } catch { return; }
+  const el = $("#room-pick"); if (!el) return;
+  const picks = A.questions.filter((q) => q.films.length).map((q) => [q, q.films.slice(0, 3)]);
+  el.innerHTML = picks.length ? `<div class="section"><h2>Replay a stretch<span class="why">from Ask the library</span></h2>${picks.map(([q, xs]) =>
+    `<div class="room-pick"><span class="q">${esc(q.label)}</span>${xs.map((x) => `<a class="chip" href="#/room?id=${x.tid}&from=${x.start}&to=${x.end}">${esc(x.title)} · ${fmtTime(x.start)}</a>`).join("")}</div>`).join("")}</div>` : "";
+}
+async function roomReplay(room, tid, from, to) {
+  let P; try { P = await api(`/api/room/${tid}?from=${from}${to ? `&to=${to}` : ""}`); } catch (e) { toast(e.message, 5000); return; }
+  if (!$("#room-bar")) return;
+  const bar = $("#room-bar"), rng = $("#room-t"), tm = $("#room-time"), go = $("#room-go");
+  bar.hidden = false; rng.min = P.start; rng.max = P.end; rng.value = P.start;
+  const col = (P.channels || []).reduce((m, n, i) => (m[n] = i, m), {});
+  const have = Object.keys(P.rows).length;
+  $("#room-sub").textContent = `${P.title}, ${fmtTime(P.start)} to ${fmtTime(P.end)}`;
+  const line = have ? `Replaying what each speaker was sent in a recorded showing (RMS per second, after EQ and mpv's volume): ${have} of ${P.end - P.start} seconds here were recorded. This is a replay, not the live sound.`
+    : "No showing of this stretch was recorded, so the speakers stay dark. The screen follows the preview thumbnails.";
+  $("#room-note").innerHTML = line + "<br>" + $("#room-note").innerHTML;
+  const level = (sec) => {                   // speaker name -> 0..1, from -60..0 dBFS; null where the second wasn't recorded
+    const a = P.rows[String(Math.floor(sec))], out = {};
+    if (!a) return null;
+    for (const [n, i] of Object.entries(col)) { const v = a[i]; out[n] = v == null ? null : Math.max(0, Math.min(1, (v + 60) / 60)); }
+    return out;
+  };
+  const screen = (sec) => { const p = P.picture; if (!p) return null; const r = p.rows[Math.floor(sec / p.interval) - p.first]; return r ? r : null; };
+  let t = P.start, on = false, last = 0;
+  const show = () => { rng.value = t; tm.textContent = `${fmtTime(t)} / ${fmtTime(P.end)}`; room.set(level(t), screen(t), have > 0); };
+  const tick = (now) => { if (!on) return; t += Math.min(0.25, (now - (last || now)) / 1000); last = now;
+    if (t >= P.end) { t = P.end; on = false; go.innerHTML = `${PLAY}Replay`; } show(); if (on) requestAnimationFrame(tick); };
+  go.addEventListener("click", () => { on = !on; last = 0; if (on && t >= P.end) t = P.start; go.innerHTML = on ? "❚❚ Pause" : `${PLAY}Replay`; if (on) requestAnimationFrame(tick); });
+  rng.addEventListener("input", () => { t = +rng.value; show(); });
+  $("#room-play-film").addEventListener("click", () => play(tid, { at: Math.floor(t), label: `${P.title}: ${fmtTime(Math.floor(t))}` }));
+  const prev = S.leave; S.leave = () => { on = false; prev && prev(); };
+  show();
+}
+// a plain canvas drawing: x right, y toward the screen, z up, in metres; the camera turns around the room's middle
+function roomScene(cv, R) {
+  const rm = R.room, W = rm.w, D = rm.d, H = rm.h, seat = rm.seat;
+  const C = [0, D / 2, H / 2];
+  let az = -0.5, el = 0.42, lv = null, scr = null, rec = false, alive = true, drag = null;
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = (a) => { const n = Math.hypot(...a) || 1; return a.map((v) => v / n); };
+  function draw() {
+    if (!alive || !document.body.contains(cv)) return;
+    const w = cv.clientWidth, h = Math.round(Math.min(560, Math.max(320, w * 0.56))), dpr = window.devicePixelRatio || 1;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = h + "px";
+    const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    const dist = Math.max(W, D, H) * 2.4;
+    const cam = [C[0] + dist * Math.sin(az) * Math.cos(el), C[1] - dist * Math.cos(az) * Math.cos(el), C[2] + dist * Math.sin(el)];
+    const f = unit(sub(C, cam)), rt = unit(cross(f, [0, 0, 1])), up = cross(rt, f);
+    const fov = Math.min(w, h * 1.6) * 0.9;
+    const P = (p) => { const v = sub(p, cam), z = dot(v, f); return [w / 2 + fov * dot(v, rt) / z, h / 2 - fov * dot(v, up) / z, z]; };
+    const poly = (pts, fill, stroke) => { g.beginPath(); pts.map(P).forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath();
+      if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1; g.stroke(); } };
+    const x0 = -W / 2, x1 = W / 2;
+    poly([[x0, 0, 0], [x1, 0, 0], [x1, D, 0], [x0, D, 0]], "rgba(255,255,255,.035)", "rgba(255,255,255,.16)");
+    g.strokeStyle = "rgba(255,255,255,.05)";                       // a floor grid, a foot apart
+    for (let x = x0 + 0.3048; x < x1; x += 0.3048) { const a = P([x, 0, 0]), b = P([x, D, 0]); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); }
+    for (let y = 0.3048; y < D; y += 0.3048) { const a = P([x0, y, 0]), b = P([x1, y, 0]); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); }
+    poly([[x0, D, 0], [x1, D, 0], [x1, D, H], [x0, D, H]], "rgba(255,255,255,.02)", "rgba(255,255,255,.14)");
+    for (const p of [[x0, 0], [x1, 0]]) poly([[p[0], p[1], 0], [p[0], p[1], H], [p[0], D, H], [p[0], D, 0]], null, "rgba(255,255,255,.10)");
+    poly([[x0, 0, H], [x1, 0, H], [x1, D, H], [x0, D, H]], null, "rgba(255,255,255,.08)");
+    // the screen on the front wall, lit with the frame's colour when there is one
+    const sw = Math.min(W * 0.78, 2.6), sh = Math.min(sw * 9 / 16, H * 0.6), sz = Math.max(0.35, Math.min(0.9, H - sh - 0.2));
+    const sc = scr ? `rgb(${scr[0]},${scr[1]},${scr[2]})` : "rgba(205,200,190,.16)";
+    if (scr) { const m = P([0, D, sz + sh / 2]); const gl = g.createRadialGradient(m[0], m[1], 0, m[0], m[1], fov * sw / Math.max(1, m[2]));
+      gl.addColorStop(0, `rgba(${scr[0]},${scr[1]},${scr[2]},.35)`); gl.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gl; g.fillRect(0, 0, w, h); }
+    poly([[-sw / 2, D - 0.01, sz], [sw / 2, D - 0.01, sz], [sw / 2, D - 0.01, sz + sh], [-sw / 2, D - 0.01, sz + sh]], sc, "rgba(255,255,255,.35)");
+    // the seat, and a faint line to each speaker along its measured direction
+    const sp = P(seat), seatFloor = P([seat[0], seat[1], 0]);
+    g.strokeStyle = "rgba(255,255,255,.18)"; g.beginPath(); g.moveTo(seatFloor[0], seatFloor[1]); g.lineTo(sp[0], sp[1]); g.stroke();
+    const spk = R.speakers.filter((s) => s.at).map((s) => ({ s, p: P(s.at) })).sort((a, b) => b.p[2] - a.p[2]);
+    for (const { s, p } of spk) { if (!s.dir) continue; g.strokeStyle = "rgba(232,182,90,.16)"; g.setLineDash([3, 4]); g.beginPath(); g.moveTo(sp[0], sp[1]); g.lineTo(p[0], p[1]); g.stroke(); g.setLineDash([]); }
+    const sr = Math.max(3, 0.07 * fov / sp[2]);
+    g.fillStyle = "#f4f1ea"; g.beginPath(); g.arc(sp[0], sp[1], sr, 0, Math.PI * 2); g.fill();
+    g.font = "12px system-ui, sans-serif"; g.fillStyle = "#b3aea4"; g.fillText("Seat", sp[0] + sr + 5, sp[1] + 4);
+    // the speakers: each glows with what it was sent
+    for (const { s, p } of spk) {
+      const r = Math.max(4, 0.08 * fov / p[2]), v = lv ? lv[s.name] : null;
+      if (v != null && v > 0) { const gl = g.createRadialGradient(p[0], p[1], 0, p[0], p[1], r * (2 + 6 * v));
+        gl.addColorStop(0, `rgba(246,214,144,${0.25 + 0.7 * v})`); gl.addColorStop(1, "rgba(232,182,90,0)"); g.fillStyle = gl;
+        g.beginPath(); g.arc(p[0], p[1], r * (2 + 6 * v), 0, Math.PI * 2); g.fill(); }
+      g.fillStyle = v != null ? `rgba(232,182,90,${0.45 + 0.55 * v})` : rec && lv ? "#3a3630" : "#5c574e";
+      g.strokeStyle = "rgba(255,255,255,.5)"; g.beginPath(); g.arc(p[0], p[1], r, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.fillStyle = "#f4f1ea"; g.fillText(s.name, p[0] + r + 4, p[1] + 4);
+    }
+  }
+  const press = (e) => { drag = [e.clientX, e.clientY, az, el]; cv.setPointerCapture(e.pointerId); };
+  const move = (e) => { if (!drag) return; az = drag[2] + (e.clientX - drag[0]) / 220; el = Math.max(0.05, Math.min(1.45, drag[3] + (e.clientY - drag[1]) / 220)); draw(); };
+  cv.addEventListener("pointerdown", press); cv.addEventListener("pointermove", move);
+  cv.addEventListener("pointerup", () => { drag = null; }); cv.addEventListener("dblclick", () => { az = -0.5; el = 0.42; draw(); });
+  let rt; const onResize = () => { clearTimeout(rt); rt = setTimeout(draw, 120); }; window.addEventListener("resize", onResize);
+  draw();
+  return { set(l, s, recorded) { lv = l; scr = s; rec = recorded; draw(); }, stop() { alive = false; window.removeEventListener("resize", onResize); } };
+}
 
 // ---------------------------------------------------------------- keep fresh
 async function pollStatus() {

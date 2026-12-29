@@ -18,6 +18,11 @@ SAMPLE_OPEN_S = 12 * 3600       # a scene left open longer than this was cut off
 KEEP_BACKUPS = 30              # one a day
 
 
+def is_moment(sid):
+    """A reel item that is a stretch of a title (from Ask the library), not a saved scene."""
+    return isinstance(sid, str) and sid.startswith("m:")
+
+
 class Store:
     def __init__(self, cfg):
         self.path = os.path.join(cfg["data_dir"], "state.json")
@@ -295,17 +300,18 @@ class Store:
 
     # ------------------------------------------------------------ the reel: scenes and clips to play one after another
     def reel(self):
-        """[{"t": title id, "s": scene id}] in playing order; an item without "s" is a whole clip."""
+        """[{"t": title id, "s": scene id}] in playing order; an item without "s" is a whole clip, and one whose "s" starts
+        with "m:" is a moment that isn't a saved scene: {"t", "s", "at", "to", "r": the copy, "n": what it is}."""
         return list(self.s["reel"].get("items") or [])
 
-    def reel_set(self, tid, sid=None, on=None):
+    def reel_set(self, tid, sid=None, on=None, extra=None):
         """Put it in the reel (at the end) or take it out; `on` None switches. True when it is in afterwards."""
         with self.lock:
             items = self.reel()
             have = [i for i in items if i["t"] == tid and i.get("s") == sid]
             on = (not have) if on is None else on
             if on and not have:
-                items.append({"t": tid, "s": sid} if sid else {"t": tid})
+                items.append(dict({"t": tid, "s": sid}, **(extra or {})) if sid else {"t": tid})
             elif not on:
                 items = [i for i in items if i not in have]
             self.s["reel"]["items"] = items

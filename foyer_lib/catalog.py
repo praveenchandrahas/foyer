@@ -12,8 +12,9 @@ import subprocess
 import threading
 import time
 
-from . import autoscene, browse, cachelimit, faces, lanes, names, offsite, picture, playlog, probe, rank, rig, scan, score, seekpack, sources, store, tmdb, webdav
+from . import ask, autoscene, browse, cachelimit, faces, lanes, names, offsite, picture, playlog, probe, rank, rig, scan, score, seekpack, sources, store, tmdb, webdav
 from .playback import Playback
+from .store import is_moment
 from .player import Player, clock
 
 INDIAN = {"te", "hi", "ta", "ml", "kn", "bn", "mr", "pa", "gu"}
@@ -84,6 +85,7 @@ class Catalog:
         self.recorder = score.Recorder(cfg, self.rig, self.player)
         self.faces = faces.Faces(cfg, self)
         self.lane = picture.Lane(cfg, self)
+        self.asker = ask.Asker(self)
         self.player.on_faces = self._faces_from_player
         self.player.relayed = self.playback.relayed_path
         self.dav = webdav.from_config(cfg)
@@ -803,6 +805,32 @@ class Catalog:
         t = self.titles.get(tid)
         return lanes.build(self, t) if t and t["kind"] in picture.KINDS else None
 
+    def room_replay(self, tid, start=0, end=None):
+        """For the room view: a stretch of the title's score, each speaker's RMS per second, and the picture lane's colour
+        over it. Seconds no showing reached are left out; None when the title is unknown."""
+        t = self.titles.get(tid)
+        if not t:
+            return None
+        key, m = self.score_key(t), t.get("meta") or {}
+        start = max(0, int(start or 0))
+        end = int(end) if end is not None else start + 600
+        end = max(start + 1, min(end, start + 3600))
+        s = score.load(self.cfg["data_dir"], key)
+        rows = {}
+        if s:
+            for k, row in s["rows"].items():
+                if start <= int(k) < end:
+                    rows[k] = row.get("r")
+        pic = self.lane.get(key) if t["kind"] in picture.KINDS else None
+        colour = None
+        if pic:
+            iv = float(pic["interval"])
+            colour = {"interval": iv, "first": int(start // iv),
+                      "rows": [(r[:4] if r else None) for r in pic["rows"][int(start // iv):int(end // iv) + 1]]}
+        return {"tid": tid, "title": m.get("title") or t.get("title"), "start": start, "end": end,
+                "channels": (s or {}).get("channels") or [], "rows": rows, "secs": len((s or {}).get("rows") or {}),
+                "picture": colour}
+
     def _log_play(self, sitting):
         """One line in the play log for a sitting the player reports, named as the catalogue knows the file."""
         info = self.lookup_path(sitting["path"]) or {}
@@ -920,17 +948,35 @@ class Catalog:
         """The reel, without what has gone from the library since it was put in."""
         scenes = {(tid, x["sid"]) for tid, lst in self.store.s.get("scenes", {}).items() for x in lst}
         return [i for i in self.store.reel() if i["t"] in self.titles and
-                ((i["t"], i["s"]) in scenes if i.get("s") else self.titles[i["t"]]["kind"] in REEL_WHOLE)]
+                (is_moment(i.get("s")) or ((i["t"], i["s"]) in scenes if i.get("s") else self.titles[i["t"]]["kind"] in REEL_WHOLE))]
 
     def reel_set(self, tid, sid=None, on=None):
         """Raises ValueError for what can't be in a reel."""
         t = self.titles[tid]
+        if is_moment(sid):                       # it can only be taken out here: it goes in with its times, by reel_moment
+            if on:
+                raise ValueError("a moment goes in with reel_moment")
+            return self.store.reel_set(tid, sid, False)
         if sid:
             if not any(x["sid"] == sid for x in self.store.s["scenes"].get(tid, [])):
                 raise ValueError("no such scene")
         elif t["kind"] not in REEL_WHOLE:
             raise ValueError("of a film, a reel takes scenes, not the whole of it")
         return self.store.reel_set(tid, sid, on)
+
+    def reel_moment(self, tid, start, end, rid=None, name=""):
+        """Put a stretch of a title in the reel without making it a saved scene (from Ask the library). Raises ValueError."""
+        t = self.titles[tid]
+        start, end = float(start), float(end)
+        if not (0 <= start < end) or end - start > 3600:
+            raise ValueError("a moment runs from its start to a later end, an hour at most")
+        r = self.release(rid)[1] if rid else None
+        if r is not None and self.release(rid)[0] is not t:
+            raise ValueError("that copy is of another title")
+        r = r or next((x for x in t.get("releases") or [] if not x.get("disc") and not x.get("is3d")), None)
+        sid = f"m:{int(start)}-{int(end)}"
+        extra = {"at": int(start), "to": int(end), "r": r["id"] if r else None, "n": str(name or "")[:80]}
+        return self.store.reel_set(tid, sid, True, extra)
 
     # ------------------------------------------------------------ one copy, by its id
     def release(self, rid):

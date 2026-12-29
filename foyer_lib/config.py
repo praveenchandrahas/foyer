@@ -40,7 +40,11 @@ DEFAULTS = {
     "faces": "yes",                      # who's on screen when a film is paused (research only; needs tools/faces/install.sh)
     "faces_python": "",                  # the face helper's python; empty = ~/.local/share/foyer/faces/venv/bin/python
     "faces_top": "100",                  # how many top films get their cast ready in the background
-    "faces_on_pause": "yes",             # say who's on screen each time a film is paused (otherwise only when asked)                     # while a film plays, write down what each speaker was sent, second by second (needs rig_url)
+    "faces_on_pause": "yes",             # say who's on screen each time a film is paused (otherwise only when asked)
+    "room_layout": "~/.config/omniphony/config.yaml",   # the room view's speakers: Omniphony's measured layout (read only)
+    "room_ft": "",                       # the room's width, depth and height in feet; empty = 10,10,9 (not measured)
+    "seat_from_back_ft": "",             # the seat's distance from the back wall; empty = 1 (not measured)
+    "ear_ft": "",                        # ear height when seated; empty = 2
     "rig_token_from": "~/.local/state/theater/ctl-token",
     "ffprobe": "",                       # default: ffprobe on PATH; an MVC-capable build reads 3D discs better
     "backup_to": "",                     # an rclone remote folder ("gdrive:Foyer backup") that also gets the state and its daily copies
