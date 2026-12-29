@@ -54,7 +54,7 @@ DEFAULTS = {
     "prefer_original_audio": "yes",      # the disc's own mix in the film's language, over added Atmos/DTS:X remixes
     "prefer_imax": "yes",                # IMAX expanded-aspect editions over the plain ones
     "probe": "yes",                      # read each film release's tracks once (ffprobe, a few MB per file)
-    "display": "sdr",                    # when a film comes in an SDR and an HDR10 grade of the same master, prefer this one
+    "display": "sdr",                    # your own films (intros) made in an SDR and an HDR10 grade: play the one for this display
     # Your own films: folders whose videos form the Intros section (grouped by the [intros] section, else by their title tag).
     "intros": "",
     "intros_title": "Intros",            # the section's name, e.g. your own studio or project
