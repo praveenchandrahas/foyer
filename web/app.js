@@ -838,21 +838,21 @@ function inSceneHtml(d) {
 }
 
 // ---------------------------------------------------------------- the score: picture and sound lanes across the film
-const LANE = { pic: 34, snd: 30, gap: 6, axis: 18 };
-const GOLD = "#c98a2b";
+const LANE = { mix: 150, sub: 18, dark: 10, gap: 6, axis: 18 };
+const MIXC = { screen: "#e8a33d", surrounds: "#3fb8af", ceiling: "#a08cff", sub: "#f0605a", dark: "#6e84ff" };
 async function initLanes(id, d) {
   let L; try { L = await api(`/api/lanes/${id}`); } catch { $("#score")?.remove(); return; }
   const cv = $("#lanes-cv"); if (!cv) return;
   const pic = L.picture, snd = L.sound, dur = L.dur || 1;
-  const groups = ["screen", "surrounds", "ceiling", "sub"], names = ["Screen", "Surrounds", "Ceiling", "Sub"];
   const notes = [];
-  if (pic) notes.push(`Picture: relative brightness and colour of the preview thumbnails (one every ${pic.interval} s), not light measured on the screen; from ${esc(pic.name || "the best copy")}.`);
-  else notes.push("Picture: no seekthumbs thumbnails for this film yet.");
+  notes.push("The coloured bands are where the sound sat: in each stretch, how the sound sent to the screen, surround and ceiling speakers was split between them. Below, the sub's level against the rest of this film.");
+  if (pic) notes.push(`Near black: how much of the preview thumbnails (one every ${pic.interval} s) is near black, the stretches a projector shows worst; from the thumbnails' coded values, not light measured on the screen, from ${esc(pic.name || "the best copy")}.`);
+  else notes.push("Near black: no seekthumbs thumbnails for this film yet.");
   const ren = L.render || {};
-  if (snd?.source === "rendered" && snd.sampled) notes.push(`Sound: rendered from the file, not recorded, and sampled: ${snd.sampled.kept} s of every ${snd.sampled.every} s were rendered, and each is held until the next, so short moments between them are missed. Omniphony's renderer${snd.engine ? ` ${esc(snd.engine)}` : ""} worked the ${esc(snd.track || "object track")} of ${esc(snd.name || "a copy")} out for the measured layout, without playing it: the loudest speaker of each group, before room EQ, bass management (Sub is the LFE channel alone) and mpv's volume. A recorded showing takes its place once it covers half the film.`);
-  else if (snd?.source === "rendered") notes.push(`Sound: rendered from the file, not recorded. Omniphony's renderer${snd.engine ? ` ${esc(snd.engine)}` : ""} worked the ${esc(snd.track || "object track")} of ${esc(snd.name || "a copy")} out for the measured layout, without playing it: the loudest speaker of each group, before room EQ, bass management (Sub is the LFE channel alone) and mpv's volume, so it reads louder than a showing. A recorded showing takes its place once it covers half the film.`);
-  else notes.push(snd ? `Sound: the loudest speaker of each group, as sent to the amplifiers (after EQ, and after mpv's volume), from ${snd.showings} showing${snd.showings === 1 ? "" : "s"} covering ${fmtSecsLong(snd.secs)}. Gaps weren't recorded.`
-    : "Sound: no showing recorded yet. The lanes fill in as you watch, when the sound goes through CamillaDSP.");
+  if (snd?.source === "rendered" && snd.sampled) notes.push(`Sound: rendered from the file, not recorded, and sampled: ${snd.sampled.kept} s of every ${snd.sampled.every} s were rendered, and each is held until the next, so short moments between them are missed. Omniphony's renderer${snd.engine ? ` ${esc(snd.engine)}` : ""} worked the ${esc(snd.track || "object track")} of ${esc(snd.name || "a copy")} out for the measured layout, without playing it: before room EQ, bass management (Sub is the LFE channel alone) and mpv's volume. A recorded showing takes its place once it covers half the film.`);
+  else if (snd?.source === "rendered") notes.push(`Sound: rendered from the file, not recorded. Omniphony's renderer${snd.engine ? ` ${esc(snd.engine)}` : ""} worked the ${esc(snd.track || "object track")} of ${esc(snd.name || "a copy")} out for the measured layout, without playing it: before room EQ, bass management (Sub is the LFE channel alone) and mpv's volume, so it reads louder than a showing. A recorded showing takes its place once it covers half the film.`);
+  else notes.push(snd ? `Sound: as sent to the amplifiers (after EQ, and after mpv's volume), from ${snd.showings} showing${snd.showings === 1 ? "" : "s"} covering ${fmtSecsLong(snd.secs)}. Gaps weren't recorded.`
+    : "Sound: no showing recorded yet. The Score fills in as you watch, when the sound goes through CamillaDSP.");
   const renLine = () => ren.state === "busy" ? `Rendering the ${esc(ren.track || "track")} now${ren.progress != null ? ` (${Math.round(ren.progress * 100)}%)` : ""}, while nothing plays.`
     : ren.state === "queued" ? "Waiting to render: it starts when nothing is playing."
     : ren.error ? `The last render failed: ${esc(ren.error)}` : "";
@@ -870,7 +870,21 @@ async function initLanes(id, d) {
     e.target.replaceWith(document.createTextNode("Waiting to render: it starts when nothing is playing."));
   });
   const scenes = (d.scenes || []).filter((x) => x.season == null);
-  const H = LANE.pic + 4 * (LANE.snd + LANE.gap) + LANE.gap + LANE.axis;
+  const H = LANE.mix + LANE.gap + LANE.sub + LANE.gap + LANE.dark + LANE.gap + LANE.axis;
+  const ySub = LANE.mix + LANE.gap, yDark = ySub + LANE.sub + LANE.gap;
+  const mx = snd?.mix || null;
+  // the sub against its own range in this film: its quietest twentieth up to its loudest
+  const subs = mx ? mx.sub.filter((v) => v != null && v > -119).sort((a, b) => a - b) : [];
+  const subLo = subs.length ? subs[Math.floor(subs.length * 0.05)] : 0, subHi = subs.length ? subs[subs.length - 1] : 1;
+  const subRel = (v) => (v == null || v <= -119 || subHi <= subLo) ? 0 : Math.max(0, Math.min(1, (v - subLo) / (subHi - subLo)));
+  // near black per column, from the thumbnails in it
+  const darkAt = (s0, s1) => {
+    if (!pic) return null;
+    const rs = []; for (let i = Math.floor(s0 / pic.interval); i < Math.min(pic.rows.length, Math.ceil(s1 / pic.interval)); i++) if (pic.rows[i]) rs.push(pic.rows[i][5]);
+    return rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length / 100 : null;
+  };
+  const dstep = mx ? mx.step : pic ? Math.max(pic.interval, Math.ceil(dur / 240)) : 60;
+  const dark = []; for (let s0 = 0; s0 < dur; s0 += dstep) dark.push(darkAt(s0, s0 + dstep));
   let cur = null;
   const secAt = (x, w) => Math.max(0, Math.min(dur - 1, Math.round((x / w) * dur)));
   function draw() {
@@ -878,45 +892,69 @@ async function initLanes(id, d) {
     cv.width = Math.round(w * dpr); cv.height = Math.round(H * dpr); cv.style.height = H + "px";
     const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, H);
     const X = (s) => (s / dur) * w;
-    // picture: the film's own colours, one stripe per thumbnail
-    g.fillStyle = "rgba(255,255,255,.055)"; g.fillRect(0, 0, w, LANE.pic);
-    if (pic) pic.rows.forEach((r, i) => { if (!r) return; g.fillStyle = `rgb(${r[0]},${r[1]},${r[2]})`; g.fillRect(X(i * pic.interval), 0, Math.max(1, X(pic.interval) + 0.5), LANE.pic); });
-    // sound: gold areas, -60..0 dB
-    groups.forEach((k, j) => {
-      const y0 = LANE.pic + LANE.gap + j * (LANE.snd + LANE.gap);
-      g.fillStyle = "rgba(255,255,255,.055)"; g.fillRect(0, y0, w, LANE.snd);
-      if (!snd) return;
-      const a = snd.rms[k], bw = X(snd.step);
-      g.fillStyle = GOLD;
-      a.forEach((v, b) => { if (v == null) return; const h = Math.max(1, ((Math.max(-60, Math.min(0, v)) + 60) / 60) * LANE.snd); g.fillRect(X(b * snd.step), y0 + LANE.snd - h, Math.max(1, bw + 0.3), h); });
-    });
+    g.fillStyle = "rgba(255,255,255,.045)"; g.fillRect(0, 0, w, LANE.mix); g.fillRect(0, ySub, w, LANE.sub); g.fillRect(0, yDark, w, LANE.dark);
+    if (mx) {
+      // the mix: screen from the bottom, then surrounds, then ceiling, each a stretch's share; gaps stay empty
+      const runs = []; let run = [];
+      mx.share.screen.forEach((v, i) => { if (v == null) { if (run.length) runs.push(run); run = []; } else run.push(i); });
+      if (run.length) runs.push(run);
+      const yOf = (f) => LANE.mix * (1 - f);
+      runs.forEach((ix) => {
+        const xs = ix.map((i) => [X(i * mx.step), X(Math.min(dur, (i + 1) * mx.step))]);
+        [["screen", 0], ["surrounds", 1], ["ceiling", 2]].forEach(([k, n]) => {
+          const lo = ix.map((i) => ["screen", "surrounds", "ceiling"].slice(0, n).reduce((a, q) => a + mx.share[q][i], 0));
+          const hi = ix.map((i, j) => lo[j] + mx.share[k][i]);
+          // through each column's middle, squared off where a run starts and ends
+          const pts = (ys) => [[xs[0][0], ys[0]], ...ix.map((_, j) => [(xs[j][0] + xs[j][1]) / 2, ys[j]]), [xs[ix.length - 1][1], ys[ix.length - 1]]];
+          const top = pts(hi), bot = pts(lo).reverse();
+          g.beginPath();
+          top.forEach(([a, f], j) => (j ? g.lineTo(a, yOf(f)) : g.moveTo(a, yOf(f))));
+          bot.forEach(([a, f]) => g.lineTo(a, yOf(f)));
+          g.closePath(); g.fillStyle = MIXC[k]; g.globalAlpha = 0.92; g.fill(); g.globalAlpha = 1;
+        });
+      });
+      // the sub: brighter where it works harder, against the rest of this film
+      g.fillStyle = MIXC.sub;
+      mx.sub.forEach((v, i) => { if (v == null) return; g.globalAlpha = Math.max(0.05, Math.pow(subRel(v), 1.6)); g.fillRect(X(i * mx.step), ySub, Math.max(1, X(mx.step) + 0.4), LANE.sub); });
+      g.globalAlpha = 1;
+    } else if (!snd) {
+      g.fillStyle = "#77736c"; g.font = "12px system-ui, sans-serif"; g.fillText("No sound measured yet", 10, LANE.mix / 2 + 4);
+    }
+    // near black: deeper blue where more of the picture is near black
+    g.fillStyle = MIXC.dark;
+    dark.forEach((v, i) => { if (v == null || v < 0.15) return; g.globalAlpha = Math.min(1, Math.pow(v, 1.2)); g.fillRect(X(i * dstep), yDark, Math.max(1, X(dstep) + 0.4), LANE.dark); });
+    g.globalAlpha = 1;
     // scenes, and the time axis
-    g.fillStyle = "#f6d690";
-    scenes.forEach((x) => { const sx = X(x.pos); g.beginPath(); g.moveTo(sx - 4, 0); g.lineTo(sx + 4, 0); g.lineTo(sx, 6); g.fill(); });
+    scenes.forEach((x) => { const sx = X(x.pos); g.fillStyle = "rgba(244,241,234,.35)"; g.fillRect(Math.round(sx), 0, 1, LANE.mix); g.fillStyle = "#f6d690"; g.beginPath(); g.moveTo(sx - 4, 0); g.lineTo(sx + 4, 0); g.lineTo(sx, 6); g.fill(); });
     const yA = H - LANE.axis + 12; g.fillStyle = "#77736c"; g.font = "11px system-ui, sans-serif";
     const every = dur > 7200 ? 1800 : dur > 2400 ? 900 : 300;
     for (let s = 0; s < dur; s += every) { const sx = X(s); g.fillRect(sx, H - LANE.axis, 1, 4); if (sx < w - 40) g.fillText(fmtTime(s), sx + 3, yA); }
     if (cur != null) { g.fillStyle = "rgba(244,241,234,.85)"; g.fillRect(Math.round(X(cur)), 0, 1, H - LANE.axis); }
   }
+  const pct = (v) => `${Math.round(v * 100)}%`;
   function tip(sec, px) {
     const t = $("#lanes-tip"); if (sec == null) { t.hidden = true; return; }
     const lines = [`<b>${fmtTime(sec)}</b>`];
+    const m = mx ? Math.floor(sec / mx.step) : null;
+    if (mx && mx.share.screen[m] != null) {
+      lines.push(`<span style="color:${MIXC.screen}">Screen ${pct(mx.share.screen[m])}</span> · <span style="color:${MIXC.surrounds}">Surrounds ${pct(mx.share.surrounds[m])}</span> · <span style="color:${MIXC.ceiling}">Ceiling ${pct(mx.share.ceiling[m])}</span>`);
+      lines.push(`<span style="color:${MIXC.sub}">Sub</span> ${mx.sub[m] <= -119 ? "silent" : `${mx.sub[m].toFixed(1)} dB`} · all ${mx.total[m] <= -119 ? "silent" : `${mx.total[m].toFixed(1)} dB`}`);
+    } else lines.push(snd ? (snd.source === "rendered" ? "Sound: nothing rendered here" : "Sound: not recorded here") : "Sound: not measured yet");
     const r = pic && pic.rows[Math.min(pic.rows.length - 1, Math.floor(sec / pic.interval))];
-    lines.push(pic ? (r ? `Picture: brightness ${Math.round(r[3] / 10)}% · colourful ${r[4]} · ${r[5]}% near black` : "Picture: no thumbnail here") : "Picture: no thumbnails");
+    lines.push(pic ? (r ? `Picture: ${r[5]}% near black` : "Picture: no thumbnail here") : "Picture: no thumbnails");
     const b = snd ? Math.floor(sec / snd.step) : null;
-    groups.forEach((k, j) => { const v = snd?.rms[k][b], p = snd?.peak[k][b]; lines.push(`${names[j]}: ${v == null ? (snd?.source === "rendered" ? "no speakers or no level" : "not recorded") : `${v.toFixed(1)} dB (peak ${p.toFixed(1)})`}`); });
     if (snd && snd.vol[b] != null) lines.push(snd.vol[b] === 0 ? "mpv was muted here" : `mpv's volume was ${snd.vol[b]}% here`);
     const sc = scenes.find((x) => Math.abs(x.pos - sec) <= Math.max(10, dur / 300)); if (sc) lines.push(`Scene: ${esc(sc.name)}`);
     lines.push(`<span class="why">click or Enter: play from here</span>`);
     t.innerHTML = lines.join("<br>"); t.hidden = false;
-    const w = cv.clientWidth; t.style.left = Math.min(Math.max(0, px - 110), w - 230) + "px";
+    const w = cv.clientWidth; t.style.left = Math.min(Math.max(0, px - 130), w - 270) + "px";
   }
   const go = (sec) => play(id, { release: pic?.release || undefined, at: sec, label: `From ${fmtTime(sec)}` });
   cv.addEventListener("mousemove", (e) => { const r = cv.getBoundingClientRect(); cur = secAt(e.clientX - r.left, r.width); draw(); tip(cur, e.clientX - r.left); });
   cv.addEventListener("mouseleave", () => { if (document.activeElement !== cv) { cur = null; draw(); tip(null); } });
   cv.addEventListener("click", (e) => { const r = cv.getBoundingClientRect(); go(secAt(e.clientX - r.left, r.width)); });
   cv.addEventListener("keydown", (e) => {
-    const step = e.shiftKey ? 60 : (snd ? snd.step : pic ? pic.interval : 10);
+    const step = e.shiftKey ? 60 : (mx ? mx.step : pic ? pic.interval : 10);
     const k = { ArrowRight: step, ArrowLeft: -step, Home: -dur, End: dur }[e.key];
     if (k != null) { e.preventDefault(); cur = Math.max(0, Math.min(dur - 1, (cur ?? 0) + k)); draw(); tip(cur, (cur / dur) * cv.clientWidth); }
     else if (e.key === "Enter" && cur != null) { e.preventDefault(); go(cur); }
@@ -978,9 +1016,9 @@ async function vTitle(r) {
       <div style="margin-top:14px">${fix}</div></div>`;
   let html = `<div class="detail-hero"><div class="bg" style="background-image:url('${esc(bg)}')"></div>
     <div class="detail-body">${poster ? `<div class="detail-poster"><img src="${esc(poster)}" alt=""></div>` : ""}${info}</div></div>`;
-  if (d.lanes) html += `<div class="section" id="score"><h2>Score<span class="why" id="lanes-why">what the picture and each group of speakers did, across the film</span><a class="h2-link" href="#/room?id=${id}">See it in the room ›</a></h2>
-    <div class="lanes" id="lanes"><div class="lanes-names" aria-hidden="true"><span class="ln-pic">Picture</span><span>Screen</span><span>Surrounds</span><span>Ceiling</span><span>Sub</span></div>
-    <div class="lanes-plot"><canvas id="lanes-cv" tabindex="0" role="img" aria-label="The film's score: picture and speaker lanes. Arrow keys move along it, Enter plays from there."></canvas><div class="lanes-tip" id="lanes-tip" hidden></div></div></div>
+  if (d.lanes) html += `<div class="section" id="score"><h2>Score<span class="why" id="lanes-why">where the sound sat across the film, and where the picture goes dark</span><a class="h2-link" href="#/room?id=${id}">See it in the room ›</a></h2>
+    <div class="lanes" id="lanes"><div class="lanes-names" aria-hidden="true"><div class="ln-mix"><span style="color:#a08cff">Ceiling</span><span style="color:#3fb8af">Surrounds</span><span style="color:#e8a33d">Screen</span></div><span class="ln-sub" style="color:#f0605a">Sub</span><span class="ln-dark" style="color:#8ea0ff">Near black</span></div>
+    <div class="lanes-plot"><canvas id="lanes-cv" tabindex="0" role="img" aria-label="The film's score: where the sound sat, between screen, surrounds and ceiling, the sub, and how much of the picture is near black. Arrow keys move along it, Enter plays from there."></canvas><div class="lanes-tip" id="lanes-tip" hidden></div></div></div>
     <p class="lanes-note" id="lanes-note"></p></div>`;
   if (d.seasons && d.scenes?.length) html += `<div class="section" id="scenes"><h2>Scenes<span class="why">the episodes' showpiece moments — play starts right there</span></h2>
     <div class="rail-wrap"><div class="rail" style="padding-left:0">${d.scenes.map((x) => sceneCard(x, { edit: true, film: false })).join("")}</div></div>

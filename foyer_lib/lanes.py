@@ -9,6 +9,8 @@ from . import render
 
 GROUPS = ("screen", "surrounds", "ceiling", "sub")
 MAX_BINS = 1500
+MIX_BINS = 240                      # the Score's mix: about this many columns, each at least MIX_MIN_S long
+MIX_MIN_S = 10
 
 
 def group_of(name, plan=None):
@@ -61,7 +63,39 @@ def sound(s, dur=None):
         if row.get("m"):
             vol[b] = 0
     return {"step": step, "bins": bins, "rms": rms, "peak": peak, "vol": vol, "secs": len(secs),
-            "showings": len(s.get("showings") or [])}
+            "showings": len(s.get("showings") or []), "mix": mix(secs, groups, end)}
+
+
+def mix(secs, groups, end):
+    """Where the sound sat, for the Score: in columns of `step` seconds, each speaker group's share of the power sent to
+    the screen, surround and ceiling speakers (0..1), and the sub's and the whole mix's level (dB of the mean power).
+    A column no measured second reached is None throughout."""
+    step = max(MIX_MIN_S, math.ceil(end / MIX_BINS / MIX_MIN_S) * MIX_MIN_S)
+    bins = math.ceil(end / step)
+    acc = [None] * bins
+    for sec, row in secs.items():
+        b = sec // step
+        vals = row.get("r")
+        if b >= bins or not vals:
+            continue
+        a = acc[b] = acc[b] or {g: 0.0 for g in GROUPS + ("n",)}
+        a["n"] += 1
+        for i, g in enumerate(groups):
+            v = vals[i] if i < len(vals) else None
+            if v is not None and v > -119:
+                a[g] += 10 ** (v / 10)
+    share = {g: [None] * bins for g in GROUPS[:3]}
+    sub, total = [None] * bins, [None] * bins
+    for b, a in enumerate(acc):
+        if not a:
+            continue
+        around = sum(a[g] for g in GROUPS[:3])
+        for g in GROUPS[:3]:
+            share[g][b] = round(a[g] / around, 3) if around else None
+        sub[b] = round(10 * math.log10(a["sub"] / a["n"]), 1) if a["sub"] else -120.0
+        allp = around + a["sub"]
+        total[b] = round(10 * math.log10(allp / a["n"]), 1) if allp else -120.0
+    return {"step": step, "share": share, "sub": sub, "total": total}
 
 
 def build(cat, t):
