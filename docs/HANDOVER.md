@@ -121,12 +121,65 @@ and `docs/handover/castspot.zip` (the same files without git).
 6. Later, not now: make Foyer's face helper use castspot instead of its own copy (`tools/faces/`), keeping Foyer's
    behaviour and tests the same.
 
-## 8. Story shapes: wait for the author
+## 8. Story shapes: build it (decided 29 Dec)
 
-The plan "The shape of every film" is in the author's claude.ai docs, with open questions. Don't build it until they've
-answered them. One thing worth finding out now, since it decides the plan: how many of the 102 films have subtitles as
-text. Count the `.srt` files beside the films (same name, any language suffix), and the text subtitle tracks inside
-the files (`ffprobe -v error -select_streams s -show_entries stream=codec_name:stream_tags=language,title -of json
-FILE`: `subrip`, `ass` and `mov_text` are text; `hdmv_pgs_subtitle` and `dvd_subtitle` are pictures). Also count the
-films with an audio description track (Foyer's track reader already marks them `descriptive`). Report the three counts
-to the author.
+The plan is "The shape of every film" in the author's claude.ai docs; its research and reasoning are there. The author's
+decisions: **dialogue** from their own copies first (subtitle files beside the films, then text tracks inside them),
+OpenSubtitles only where there are none; **fuller story** from Wikipedia plot summaries and screenplays (no audio
+description, no thumbnail captions for now); the **reader** is a small Claude model with the author's API key;
+**spoilers**: shapes and turning points are shown on every film, watched or not (but never in the Guest tour);
+**scope**: all four parts below, one PR each, merged when CI is green.
+
+Every arc is 100 points from the first frame to the start of the end credits (`ask.credits_at` on the picture lane),
+stored as one small JSON file per film under `shapes/` in the data folder. Nothing runs while a film plays, and
+anything that reads a film over the network stops when one starts (as `copy_off` in `foyer_lib/scenesearch.py` does).
+
+**First, count.** For the 102 films: `.srt` files beside the film (same name, any language suffix), text subtitle
+tracks inside (`ffprobe -v error -select_streams s -show_entries stream=codec_name:stream_tags=language,title -of json
+FILE`: `subrip`, `ass`, `mov_text` are text; `hdmv_pgs_subtitle`, `dvd_subtitle` are pictures), and films with
+neither. Tell the author the three numbers, and record the subtitle codec in Foyer's track reader
+(`foyer_lib/probe.py`, `subs[].codec`) so Foyer knows without asking again.
+
+### Part 1: your library's average film
+Look (brightness, colourfulness) from the picture lanes, and Tension where a sound lane exists (rendered or recorded
+loudness), for every film, each made relative to its own average (z-scores), then averaged across the library with a
+spread. Drawn on Insights over Cutting's four acts (quarters: setup, complication, development, climax). Put the result
+in the README as numbers: does brightness dip through the middle half and rise in the last quarter, as Cutting found
+in about 180 films (Cognitive Research 2016, doi:10.1186/s41235-016-0029-0)?
+
+### Part 2: picture-and-sound shapes
+- **Pace:** cosine distance between neighbouring scene-search vectors. **Picture feeling:** each thumbnail's vector
+  scored against a few phrases at each end (joyful, warm / grim, frightening), a new op in the scene-search helper.
+  **Tension:** z(loudness) + z(darkness) + z(pace).
+- **Shapes:** the six of Reagan et al. 2016 (rags to riches, riches to rags, man in a hole, Icarus, Cinderella,
+  Oedipus) as templates; the Feeling arc's nearest template by dynamic time warping names it, or "no clear shape"
+  when two are close. Until Part 3, the Feeling arc is the picture feeling.
+- **Pages:** a shape glyph and the stacked arcs on each film's page (click to play from that point); a Shapes page
+  with the library grouped by shape, each group playable as a shelf; "shaped like this" (five nearest films by DTW).
+
+### Part 3: the story, read
+1. **Subtitles**, in this order, English first (prefer SDH: they also note sounds): the `.srt` beside the film; a
+   text track inside it (`ffmpeg -map 0:s:N -f srt`, overnight, stopped when a film starts; it reads the whole file);
+   OpenSubtitles' REST API by TMDB id (free account, 20 downloads a day: **ask the author for the account and API
+   key** when you reach this step; setting in `foyer.ini`). Picture-only subtitle tracks are skipped. Keep them in
+   `shapes/subs/`.
+2. **Wikipedia plot:** TMDB `external_ids` → Wikidata → the English Wikipedia article → its "Plot" section (the
+   MediaWiki API; a User-Agent naming Foyer). Kept with the film's shape file.
+3. **Screenplays:** for films that have one on IMSDb, Script Slug or Daily Script, found by title and year, and
+   accepted only when its dialogue clearly overlaps the film's subtitles (else it's another film or too far a draft).
+   For the author's own use: kept on this computer only, never in the `backup_to` copy, never in the repo or tests.
+4. **The reader:** a small Claude model through the Anthropic API, **asking the author for the key** (a file path
+   setting, like `tmdb_key_from`). Input: the 100 slices with each slice's subtitle lines (SDH cues kept), the plot
+   summary, and the screenplay's scenes placed on the slices by dialogue matching. Output (JSON, validated): a score
+   per slice from -1 to +1 for how things stand for the main character, and the five turning points of Papalampidi
+   et al. 2019 (opportunity, change of plans, point of no return, major setback, climax) as slice numbers with a
+   line each. Cached per film; re-read only when its inputs change. Log tokens used, and show the total on Settings.
+   This becomes the Feeling arc where it exists, and the turning points show as markers on the film's arcs.
+5. Measure and write in the README: how often the story shape and the picture-only shape agree, and a few films the
+   author knows well, checked by them.
+
+### Part 4: evenings and the projector
+- "An evening by shape" as a programme choice; on Insights, the shapes picked by night of the week.
+- In mpv, a key (`script-message foyer-shape`, bound in the author's input.conf) that draws the film's arc as an OSD
+  overlay on the picture, with a marker for now and the turning points, for about 8 seconds. It must show on the
+  projector, in mpv's own picture.
