@@ -10,6 +10,9 @@ per line on stdin and stdout:
   {"op": "person", "pid": 123, "photos": [paths]}     -> {"ok": true, "faces": n}   (writes people/123.npy)
   {"op": "frame", "image": path, "people": [pids]}    -> {"ok": true, "w", "h", "secs",
                                                           "faces": [{"box", "det", "best": [[pid, score], ...]}]}
+  {"op": "frames", "images": [paths], "people": [pids], "min_h": 24}
+                                                      -> {"ok": true, "secs", "frames": [{"faces": [...]} or null per image]}
+                                                         (small pictures, such as seek thumbnails: faces from min_h pixels)
 
 A person's vectors are one per portrait: the largest face in each. A face in a frame is scored against each person as
 the highest cosine similarity to any of their portraits. Deciding what is a name is Foyer's job, not this one's."""
@@ -57,32 +60,52 @@ def person(req):
     return {"ok": True, "faces": len(vecs)}
 
 
-def frame(req):
-    img = cv2.imread(req["image"])
-    if img is None:
-        return {"ok": False, "error": "the frame couldn't be read"}
+def gallery(people):
     gal = {}
-    for pid in req.get("people") or []:
+    for pid in people or []:
         try:
             g = np.load(os.path.join(DIR, "people", f"{int(pid)}.npy"))
         except (OSError, ValueError):
             continue
         if len(g):
             gal[int(pid)] = g
-    t0 = time.time()
+    return gal
+
+
+def faces_in(img, gal, min_h=MIN_H):
     faces = []
     for f in app().get(img):
         h = f.bbox[3] - f.bbox[1]
-        if f.det_score < MIN_DET or h < MIN_H:
+        if f.det_score < MIN_DET or h < min_h:
             continue
         sc = sorted(((float(np.max(g @ f.normed_embedding)), pid) for pid, g in gal.items()), reverse=True)[:3]
         faces.append({"box": [int(x) for x in f.bbox], "det": round(float(f.det_score), 2), "best": [[pid, round(s, 3)] for s, pid in sc]})
     faces.sort(key=lambda x: x["box"][0])
+    return faces
+
+
+def frame(req):
+    img = cv2.imread(req["image"])
+    if img is None:
+        return {"ok": False, "error": "the frame couldn't be read"}
+    gal = gallery(req.get("people"))
+    t0 = time.time()
+    faces = faces_in(img, gal)
     return {"ok": True, "w": img.shape[1], "h": img.shape[0], "secs": round(time.time() - t0, 2), "faces": faces}
 
 
+def frames(req):
+    gal = gallery(req.get("people"))
+    min_h = max(12, int(req.get("min_h") or MIN_H))
+    t0, out = time.time(), []
+    for p in req.get("images") or []:
+        img = cv2.imread(p)
+        out.append(None if img is None else {"faces": faces_in(img, gal, min_h)})
+    return {"ok": True, "secs": round(time.time() - t0, 2), "frames": out}
+
+
 def main():
-    ops = {"hello": lambda r: (app(), {"ok": True, "model": "buffalo_l"})[1], "person": person, "frame": frame}
+    ops = {"hello": lambda r: (app(), {"ok": True, "model": "buffalo_l"})[1], "person": person, "frame": frame, "frames": frames}
     while True:
         ready, _, _ = select.select([sys.stdin], [], [], IDLE_S)
         if not ready:

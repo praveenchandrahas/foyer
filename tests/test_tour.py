@@ -175,6 +175,20 @@ class Playing(unittest.TestCase):
         self.assertEqual(cues, {p1: [{"at": 1017, "text": "Listen above you", "ms": tour.CUE_MS}]})
         self.assertEqual((out["n"], out["secs"]), (2, 100))
 
+    def test_an_actors_reel_plays_with_a_card_per_scene(self):
+        r1, r3 = self.one["releases"][0], self.three["releases"][0]
+        reel = [{"tid": self.three["id"], "title": "Film Three", "year": 2003, "release": r3["id"], "start": 95, "end": 160},
+                {"tid": self.one["id"], "title": "Film One", "year": None, "release": r1["id"], "start": 595, "end": 620}]
+        self.cat.follow = mock.Mock(**{"result.return_value": {"name": "Ann Lead", "reel": reel}})
+        out = self.cat.playback.follow(10)
+        args, first, info, files, cues = self.launched[0]
+        self.assertEqual((first, info["follow"], cues, out["n"]), (r3["path"], True, None, 2))
+        self.assertIn("--osd-playing-msg=Ann Lead  ·  Film Three (2003)", args)
+        self.assertIn("--osd-playing-msg=Ann Lead  ·  Film One", args)
+        self.cat.follow = mock.Mock(**{"result.return_value": {"name": "Ann Lead", "reel": []}})
+        with self.assertRaisesRegex(CantPlay, "Nothing found for Ann Lead"):
+            self.cat.playback.follow(10)
+
     def test_nothing_to_tour_says_why(self):
         with self.plan([]), self.assertRaisesRegex(CantPlay, "nothing to tour"):
             self.cat.playback.tour()

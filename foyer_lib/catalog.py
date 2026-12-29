@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import ask, autoscene, blind, booth, browse, cachelimit, faces, lab, lanes, names, offsite, picture, playlog, probe, rank, render, rig, scan, score, seekpack, sources, store, tickets, tmdb, webdav, where
+from . import ask, autoscene, blind, booth, browse, cachelimit, faces, follow, lab, lanes, names, offsite, picture, playlog, probe, rank, render, rig, scan, score, seekpack, sources, store, tickets, tmdb, webdav, where
 from .playback import Playback
 from .store import is_moment
 from .player import Player, clock
@@ -86,6 +86,7 @@ class Catalog:
         self.wall = tickets.Wall(self)
         self.booth = booth.Booth(self)
         self.game = where.Game(self)
+        self.follow = follow.Follow(self)
         self.recorder = score.Recorder(cfg, self.rig, self.player)
         self.faces = faces.Faces(cfg, self)
         self.lane = picture.Lane(cfg, self)
