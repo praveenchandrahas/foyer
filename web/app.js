@@ -330,7 +330,7 @@ async function render(keepScroll = false) {
   const y = window.scrollY;
   const pages = { home: vHome, films: vFilms, series: vSeries, showcase: vShowcase, "3d": v3D, intros: vIntros, list: vList, search: vSearch, discover: vDiscover,
                   t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes, insights: vInsights, sound: vSound,
-                  ask: vAsk, room: vRoom, blind: vBlind, tickets: vTickets, tour: vTour, booth: vBooth };
+                  ask: vAsk, room: vRoom, blind: vBlind, tickets: vTickets, tour: vTour, booth: vBooth, where: vWhere };
   if (S.leave) { S.leave(); S.leave = null; }          // the page being left stops what it had running
   const fn = pages[top] || vHome;
   await fn(r);
@@ -1852,7 +1852,7 @@ async function roomLab(said) {
     const facts = [L.backend === "null" ? "silent (its null backend)" : L.route ? `route: ${esc(L.route)}` : "", L.muted ? "muted" : "making sound",
       L.ceiling_db != null ? `level ceiling ${esc(L.ceiling_db)} dBFS` : ""].filter(Boolean).join(" · ");
     say = `Running${facts ? `: ${facts}` : ""}. It makes sound only from its own page, which holds its mute and its panic button.`;
-    btn = `<a class="btn small" href="${esc(L.page)}" target="_blank" rel="noopener">Open Spatial-Lab ↗</a>` +
+    btn = `<a class="btn small" href="${esc(L.page)}" target="_blank" rel="noopener">Open Spatial-Lab ↗</a><a class="btn small" href="#/where">Where was that? ›</a>` +
       (L.ours ? `<button class="btn small ghost" id="lab-stop">Stop it</button>` : `<span class="q">Started outside Foyer, so it's stopped there.</span>`);
   } else if (L.starting) {
     say = "Starting…"; btn = `<button class="btn small ghost" id="lab-stop">Stop it</button>`;
@@ -1915,7 +1915,7 @@ async function roomReplay(room, tid, from, to) {
 function roomScene(cv, R) {
   const rm = R.room, W = rm.w, D = rm.d, H = rm.h, seat = rm.seat;
   const C = [0, D / 2, H / 2];
-  let az = -0.5, el = 0.42, lv = null, scr = null, rec = false, alive = true, drag = null;
+  let az = -0.5, el = 0.42, lv = null, scr = null, rec = false, alive = true, drag = null, marks = [];
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -1964,14 +1964,148 @@ function roomScene(cv, R) {
       g.strokeStyle = "rgba(255,255,255,.5)"; g.beginPath(); g.arc(p[0], p[1], r, 0, Math.PI * 2); g.fill(); g.stroke();
       g.fillStyle = "#f4f1ea"; g.fillText(s.name, p[0] + r + 4, p[1] + 4);
     }
+    for (const m of marks) {                        // directions asked for: a line from the seat to where it meets the room
+      const at = wallAt(m.dir); if (!at) continue;
+      const p = P(at), r = Math.max(5, 0.1 * fov / p[2]);
+      g.strokeStyle = m.colour; g.lineWidth = 2; g.setLineDash(m.dash ? [5, 5] : []); g.beginPath(); g.moveTo(sp[0], sp[1]); g.lineTo(p[0], p[1]); g.stroke(); g.setLineDash([]);
+      g.fillStyle = m.colour; g.beginPath(); g.arc(p[0], p[1], r, 0, Math.PI * 2); g.fill();
+      g.font = "600 12px system-ui, sans-serif"; g.fillText(m.label, p[0] + r + 5, p[1] - 6); g.font = "12px system-ui, sans-serif";
+    }
   }
+  // a direction from the seat (x right, y toward the screen, z up) -> where it meets a wall, the floor or the ceiling
+  const wallAt = (d) => { let best = null; const lo = [-W / 2, 0, 0], hi = [W / 2, D, H];
+    for (let i = 0; i < 3; i++) { if (Math.abs(d[i]) < 1e-9) continue;
+      const t = ((d[i] > 0 ? hi[i] : lo[i]) - seat[i]) / d[i]; if (t > 0 && (best == null || t < best)) best = t; }
+    return best == null ? null : seat.map((v, i) => v + best * d[i]); };
   const press = (e) => { drag = [e.clientX, e.clientY, az, el]; cv.setPointerCapture(e.pointerId); };
   const move = (e) => { if (!drag) return; az = drag[2] + (e.clientX - drag[0]) / 220; el = Math.max(0.05, Math.min(1.45, drag[3] + (e.clientY - drag[1]) / 220)); draw(); };
   cv.addEventListener("pointerdown", press); cv.addEventListener("pointermove", move);
   cv.addEventListener("pointerup", () => { drag = null; }); cv.addEventListener("dblclick", () => { az = -0.5; el = 0.42; draw(); });
   let rt; const onResize = () => { clearTimeout(rt); rt = setTimeout(draw, 120); }; window.addEventListener("resize", onResize);
   draw();
-  return { set(l, s, recorded) { lv = l; scr = s; rec = recorded; draw(); }, stop() { alive = false; window.removeEventListener("resize", onResize); } };
+  return { set(l, s, recorded) { lv = l; scr = s; rec = recorded; draw(); }, mark(m) { marks = m || []; draw(); },
+    stop() { alive = false; window.removeEventListener("resize", onResize); } };
+}
+
+// ---------------------------------------------------------------- where was that: a listening game through Spatial-Lab
+// directions: azimuth positive to the left, elevation up, in degrees; x right, y toward the screen, z up
+const dirOf = (az, el) => { const a = az * Math.PI / 180, e = el * Math.PI / 180; return [-Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)]; };
+function sayWhere(az, el) {
+  const s = Math.abs(az) <= 22 ? "in front" : Math.abs(az) >= 158 ? "behind" : `${Math.abs(az) < 68 ? "front " : Math.abs(az) > 112 ? "back " : ""}${az > 0 ? "left" : "right"}`;
+  return `${s}${el >= 70 ? ", overhead" : el >= 40 ? ", high up" : el >= 15 ? ", a little up" : ", at ear level"}`;
+}
+const WHERE_SECTORS = { front: [-30, 30], "front left": [30, 75], left: [75, 120], "back left": [120, 165], back: [165, 195], "back right": [-165, -120], right: [-120, -75], "front right": [-75, -30] };
+// the dome, seen from above: the middle is straight up, the rim is ear level, the screen is at the top
+function drawDome(cv, D) {
+  const w = cv.clientWidth, h = Math.min(w, 460), dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = h + "px";
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 34;
+  D.geo = { cx, cy, R };
+  const XY = (az, el) => { const d = R * (1 - el / 90), a = az * Math.PI / 180; return [cx - Math.sin(a) * d, cy - Math.cos(a) * d]; };
+  if (D.map) for (const c of D.map.cells) {                     // the map: each sector's mean miss, darker for further off
+    const [a0, a1] = WHERE_SECTORS[c.sector] || [0, 0], f = Math.min(1, c.mean / 60);
+    const r0 = c.high ? 0 : R * (1 - 40 / 90), r1 = c.high ? R * (1 - 40 / 90) : R;
+    g.fillStyle = `rgba(${Math.round(240 - 120 * f)},${Math.round(200 - 130 * f)},${Math.round(120 - 80 * f)},${0.18 + 0.5 * f})`;
+    g.beginPath(); const s0 = -Math.PI / 2 - a1 * Math.PI / 180, s1 = -Math.PI / 2 - a0 * Math.PI / 180;
+    g.arc(cx, cy, r1, s0, s1); g.arc(cx, cy, r0, s1, s0, true); g.closePath(); g.fill();
+  }
+  g.strokeStyle = "rgba(255,255,255,.16)"; g.lineWidth = 1;
+  for (const e of [0, 30, 60]) { g.beginPath(); g.arc(cx, cy, R * (1 - e / 90), 0, Math.PI * 2); g.stroke(); }
+  for (let a = 0; a < 360; a += 45) { const [x, y] = XY(a, 0); g.beginPath(); g.moveTo(cx, cy); g.lineTo(x, y); g.stroke(); }
+  g.font = "12px system-ui, sans-serif"; g.fillStyle = "#b3aea4"; g.textAlign = "center";
+  g.fillText("Screen", cx, cy - R - 18); g.fillText("Behind you", cx, cy + R + 20); g.textAlign = "right"; g.fillText("Left", cx - R - 6, cy + 4);
+  g.textAlign = "left"; g.fillText("Right", cx + R + 6, cy + 4); g.textAlign = "center";
+  g.fillStyle = "#77736c"; g.fillText("30°", cx + 4, cy - R * (1 - 30 / 90) + 13); g.fillText("60°", cx + 4, cy - R * (1 - 60 / 90) + 13); g.fillText("up", cx, cy + 14);
+  for (const s of D.speakers || []) { if (s.az == null) continue; const [x, y] = XY(s.az, Math.max(0, s.el || 0));
+    g.fillStyle = "rgba(232,182,90,.55)"; g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.fill(); g.fillStyle = "#8a8378"; g.fillText(s.name, x, y - 8); }
+  for (const r of D.shown || []) {
+    const t = XY(r.az, r.el), q = XY(r.gaz, r.gel), now = r === D.last;
+    g.strokeStyle = now ? "rgba(246,214,144,.8)" : "rgba(246,214,144,.22)"; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(...t); g.lineTo(...q); g.stroke(); g.setLineDash([]);
+    g.fillStyle = now ? "#f6d690" : "rgba(246,214,144,.35)"; g.beginPath(); g.arc(t[0], t[1], now ? 8 : 4, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = now ? "#fff" : "rgba(255,255,255,.35)"; g.lineWidth = 2; g.beginPath(); g.arc(q[0], q[1], now ? 7 : 3.5, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1;
+  }
+  if (D.hover && D.state === "listening") { const [x, y] = XY(D.hover.az, D.hover.el); g.strokeStyle = "#fff"; g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.stroke(); }
+}
+function domeAt(D, e) {
+  const b = e.target.getBoundingClientRect(), { cx, cy, R } = D.geo, dx = e.clientX - b.left - cx, dy = e.clientY - b.top - cy;
+  const d = Math.min(1, Math.hypot(dx, dy) / R);
+  return { az: Math.round(Math.atan2(-dx, -dy) * 180 / Math.PI), el: Math.round(90 * (1 - d)) };
+}
+async function vWhere() {
+  view.innerHTML = `<div class="page where"><div class="page-head"><h1>Where was that?</h1><span class="sub" id="wh-sub">Asking Spatial-Lab…</span>
+    <span class="grow"></span><a class="btn small ghost" href="#/room">The room ›</a></div>
+    <div class="wh-grid"><div class="wh-play"><div class="wh-say" id="wh-say" aria-live="polite"></div><canvas id="wh-dome" aria-label="A dome seen from above: the middle is straight up, the rim is ear level, the screen at the top. Click where you heard the sound."></canvas>
+      <div class="wh-btns" id="wh-btns"></div></div>
+      <div class="wh-side"><div class="wh-room"><canvas id="wh-room" aria-label="The room, with where the sound was and where you said"></canvas></div><div id="wh-sum"></div></div></div>
+    <div id="wh-past"></div></div>`;
+  let R; try { R = await api("/api/room"); } catch { R = null; }
+  if (!$("#wh-dome")) return;
+  const room = R && !R.error ? roomScene($("#wh-room"), R) : null;
+  const D = { speakers: (R?.speakers || []).filter((s) => s.az != null), shown: [], state: "idle", map: null };
+  const dome = $("#wh-dome");
+  let busy = false, lastKey = "";
+  const act = async (body) => { if (busy) return; busy = true;
+    try { const j = await api("/api/where", body); if (j.error) toast(j.error, 5000); } catch (e) { toast(e.message, 6000); } busy = false; poll(); };
+  async function poll() {
+    let W; try { W = await api("/api/where"); } catch (e) { $("#wh-sub").textContent = e.message; return; }
+    if (!$("#wh-dome")) return;
+    const L = W.lab_status || {};
+    D.state = W.state; D.shown = W.shown || []; D.last = W.state === "shown" ? D.shown[D.shown.length - 1] : null; D.map = ["idle", "over"].includes(W.state) && W.map?.n ? W.map : null;
+    $("#wh-sub").textContent = !L.on ? "Spatial-Lab isn't set up (lab_url in foyer.ini)" : !L.running ? "Spatial-Lab isn't running"
+      : W.state === "idle" || W.state === "over" ? `Spatial-Lab is running${L.backend === "null" ? " silently (its null backend)" : L.route ? ` (route: ${L.route})` : ""}, muted until a game starts`
+      : `Round ${W.round} of ${W.rounds}`;
+    const key = JSON.stringify([W.state, W.round, D.shown.length, L.running, L.playing, W.map?.n]);
+    drawDome(dome, D);
+    if (room) room.mark(D.last ? [{ dir: dirOf(D.last.az, D.last.el), colour: "#f6d690", label: "the sound" },
+      { dir: dirOf(D.last.gaz, D.last.gel), colour: "#ffffff", label: "you", dash: true }] : []);
+    if (key === lastKey) return;
+    lastKey = key;
+    const say = $("#wh-say"), btns = $("#wh-btns");
+    if (W.state === "starting" || W.state === "playing") { say.innerHTML = `<b class="wh-listen">Listen…</b>`; btns.innerHTML = `<button class="btn small ghost" id="wh-stop">Stop (Esc)</button>`; }
+    else if (W.state === "listening") { say.innerHTML = `<b>Where was that?</b> Click on the dome.`;
+      btns.innerHTML = `${W.replays_left ? `<button class="btn small" id="wh-again">Play it again (R) · ${W.replays_left} left</button>` : ""}<button class="btn small ghost" id="wh-stop">Stop (Esc)</button>`; }
+    else if (W.state === "shown") { const r = D.last;
+      say.innerHTML = `<b>${r.err <= 15 ? "Spot on" : r.err <= 35 ? "Close" : "Off"}: ${r.err}°</b> The sound was ${esc(sayWhere(r.az, r.el))}; you said ${esc(sayWhere(r.gaz, r.gel))}.${r.flip ? " That's a front-back mix-up: the commonest miss there is." : ""}`;
+      btns.innerHTML = `<button class="btn primary" id="wh-next">${W.round >= W.rounds ? "See how you did" : "Next sound"} (Enter)</button><button class="btn small ghost" id="wh-stop">Stop (Esc)</button>`; }
+    else {
+      const go = L.running && !L.playing;
+      say.innerHTML = W.state === "over" && W.summary ? `<b>${W.summary.n} sound${W.summary.n === 1 ? "" : "s"}: ${W.summary.mean}° off on average.</b> ${W.summary.within_20} within 20°${W.summary.front_back ? `, ${W.summary.front_back} front-back mix-up${W.summary.front_back === 1 ? "" : "s"}` : ""}.${W.why && W.why !== "stopped" ? ` Ended: ${esc(W.why)}.` : ""}`
+        : W.state === "over" && W.why ? `Ended: ${esc(W.why)}.` : `Spatial-Lab plays a short burst of noise from somewhere around you. Click on the dome where you heard it.`;
+      btns.innerHTML = !L.on ? "" : !L.running ? `<a class="btn small" href="#/room">Start Spatial-Lab on the room page ›</a>`
+        : L.playing ? `<span class="q">The player is open: stop the film first, both play through the same speakers.</span>`
+        : (W.choices || [8, 12, 16]).map((n) => `<button class="btn${n === 8 ? " primary" : " small"}" data-where-start="${n}">${n} sounds</button>`).join("");
+      $("#wh-past").innerHTML = pastWhere(W);
+    }
+    $("#wh-sum").innerHTML = W.lab ? `<p class="lab-note">At Spatial-Lab's own level${W.lab.level_db != null ? ` (${esc(W.lab.level_db)} dBFS` : ""}${W.lab.ceiling_db != null ? `, its ceiling ${esc(W.lab.ceiling_db)} dBFS)` : W.lab.level_db != null ? ")" : ""}: Foyer never sets either.</p>` : "";
+  }
+  dome.addEventListener("pointermove", (e) => { if (D.state !== "listening" || !D.geo) return; D.hover = domeAt(D, e); drawDome(dome, D); });
+  dome.addEventListener("click", (e) => { if (D.state !== "listening" || !D.geo) return; const a = domeAt(D, e); act({ action: "answer", az: a.az, el: a.el }); });
+  $(".where").addEventListener("click", (e) => {
+    const t = e.target.closest("#wh-stop,#wh-again,#wh-next,[data-where-start]"); if (!t) return;
+    if (t.id === "wh-stop") act({ action: "stop" }); else if (t.id === "wh-again") act({ action: "replay" }); else if (t.id === "wh-next") act({ action: "next" });
+    else act({ action: "start", rounds: +t.dataset.whereStart });
+  });
+  // on this page Esc stops the sound and stays (elsewhere it goes back): caught before the app's own key handling
+  const keys = (e) => { if (!$("#wh-dome") || e.target.matches?.("input, textarea")) return;
+    const k = e.key === "Escape" ? "stop" : (e.key === "r" || e.key === "R") && D.state === "listening" ? "replay" : e.key === "Enter" && D.state === "shown" ? "next" : null;
+    if (!k) return;
+    e.preventDefault(); e.stopImmediatePropagation(); act({ action: k }); };
+  window.addEventListener("keydown", keys, true);
+  poll();
+  const t = setInterval(poll, 700);
+  S.leave = () => { clearInterval(t); window.removeEventListener("keydown", keys, true); room?.stop(); api("/api/where", { action: "stop" }).catch(() => {}); };
+}
+function pastWhere(W) {
+  if (!W.games?.length) return "";
+  const cells = (W.map?.cells || []).slice().sort((a, b) => b.mean - a.mean);
+  const worst = cells.filter((c) => c.n >= 2).slice(0, 3), best = cells.filter((c) => c.n >= 2).slice(-2).reverse();
+  return `<div class="section ask-q"><h2>Your map<span class="why">every answer so far (${W.map.n}), by where the sound was: on the dome, darker is further off</span></h2>
+    ${worst.length ? `<p class="lab-note">Hardest: ${worst.map((c) => `${esc(c.sector)}${c.high ? " and high" : ""} (${c.mean}° off, ${c.n} sounds)`).join(" · ")}<br>
+      Easiest: ${best.map((c) => `${esc(c.sector)}${c.high ? " and high" : ""} (${c.mean}° off)`).join(" · ")}</p>` : `<p class="lab-note">A few more games and the map says where this room is hardest to place.</p>`}
+    <table class="wh-table"><thead><tr><th>When</th><th>Sounds</th><th>Off on average</th><th>Within 20°</th><th>Front-back mix-ups</th></tr></thead><tbody>
+    ${W.games.filter((g) => g.summary).map((g) => `<tr><td>${esc(new Date(g.at * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }))}</td>
+      <td>${g.summary.n}</td><td>${g.summary.mean}°</td><td>${g.summary.within_20}</td><td>${g.summary.front_back}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 // ---------------------------------------------------------------- booth mode: the room live, the score with a playhead, what's coming up

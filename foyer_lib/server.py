@@ -240,6 +240,11 @@ def make_handler(cat):
                     if not self.local():
                         return self.send_json({"error": "Spatial-Lab is shown and started from this computer only"}, 403)
                     return self.send_json(cat.lab.status())
+                if p == "/api/where":                   # the page's poll is also what keeps a game's sound allowed
+                    if not self.local():
+                        return self.send_json({"error": "the listening game is played on this computer only"}, 403)
+                    cat.game.touch()
+                    return self.send_json({**cat.game.view(), **cat.game.history(), "lab_status": cat.lab.status()})
                 m = re.fullmatch(r"/api/room/([0-9a-f]{12})", p)
                 if m:
                     try:
@@ -431,6 +436,21 @@ def make_handler(cat):
                         return self.send_json({"ok": True, **(cat.lab.start() if b["action"] == "start" else cat.lab.stop())})
                     except lab.LabError as e:
                         return self.send_json({"ok": False, "error": str(e)}, 409)
+                if p == "/api/where":
+                    if not self.local():
+                        return self.send_json({"error": "the listening game is played on this computer only"}, 403)
+                    cat.game.touch()
+                    a, g = b.get("action"), cat.game
+                    try:
+                        if a == "start":
+                            return self.send_json(g.start(b.get("rounds", 8)))
+                        if a in ("replay", "next", "stop"):
+                            return self.send_json(getattr(g, a)())
+                        if a == "answer":
+                            return self.send_json(g.answer(b["az"], b["el"]))
+                    except ValueError as e:
+                        return self.send_json({"error": str(e)}, 409)
+                    return self.send_json({"error": "unknown action"}, 400)
                 if p == "/api/rig/action":
                     if not self.local():
                         return self.send_json({"error": "the theatre's sound is driven from this computer only"}, 403)

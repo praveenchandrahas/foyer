@@ -264,6 +264,20 @@ The format bridges (harletty-bridge) are the player's, from `~/.local/opt/mpv-ob
 - The live sound field is the player's own: Omniphony's overlay draws it over the film (the `o` key, where your player's `input.conf` binds it). Foyer has no live view and sends Omniphony nothing.
 - **Spatial-Lab**, at the foot of the page, is the [3D test bench](https://github.com/praveenchandrahas/Spatial-Lab) that moves a test sound around the real speakers. Foyer starts it (`spatial-lab serve`, or what `lab_cmd` says), shows how it is (running, route, muted, its level ceiling, its own warnings), links to its page, and stops it. It stays its own program: what it plays is driven from its own page, which holds its mute, its panic button and its watchdog, and its level ceiling is in its own config, which Foyer never touches. Foyer doesn't start it while the player is open, since both play through the same speakers, and it stops only a Spatial-Lab it started; one started in a terminal is shown and left alone. Foyer doesn't stop it when a film starts: it is muted once its page is closed, and **Stop it** ends it. Leave `lab_url` empty to take it off the page.
 
+### Where was that?
+
+**Where was that?** (from the room page's Spatial-Lab section) is a listening game: Spatial-Lab plays a short burst of pink noise from somewhere around you, you click on a dome where you heard it, and Foyer shows where it was, on the dome and in the 3D room, and how far off you were. 8, 12 or 16 sounds a game, each can be played twice more. Over many games it becomes **your map**: by where the sound was (eight directions, low and high), how far off the answers were on average, so you can see where this room places sounds well and where it doesn't (both ceiling speakers are ahead of the seat, so a sound behind and up is made from the ceiling pair and the surrounds). A miss that mirrors front and back is counted as a front-back mix-up.
+
+Foyer drives Spatial-Lab's engine over the same socket its own page uses, and adds its own safeguards to the lab's:
+
+- **The level is Spatial-Lab's own**: its master level, capped by the ceiling in its own config. Foyer never sends either.
+- Spatial-Lab unmutes only when a game starts, and fades in over its own time with every speaker still muted, so the first thing heard is the first burst. Between sounds every speaker is muted.
+- Foyer keeps the lab's heartbeat going only while its page answers: if the page goes quiet for 4 s (a closed tab, a sleeping laptop), Foyer mutes the lab and ends the game; if Foyer stops, the socket closes and the lab's own watchdog mutes it.
+- **Stop** or **Esc** mutes at once; so does leaving the page, the player opening, or the lab muting itself (its panic button).
+- At the end, what Foyer changed in the lab (the mode, the source, the bursts, the speaker mutes, the position) is put back as it was.
+
+The game needs Spatial-Lab running (start it on the room page) and the player closed; it is played on this computer only (`/api/where`). Each game is written, dated, to `where.jsonl` in the data folder.
+
 ## Who's on screen (research only)
 
 > **Research use only, not for production.** This feature uses [InsightFace](https://github.com/deepinsight/insightface)'s `buffalo_l` models, whose licence allows non-commercial research use only. They are not part of Foyer and are not covered by its Apache-2.0 licence: `tools/faces/install.sh` fetches them onto your computer. Leave the helper uninstalled and the feature isn't there.
@@ -291,6 +305,7 @@ Foyer writes in two folders: the data folder, `~/.local/share/foyer/` (`data_dir
 - **The play log:** `plays.jsonl` gets one line for each sitting with a film (what, when, how long, how far, and the showing's receipt; the file's name, not its path), from the moment you run a version that has it. Insights draws from it. Before it began, Foyer only kept where each film stood, so earlier days show as "watched, how long isn't known". A scene or a reel is logged as such and doesn't count as time watched. Off-disk.
 - **Scores:** `scores/`, one compressed file per film (a two-hour film is a few hundred KB). Off-disk, since they can only be made again by watching.
 - **Blind tests:** `blind.jsonl`, one line per test. Off-disk.
+- **Listening games:** `where.jsonl`, one line per game of Where was that?. Off-disk.
 - **Picture lanes:** `pictures/`, one small file per film, made again from the thumbnails when they change. Not copied.
 - **Rendered sound:** `rendered/`, one compressed file per film, shaped like a score. Not copied; it can be rendered again. orender itself, if installed, is in `orender/`.
 - **Faces (if installed):** `faces/`: the helper, its models, the cast portraits and their vectors, and which films are ready. Not copied; it can all be made again.
@@ -308,7 +323,7 @@ If you set `bind` to a network address, anyone on that network can browse, edit 
 - the bytes of a film relayed for the player (over WebDAV or from an addon's link, which come through your logins);
 - the theatre's sound: the Sound page's status, levels and switches (`/api/rig`, `/api/rig/levels`, `/api/rig/action`);
 - blind tests (`/api/blind`), which switch the rig and keep the order of a test hidden until it is over;
-- Spatial-Lab's status, start and stop (`/api/lab`).
+- Spatial-Lab's status, start and stop (`/api/lab`), and the listening game (`/api/where`).
 
 theater-ctld's write token is read by Foyer's server and never reaches the page, on this computer or any other. Foyer's own address for the player and the `foyer` commands is always 127.0.0.1 (with `bind` set to one network address, Foyer listens there and on 127.0.0.1).
 
@@ -327,6 +342,7 @@ What was added on 2026-12-29, and where it has run. "Tested" means with stand-in
 - **The ticket wall and the room's records:** tested with made-up play logs (records in order, the first holder, evenings across midnight, the clean-showing rule, the barcode); drawn in headless Chrome from the demo's made-up showings. Not looked at on the rig's real play log.
 - **The guest tour:** tested with made-up answers and levels (the choice of stops, the cuts, the captions' times, the player's command line and its captions shown once); built and started on the demo library, where the player can't open the made-up files. Not played on the rig, so the cards and captions haven't been seen on the screen.
 - **Booth mode:** tested with made-up scores and picture lanes (what counts as a moment, missing seconds, sampled levels, the end credits); drawn in headless Chrome on the demo library with a stand-in mpv socket and a stand-in theater-ctld level stream. Not run on the rig, so the live meters against real CamillaDSP levels haven't been seen.
+- **Where was that?:** tested with a stand-in Spatial-Lab socket (every message Foyer sends, in order: muted speakers before the unmute, the level never sent, settings put back; the page going quiet, the player opening, the lab muting itself or going away). Run against the real Spatial-Lab 0.1.1 with its silent backend: the fade ran with every speaker muted, each sound opened the speakers only while it played, and the lab ended muted with its settings back. Played from the page in headless Chrome. Not played on the rig, so nobody has heard it.
 - **Rendered sound lanes:** tested with stand-ins for ffmpeg and orender. On the rig (2026-12-29), `tools/render/install.sh` installed orender v0.8.0, and its digest matched GitHub's.
 - **Blind tests and the programme:** tested only with a stand-in theater-ctld (which, like the real one, asks before a switch while the player is open) and a stand-in player. mpv 0.37 was checked to stop paused on a second playlist entry, as the interval needs. Neither has been run on the rig: no blind test has switched the real rig, and no film has a score to put an interval in.
 
