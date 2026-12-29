@@ -61,6 +61,10 @@ class NotInstalled(OSError):
     pass
 
 
+class Unreadable(OSError):
+    """This copy of the film can't be read (the WebDAV side answers 503, the file is gone): the next copy is tried."""
+
+
 class Stopped(Exception):
     """A film started (or Foyer was asked to stop): the render is given up and done again later."""
 
@@ -99,7 +103,13 @@ PART = 0.8                          # a copy shorter than this share of the long
 
 
 def choose(t):
-    """(copy, track, kind) to render for a title, or (None, None, why). Only the film's original mix: when the ranking
+    """(copy, track, kind) to render for a title: the first of candidates(), or (None, None, why)."""
+    cands, why = candidates(t)
+    return cands[0] if cands else (None, None, why)
+
+
+def candidates(t):
+    """([(copy, track, kind)] best first, why there are none). Only the film's original mix: when the ranking
     marks one in any copy, each copy's original track (whatever a pin makes the player take), else the track it plays;
     never one part of a film split across files. Of those, a lossless track before a lossy one (DD+ squeezes the dynamic
     range and the LFE), then an object mix before a channel one, then the smallest file."""
@@ -120,11 +130,15 @@ def choose(t):
         k = kind(tr.get("desc"))
         cands.append(((not lossless(tr.get("desc")), k is CHANNELS, r.get("size") or 0), r, tr, k))
     if not cands:
-        return None, None, ("its only copies with its original mix are parts of a film split across files" if part
-                            else "its copies' tracks haven't been read yet" if not seen else "none of its copies has a track to read")
+        return [], ("its only copies with its original mix are parts of a film split across files" if part
+                    else "its copies' tracks haven't been read yet" if not seen else "none of its copies has a track to read")
     cands.sort(key=lambda c: c[0])
-    _, r, tr, k = cands[0]
-    return r, tr, k
+    return [(r, tr, k) for _, r, tr, k in cands], None
+
+
+def grade(tr):
+    """How good a track is to render from, lower is better: (lossy, a channel mix). Copies of the same grade are as good."""
+    return (not lossless(tr.get("desc")), kind(tr.get("desc")) is CHANNELS)
 
 
 def bed(names):
@@ -285,6 +299,7 @@ class Renderer:
         self.on = cfg.get("render", True)
         self.state = {"pending": 0, "busy": None, "progress": None, "error": None, "skipped": {}}
         self._asked = []                    # title ids asked for from the film page, done first
+        self._copy = None                   # the copy being rendered, so the next one can be tried when it can't be read
         self._wake = threading.Event()
         self._lock = threading.Lock()
         self.popen = subprocess.Popen        # tests put fakes here
@@ -351,12 +366,15 @@ class Renderer:
         return films[:self.top] if self.top else []
 
     def stale(self, t):
-        """True when the film has no rendered levels for the copy and track that would be chosen now."""
-        r, tr, _ = choose(t)
-        if not r:
+        """True when the film has no rendered levels from one of the copies and tracks that would be chosen now, as good as
+        the best of them (a copy tried after the best one couldn't be read is as good when its track is of the same grade)."""
+        cands, _ = candidates(t)
+        if not cands:
             return False
         have = load(self.data_dir, self.cat.score_key(t))
-        return not have or have.get("release") != r["id"] or have.get("aid") != tr.get("aid")
+        best = grade(cands[0][1])
+        return not have or not any(have.get("release") == r["id"] and have.get("aid") == tr.get("aid") and grade(tr) == best
+                                   for r, tr, _ in cands)
 
     def todo(self):
         out = []
@@ -476,13 +494,23 @@ class Renderer:
         return {start + s: row for s, row in rows.items()}, [(n, c, e) for (n, _, _), c, e in zip(stages, codes, tails)], bool(stalled)
 
     def render_film(self, t, stop=None, full=False):
-        """Sampled when it can be (a Matroska file with an index, and render_every set), else the whole file."""
-        if not full and self.every:
+        """Sampled when it can be (a Matroska file with an index, and render_every set), else the whole file. When a copy
+        can't be read, the next best is tried; when none can, the error names how many were."""
+        tried, errors = [], []
+        while True:
             try:
-                return self.sample_one(t, stop)
-            except mkv.NotIndexed:
-                pass
-        return self.render_one(t, stop)
+                if not full and self.every:
+                    try:
+                        return self.sample_one(t, stop, skip=tried)
+                    except mkv.NotIndexed:
+                        pass
+                return self.render_one(t, stop, skip=tried)
+            except Unreadable as e:
+                tried.append(self._copy)
+                errors.append(str(e))
+                if len(tried) >= len(candidates(t)[0]):
+                    more = len(tried) - 1
+                    raise ValueError(errors[0] + (f" (and none of its other {more} cop{'y' if more == 1 else 'ies'} could be read either)" if more else "")) from None
 
     def reader(self, r):
         """(read(start, end) -> bytes, size) for a copy: from the WebDAV side in Foyer itself when there is one (no link on
@@ -536,11 +564,15 @@ class Renderer:
                     p.wait()
         return {at + s: row for s, row in rows.items() if 1 <= s < WINDOW_S}
 
-    def prepare(self, t):
-        """(copy, track, kind, layout names, plan, fold, where) for a film, or raises ValueError / NotInstalled."""
-        r, tr, k = choose(t)
-        if not r:
-            raise ValueError(k)
+    def prepare(self, t, skip=()):
+        """(copy, track, kind, layout names, plan, fold, where) for a film, the best copy not in `skip` (ids), or raises
+        ValueError / NotInstalled."""
+        cands, why = candidates(t)
+        left = [c for c in cands if c[0]["id"] not in skip]
+        if not left:
+            raise ValueError(why or "none of its copies could be read")
+        r, tr, k = left[0]
+        self._copy = r["id"]
         miss = self.missing(k)
         if miss:
             raise NotInstalled(miss)
@@ -573,20 +605,25 @@ class Renderer:
     def fold_text(where, names):
         return ", ".join(n for i, n in enumerate(names) if i in where)
 
-    def sample_one(self, t, stop=None):
+    def sample_one(self, t, stop=None, skip=()):
         """Render a stretch every `render_every` seconds, reading only the clusters that hold them, several at once so the
         line stays full. Raises mkv.NotIndexed (the file can only be read whole), Stopped, NotInstalled, ValueError."""
-        r, tr, k, names, plan, fold, where = self.prepare(t)
+        r, tr, k, names, plan, fold, where = self.prepare(t, skip)
         dur = r.get("dur") or 0
         if not dur:
             raise mkv.NotIndexed("the copy's length isn't known")
         began = time.time()
-        read, size = self.reader(r)
-        idx = mkv.Index(read, size)
+        try:
+            read, size = self.reader(r)
+            idx = mkv.Index(read, size)
+        except NotInstalled:
+            raise
+        except OSError as e:
+            raise Unreadable(str(e) or type(e).__name__) from None
         every = int(self.every)
         starts = list(range(every // 2, int(dur) - WINDOW_S, every))
         halt, lock, sem = threading.Event(), threading.Lock(), threading.Semaphore(RENDERS)
-        rows, failed, done, why = {}, [], [0], []
+        rows, failed, done, why, unread = {}, [], [0], [], [0]
 
         def watch():
             while not halt.is_set():
@@ -606,6 +643,11 @@ class Renderer:
                 return
             try:
                 blob = read(sp[0], sp[1])
+            except OSError as e:
+                failed.append(f"{at}: {e}")
+                unread[0] += 1
+                return
+            try:
                 if halt.is_set():
                     return
                 with sem:
@@ -634,16 +676,16 @@ class Renderer:
         if stopped:
             raise Stopped(why[0])
         if len(failed) > 0.1 * len(starts) or done[0] < 0.9 * len(starts):
-            raise ValueError(f"only {done[0]} of {len(starts)} sampled stretches could be rendered" + (f" ({failed[0]})" if failed else ""))
+            raise (Unreadable if unread[0] * 2 >= len(failed) > 0 else ValueError)(f"only {done[0]} of {len(starts)} sampled stretches could be rendered" + (f" ({failed[0]})" if failed else ""))
         return self.record(t, r, tr, k, names, plan, where, rows, began, breaks=[],
                            sampled={"every": every, "kept": WINDOW_S - 1, "stretches": done[0]}, dur=round(dur))
 
-    def render_one(self, t, stop=None):
+    def render_one(self, t, stop=None, skip=()):
         """Render one film and save it. Raises Stopped, NotInstalled, or ValueError / OSError with what went wrong.
 
         When the output stops before the film's end (orender stalls, or ends cleanly, at a break in the stream), the
         rest is rendered in another piece, sought to just past where it stopped; the seconds skipped stay empty."""
-        r, tr, k, names, plan, fold, where = self.prepare(t)
+        r, tr, k, names, plan, fold, where = self.prepare(t, skip)
         src = self.source(r)
         dur = r.get("dur") or 0
         began = time.time()
@@ -656,7 +698,7 @@ class Renderer:
                 bad = [(n, c, e) for n, c, e in last if c]
                 if bad and not stalled:
                     n, c, e = bad[0]
-                    raise ValueError(f"{n} stopped (exit {c})" + (f": {e.splitlines()[-1]}" if e else ""))
+                    raise (Unreadable if n.startswith("ffmpeg (reading") else ValueError)(f"{n} stopped (exit {c})" + (f": {e.splitlines()[-1]}" if e else ""))
                 for sec, row in got.items():
                     rows.setdefault(sec, row)
                 end = max(rows) + 1 if rows else 0
