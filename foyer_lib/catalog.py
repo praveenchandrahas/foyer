@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import autoscene, browse, cachelimit, faces, names, offsite, playlog, probe, rank, rig, scan, score, seekpack, sources, store, tmdb, webdav
+from . import autoscene, browse, cachelimit, faces, lanes, names, offsite, picture, playlog, probe, rank, rig, scan, score, seekpack, sources, store, tmdb, webdav
 from .playback import Playback
 from .player import Player, clock
 
@@ -83,6 +83,7 @@ class Catalog:
         self.rig = rig.Rig(cfg)
         self.recorder = score.Recorder(cfg, self.rig, self.player)
         self.faces = faces.Faces(cfg, self)
+        self.lane = picture.Lane(cfg, self)
         self.player.on_faces = self._faces_from_player
         self.player.relayed = self.playback.relayed_path
         self.dav = webdav.from_config(cfg)
@@ -795,7 +796,12 @@ class Catalog:
         out["scenes"] = [x for x in self.scene_list() if x["tid"] == tid]
         out["showing"] = self.last_showing(tid)
         out["faces"] = self.faces.state(t)
+        out["lanes"] = t["kind"] in picture.KINDS and bool(self.lane.get(self.score_key(t)) or score.seconds(self.cfg["data_dir"], self.score_key(t)))
         return out
+
+    def lanes(self, tid):
+        t = self.titles.get(tid)
+        return lanes.build(self, t) if t and t["kind"] in picture.KINDS else None
 
     def _log_play(self, sitting):
         """One line in the play log for a sitting the player reports, named as the catalogue knows the file."""

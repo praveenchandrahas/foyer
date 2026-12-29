@@ -558,3 +558,14 @@ a.vbar:hover .vb-l { color: var(--text); }
 .who-card small { color: var(--gold2); font-size: 12px; }
 .who-none, .who-more { color: var(--dim); font-size: 12.5px; margin: 0; }
 .who-more { margin-top: 10px; }
+.lanes { display: flex; gap: 12px; align-items: flex-start; }
+.lanes-names { display: flex; flex-direction: column; flex: none; width: 74px; color: var(--muted); font-size: 12.5px; text-align: right; }
+.lanes-names span { height: 30px; margin-top: 6px; line-height: 30px; }
+.lanes-names .ln-pic { height: 34px; margin-top: 0; line-height: 34px; }
+.lanes-plot { position: relative; flex: 1; min-width: 0; }
+#lanes-cv { display: block; width: 100%; cursor: crosshair; border-radius: 6px; }
+#lanes-cv:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.lanes-tip { position: absolute; top: -8px; transform: translateY(-100%); width: 230px; padding: 9px 12px; border-radius: 10px; background: rgba(14,14,19,.95);
+  border: 1px solid var(--line2); font-size: 12.5px; line-height: 1.5; pointer-events: none; z-index: 5; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+.lanes-tip .why { color: var(--dim); }
+.lanes-note { color: var(--dim); font-size: 12.5px; margin: 10px 0 0 86px; line-height: 1.5; }

@@ -112,6 +112,7 @@ def main(argv):
         cat.pictures.start()
         cat.recorder.start()
         cat.faces.start()
+        cat.lane.start()
         server.serve(cat)
     elif cmd == "open":
         if not up(cfg):

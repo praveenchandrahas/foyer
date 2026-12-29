@@ -833,6 +833,78 @@ function inSceneHtml(d) {
     <div class="btns"><button class="btn small ghost" data-faces-build="${id}"${f.ready || f.building ? " disabled" : ""}>${f.ready ? "✓ In-scene ready" : f.building ? "Building in-scene…" : "✦ Build in-scene"}</button></div></div>`;
 }
 
+// ---------------------------------------------------------------- the score: picture and sound lanes across the film
+const LANE = { pic: 34, snd: 30, gap: 6, axis: 18 };
+const GOLD = "#c98a2b";
+async function initLanes(id, d) {
+  let L; try { L = await api(`/api/lanes/${id}`); } catch { $("#score")?.remove(); return; }
+  const cv = $("#lanes-cv"); if (!cv) return;
+  const pic = L.picture, snd = L.sound, dur = L.dur || 1;
+  const groups = ["screen", "surrounds", "ceiling", "sub"], names = ["Screen", "Surrounds", "Ceiling", "Sub"];
+  const notes = [];
+  if (pic) notes.push(`Picture: relative brightness and colour of the preview thumbnails (one every ${pic.interval} s), not light measured on the screen; from ${esc(pic.name || "the best copy")}.`);
+  else notes.push("Picture: no seekthumbs thumbnails for this film yet.");
+  notes.push(snd ? `Sound: the loudest speaker of each group, as sent to the amplifiers (after EQ, and after mpv's volume), from ${snd.showings} showing${snd.showings === 1 ? "" : "s"} covering ${fmtSecsLong(snd.secs)}. Gaps weren't recorded.`
+    : "Sound: no showing recorded yet. The lanes fill in as you watch, when the sound goes through CamillaDSP.");
+  $("#lanes-note").innerHTML = notes.join("<br>");
+  const scenes = (d.scenes || []).filter((x) => x.season == null);
+  const H = LANE.pic + 4 * (LANE.snd + LANE.gap) + LANE.gap + LANE.axis;
+  let cur = null;
+  const secAt = (x, w) => Math.max(0, Math.min(dur - 1, Math.round((x / w) * dur)));
+  function draw() {
+    const w = cv.clientWidth, dpr = window.devicePixelRatio || 1;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(H * dpr); cv.style.height = H + "px";
+    const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, H);
+    const X = (s) => (s / dur) * w;
+    // picture: the film's own colours, one stripe per thumbnail
+    g.fillStyle = "rgba(255,255,255,.055)"; g.fillRect(0, 0, w, LANE.pic);
+    if (pic) pic.rows.forEach((r, i) => { if (!r) return; g.fillStyle = `rgb(${r[0]},${r[1]},${r[2]})`; g.fillRect(X(i * pic.interval), 0, Math.max(1, X(pic.interval) + 0.5), LANE.pic); });
+    // sound: gold areas, -60..0 dB
+    groups.forEach((k, j) => {
+      const y0 = LANE.pic + LANE.gap + j * (LANE.snd + LANE.gap);
+      g.fillStyle = "rgba(255,255,255,.055)"; g.fillRect(0, y0, w, LANE.snd);
+      if (!snd) return;
+      const a = snd.rms[k], bw = X(snd.step);
+      g.fillStyle = GOLD;
+      a.forEach((v, b) => { if (v == null) return; const h = Math.max(1, ((Math.max(-60, Math.min(0, v)) + 60) / 60) * LANE.snd); g.fillRect(X(b * snd.step), y0 + LANE.snd - h, Math.max(1, bw + 0.3), h); });
+    });
+    // scenes, and the time axis
+    g.fillStyle = "#f6d690";
+    scenes.forEach((x) => { const sx = X(x.pos); g.beginPath(); g.moveTo(sx - 4, 0); g.lineTo(sx + 4, 0); g.lineTo(sx, 6); g.fill(); });
+    const yA = H - LANE.axis + 12; g.fillStyle = "#77736c"; g.font = "11px system-ui, sans-serif";
+    const every = dur > 7200 ? 1800 : dur > 2400 ? 900 : 300;
+    for (let s = 0; s < dur; s += every) { const sx = X(s); g.fillRect(sx, H - LANE.axis, 1, 4); if (sx < w - 40) g.fillText(fmtTime(s), sx + 3, yA); }
+    if (cur != null) { g.fillStyle = "rgba(244,241,234,.85)"; g.fillRect(Math.round(X(cur)), 0, 1, H - LANE.axis); }
+  }
+  function tip(sec, px) {
+    const t = $("#lanes-tip"); if (sec == null) { t.hidden = true; return; }
+    const lines = [`<b>${fmtTime(sec)}</b>`];
+    const r = pic && pic.rows[Math.min(pic.rows.length - 1, Math.floor(sec / pic.interval))];
+    lines.push(pic ? (r ? `Picture: brightness ${Math.round(r[3] / 10)}% · colourful ${r[4]} · ${r[5]}% near black` : "Picture: no thumbnail here") : "Picture: no thumbnails");
+    const b = snd ? Math.floor(sec / snd.step) : null;
+    groups.forEach((k, j) => { const v = snd?.rms[k][b], p = snd?.peak[k][b]; lines.push(`${names[j]}: ${v == null ? "not recorded" : `${v.toFixed(1)} dB (peak ${p.toFixed(1)})`}`); });
+    if (snd && snd.vol[b] != null) lines.push(snd.vol[b] === 0 ? "mpv was muted here" : `mpv's volume was ${snd.vol[b]}% here`);
+    const sc = scenes.find((x) => Math.abs(x.pos - sec) <= Math.max(10, dur / 300)); if (sc) lines.push(`Scene: ${esc(sc.name)}`);
+    lines.push(`<span class="why">click or Enter: play from here</span>`);
+    t.innerHTML = lines.join("<br>"); t.hidden = false;
+    const w = cv.clientWidth; t.style.left = Math.min(Math.max(0, px - 110), w - 230) + "px";
+  }
+  const go = (sec) => play(id, { release: pic?.release || undefined, at: sec, label: `From ${fmtTime(sec)}` });
+  cv.addEventListener("mousemove", (e) => { const r = cv.getBoundingClientRect(); cur = secAt(e.clientX - r.left, r.width); draw(); tip(cur, e.clientX - r.left); });
+  cv.addEventListener("mouseleave", () => { if (document.activeElement !== cv) { cur = null; draw(); tip(null); } });
+  cv.addEventListener("click", (e) => { const r = cv.getBoundingClientRect(); go(secAt(e.clientX - r.left, r.width)); });
+  cv.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 60 : (snd ? snd.step : pic ? pic.interval : 10);
+    const k = { ArrowRight: step, ArrowLeft: -step, Home: -dur, End: dur }[e.key];
+    if (k != null) { e.preventDefault(); cur = Math.max(0, Math.min(dur - 1, (cur ?? 0) + k)); draw(); tip(cur, (cur / dur) * cv.clientWidth); }
+    else if (e.key === "Enter" && cur != null) { e.preventDefault(); go(cur); }
+  });
+  cv.addEventListener("blur", () => { cur = null; draw(); tip(null); });
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => { if (document.body.contains(cv)) draw(); }, 120); });
+  draw();
+}
+const fmtSecsLong = (n) => (n < 90 ? `${Math.round(n)} s` : fmtLong(n));
+
 async function vTitle(r) {
   const id = r.parts[1];
   const s = S.byId.get(id);
@@ -883,6 +955,10 @@ async function vTitle(r) {
       <div style="margin-top:14px">${fix}</div></div>`;
   let html = `<div class="detail-hero"><div class="bg" style="background-image:url('${esc(bg)}')"></div>
     <div class="detail-body">${poster ? `<div class="detail-poster"><img src="${esc(poster)}" alt=""></div>` : ""}${info}</div></div>`;
+  if (d.lanes) html += `<div class="section" id="score"><h2>Score<span class="why" id="lanes-why">what the picture and each group of speakers did, across the film</span></h2>
+    <div class="lanes" id="lanes"><div class="lanes-names" aria-hidden="true"><span class="ln-pic">Picture</span><span>Screen</span><span>Surrounds</span><span>Ceiling</span><span>Sub</span></div>
+    <div class="lanes-plot"><canvas id="lanes-cv" tabindex="0" role="img" aria-label="The film's score: picture and speaker lanes. Arrow keys move along it, Enter plays from there."></canvas><div class="lanes-tip" id="lanes-tip" hidden></div></div></div>
+    <p class="lanes-note" id="lanes-note"></p></div>`;
   if (d.seasons && d.scenes?.length) html += `<div class="section" id="scenes"><h2>Scenes<span class="why">the episodes' showpiece moments — play starts right there</span></h2>
     <div class="rail-wrap"><div class="rail" style="padding-left:0">${d.scenes.map((x) => sceneCard(x, { edit: true, film: false })).join("")}</div></div>
     <div class="btns" style="margin-top:12px"><button class="btn small ghost" data-scene-auto="${d.summary.id}">✦ Auto-find scenes</button></div></div>`;
@@ -900,6 +976,7 @@ async function vTitle(r) {
   const sim = similar(sm);
   if (sim.length) html += `<div class="section"><h2>More like this</h2><div class="grid">${sim.map(posterCard).join("")}</div></div>`;
   view.innerHTML = html;
+  if (d.lanes) initLanes(id, d);
   if (r.q.at) requestAnimationFrame(() => document.getElementById(r.q.at)?.scrollIntoView({ block: "start" }));   // #/t/<id>?at=versions
 }
 function scenesHtml(d, base) {
@@ -1415,6 +1492,7 @@ async function settings() {
       <span>Track reading</span><b>${st.probe ? `${st.probe.known} read, ${st.probe.queued + st.probe.active} to go${st.probe.error ? ` · ${esc(st.probe.error)}` : ""}` : "—"}</b>
       <span>Backup</span><b>${st.backup ? `${st.backup.at ? `copied to ${esc(st.backup.to)}, ${new Date(st.backup.at * 1000).toLocaleString()}` : `to ${esc(st.backup.to)}, not yet`}${st.backup.error ? ` · failed: ${esc(st.backup.error)}` : ""}` : "on this disk only"}</b>
       <span>Pictures kept</span><b>${st.pictures?.mb != null ? `${st.pictures.mb.toLocaleString()} MB${st.pictures.limit ? ` of ${st.pictures.limit.toLocaleString()} MB at most` : ", no limit"}` : "not measured yet"}</b>
+      <span>Picture lane</span><b>${st.lane ? `${st.lane.done} film${st.lane.done === 1 ? "" : "s"}${st.lane.pending ? `, ${st.lane.pending} to go` : ""}${st.lane.busy ? ` (now: ${esc(st.lane.busy)})` : ""}${st.lane.error ? ` · ${esc(st.lane.error)}` : ""}` : "—"}</b>
       <span>Who's on screen</span><b>${st.faces?.installed ? `research only · ${st.faces.done} film${st.faces.done === 1 ? "" : "s"} ready${st.faces.pending ? `, ${st.faces.pending} of the top ${st.faces.top} to go` : ""}${st.faces.busy ? ` (now: ${esc(st.faces.busy)})` : ""}${st.faces.error ? ` · ${esc(st.faces.error)}` : ""}` : "not installed (tools/faces/install.sh)"}</b>
       <span>Auto scenes</span><b>${st.scenes_auto ? `${st.scenes_auto.enabled ? "on" : "off"} · ${st.scenes_auto.gemini ? "scene book + Gemini" : "scene book only"}${st.scenes_auto.pending ? ` · ${st.scenes_auto.pending} queued` : ""}${st.scenes_auto.running ? ` (${esc(st.scenes_auto.running)})` : ""}${st.scenes_auto.error ? ` · ${esc(st.scenes_auto.error)}` : ""}` : "—"}</b>
     </div>
