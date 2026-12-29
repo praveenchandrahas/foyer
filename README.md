@@ -157,6 +157,16 @@ Foyer changes nothing about the sound itself. Each switch is one of theater-ctld
 
 The daemon's write token is read from its own file (`rig_token_from`, by default `~/.local/state/theater/ctl-token`) by Foyer's server for each action, and never reaches the page. The Sound page and blind tests answer this computer only, whatever `bind` is (see [Security](#security)), and Foyer only ever asks a daemon at 127.0.0.1.
 
+### Booth mode
+
+**Booth** (in the now-playing bar, and on the Sound page) turns the laptop into a projection booth while a film plays: dim and amber, the top bar and the player bar out of the way.
+
+- **The room** drawn in 3D, each speaker lit with what theater-ctld sees CamillaDSP send it, live, and the screen lit with the film's colour at that moment (from its picture lane). Drag to turn it.
+- **The Score** of the film across its running time (picture, ceiling, screen, surrounds, sub) with a playhead, and its moments marked under it.
+- **Coming up:** the next moments with a countdown. A moment is a stretch that stands out against the rest of the same film: the ceiling or the sub in its loudest 5 % for at least 3 s (and loud enough to matter), a rise of 18 dB or more after 10 s of quiet, or a minute or more near black (the projector's weak spot; the end credits aren't one). They come from the film's recorded score, else its rendered sound, and its picture lane; a film with none of these has no moments, and the booth says so.
+- **Since the booth opened:** the highest peak sent to each group of speakers, after EQ and volume.
+- Pause and ±10/30 s are at the top; the screen is asked to stay awake while the booth is open (if the browser allows it). The live levels, like the Sound page, are for the computer the rig is on.
+
 ### Blind tests
 
 **Sound › Blind test** plays one of your scenes under two settings of the rig, in an order only Foyer knows, and you say which you preferred. It compares room correction on and off, or two flavours of the bed or the stereo upmix.
@@ -316,6 +326,7 @@ What was added on 2026-12-29, and where it has run. "Tested" means with stand-in
 - **Spatial-Lab from the room page:** tested with a stand-in Spatial-Lab, and run against the real program (0.1.1) on a machine with no audio: with its silent backend Foyer started it, showed its state, found it again after a restart of Foyer and stopped it, and with its PipeWire output it passed on the program's own reason for giving up. Not run on the rig, so starting it with real sound, and the installed `spatial-lab` command, are unchecked.
 - **The ticket wall and the room's records:** tested with made-up play logs (records in order, the first holder, evenings across midnight, the clean-showing rule, the barcode); drawn in headless Chrome from the demo's made-up showings. Not looked at on the rig's real play log.
 - **The guest tour:** tested with made-up answers and levels (the choice of stops, the cuts, the captions' times, the player's command line and its captions shown once); built and started on the demo library, where the player can't open the made-up files. Not played on the rig, so the cards and captions haven't been seen on the screen.
+- **Booth mode:** tested with made-up scores and picture lanes (what counts as a moment, missing seconds, sampled levels, the end credits); drawn in headless Chrome on the demo library with a stand-in mpv socket and a stand-in theater-ctld level stream. Not run on the rig, so the live meters against real CamillaDSP levels haven't been seen.
 - **Rendered sound lanes:** tested with stand-ins for ffmpeg and orender. On the rig (2026-12-29), `tools/render/install.sh` installed orender v0.8.0, and its digest matched GitHub's.
 - **Blind tests and the programme:** tested only with a stand-in theater-ctld (which, like the real one, asks before a switch while the player is open) and a stand-in player. mpv 0.37 was checked to stop paused on a second playlist entry, as the interval needs. Neither has been run on the rig: no blind test has switched the real rig, and no film has a score to put an interval in.
 

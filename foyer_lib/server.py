@@ -196,6 +196,12 @@ def make_handler(cat):
                     return self.send_json(cat.rig.status()) if p == "/api/rig" else self.levels()
                 if p == "/api/tour":
                     return self.send_json(tour.build(cat))
+                if p == "/api/booth":
+                    return self.send_json(cat.booth.now())
+                m = re.fullmatch(r"/api/booth/([0-9a-f]{12})", p)
+                if m:
+                    got = cat.booth.for_title(m.group(1))
+                    return self.send_json(got) if got else self.send_json({"error": "no such title"}, 404)
                 if p == "/api/tickets":
                     try:
                         before = int(q["before"]) if q.get("before") else None
