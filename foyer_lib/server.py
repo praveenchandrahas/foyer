@@ -196,6 +196,12 @@ def make_handler(cat):
                     return self.send_json(cat.rig.status()) if p == "/api/rig" else self.levels()
                 if p == "/api/tour":
                     return self.send_json(tour.build(cat))
+                if p == "/api/follow":
+                    if q.get("pid"):
+                        return self.send_json(dict(cat.follow.result(int(q["pid"])), installed=cat.faces.installed()))
+                    job = cat.follow.view()
+                    return self.send_json({"job": job if job and (job.get("name") or "").casefold() == (q.get("name") or "").casefold() else None,
+                                           "installed": cat.faces.installed()})
                 if p == "/api/booth":
                     return self.send_json(cat.booth.now())
                 m = re.fullmatch(r"/api/booth/([0-9a-f]{12})", p)
@@ -425,6 +431,18 @@ def make_handler(cat):
                     return self.send_json({"ok": True, "test": v})
                 if p == "/api/tour":
                     return self.send_json(cat.playback.tour(b.get("job")))
+                if p == "/api/follow":
+                    a = b.get("action")
+                    try:
+                        if a == "start":
+                            return self.send_json(cat.follow.start(int(b["pid"]) if b.get("pid") else None, b.get("name") or None))
+                        if a == "stop":
+                            return self.send_json(cat.follow.stop() or {})
+                    except ValueError as e:
+                        return self.send_json({"error": str(e)}, 409)
+                    if a == "play":
+                        return self.send_json(cat.playback.follow(int(b["pid"]), b.get("job")))
+                    return self.send_json({"error": "unknown action"}, 400)
                 if p == "/api/programme":
                     return self.send_json(cat.playback.programme(b["id"], b.get("job")))
                 if p == "/api/lab":                     # start or stop Spatial-Lab; what it plays is driven from its own page

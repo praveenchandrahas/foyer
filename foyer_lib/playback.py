@@ -169,34 +169,57 @@ class Playback:
         a caption a moment before what it is there for. Nothing of it is taken for your place in a film."""
         with self.job(job):
             self.tell(0.1, "Choosing the stops from what was measured")
-            plan = tour.build(self.cat)
-            want, by = [], {}
-            for s in plan["stops"]:
-                t, r = self.cat.release(s["release"])
-                if t is None or t["id"] != s["tid"] or not r or r.get("disc") or r.get("is3d"):
-                    continue
-                want.append((t, r, s["start"], s["end"]))
-                by[(t["id"], s["start"])] = s
-            if not want:
+            stops = tour.build(self.cat)["stops"]
+            if not stops:
                 raise CantPlay("There's nothing to tour yet: the stops come from Ask the library, which needs recorded showings or picture lanes")
+            return self.stretches(stops, "tour", "stops", "None of the tour's films can be read right now",
+                                  lambda done: tour.cues(done, lambda x: x["path"]))
+
+    def follow(self, pid, job=None):
+        """Follow this actor (follow.py): the reel of their stretches across the library, each with a card naming the film."""
+        with self.job(job):
+            self.tell(0.1, "Gathering the scenes that were found")
+            got = self.cat.follow.result(pid)
+            items = []
+            for x in got["reel"]:
+                year = f" ({x['year']})" if x.get("year") else ""
+                items.append(dict(x, card=f"{got['name']}  ·  {x['title']}{year}"))
+            if not items:
+                raise CantPlay(f"Nothing found for {got['name'] or 'this actor'} yet")
+            return self.stretches(items, "follow", "scenes", "None of these films can be read right now")
+
+    def stretches(self, items, kind, unit, none_left, cues=None, job=None):
+        """Stretches of films one after another in one run of the player: items [{"tid", "release", "start", "end", "card"}]
+        (card: the message shown as each starts, or None). `cues(played)` gives the player's timed captions for the items
+        that will play (each with its "path"). Nothing of it is taken for your place in a film. Called inside a job or
+        with `job`."""
+        with self.job(job) if job is not None else contextlib.nullcontext():
+            want, by = [], {}
+            for x in items:
+                t, r = self.cat.release(x["release"])
+                if t is None or t["id"] != x["tid"] or not r or r.get("disc") or r.get("is3d"):
+                    continue
+                want.append((t, r, x["start"], x["end"]))
+                by[(t["id"], x["start"])] = x
+            if not want:
+                raise CantPlay(none_left)
             self.tell(0.3, "Checking that the films can be read")
             parts, out = self._sources(want)
             if not parts:
-                raise CantPlay("None of the tour's films can be read right now")
-            args = ["--force-window=yes"]
+                raise CantPlay(none_left)
+            args, played = ["--force-window=yes"], []
             for p in parts:
-                s = by[(p.title["id"], p.begin)]
-                args += ["--{"] + film_options(p) + [f"--osd-playing-msg={s['card']}", f"--osd-playing-msg-duration={tour.CARD_MS}", p.source, "--}"]
-            stops = [by[(p.title["id"], p.begin)] for p in parts]
-            paths = {(p.title["id"], p.begin): p.release["path"] for p in parts}
-            cues = tour.cues(stops, lambda s: paths.get((s["tid"], s["start"])))
+                x = dict(by[(p.title["id"], p.begin)], path=p.release["path"])
+                played.append(x)
+                card = [f"--osd-playing-msg={x['card']}", f"--osd-playing-msg-duration={tour.CARD_MS}"] if x.get("card") else []
+                args += ["--{"] + film_options(p) + card + [p.source, "--}"]
             head = parts[0]
             self.tell(0.55, "Starting the player")
-            cmd = self.cat.player.launch(args, head.release["path"], {"id": head.title["id"], "sample": True, "reel": True, "tour": True},
-                                         reel=list(dict.fromkeys(p.release["path"] for p in parts)), cues=cues)
+            cmd = self.cat.player.launch(args, head.release["path"], {"id": head.title["id"], "sample": True, "reel": True, kind: True},
+                                         reel=list(dict.fromkeys(p.release["path"] for p in parts)), cues=cues(played) if cues else None)
             self._on = {"path": head.release["path"], "relayed": head.source != head.release["path"], "three": False, "sample": True}
             secs = sum(p.end - p.begin for p in parts)
-            note = f"{len(parts)} stops, about {max(1, round(secs / 60))} minutes" + (f"; {out} left out (unreadable right now)" if out else "")
+            note = f"{len(parts)} {unit}, about {max(1, round(secs / 60))} minutes" + (f"; {out} left out (unreadable right now)" if out else "")
             self.launched(head.begin, note)
         return {"n": len(parts), "left_out": out, "secs": secs, "cmd": cmd[1:], "note": note}
 

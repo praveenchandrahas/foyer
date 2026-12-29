@@ -330,7 +330,7 @@ async function render(keepScroll = false) {
   const y = window.scrollY;
   const pages = { home: vHome, films: vFilms, series: vSeries, showcase: vShowcase, "3d": v3D, intros: vIntros, list: vList, search: vSearch, discover: vDiscover,
                   t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes, insights: vInsights, sound: vSound,
-                  ask: vAsk, room: vRoom, blind: vBlind, tickets: vTickets, tour: vTour, booth: vBooth, where: vWhere };
+                  ask: vAsk, room: vRoom, blind: vBlind, tickets: vTickets, tour: vTour, booth: vBooth, where: vWhere, follow: vFollow };
   if (S.leave) { S.leave(); S.leave = null; }          // the page being left stops what it had running
   const fn = pages[top] || vHome;
   await fn(r);
@@ -655,7 +655,9 @@ function vPerson(r) {
   const name = r.parts[1];
   const asDir = S.items.filter((s) => hasDir(s, name)).sort((a, b) => (a.y || 0) - (b.y || 0));
   const asCast = S.items.filter((s) => (s.ca || []).includes(name) && !asDir.includes(s)).sort((a, b) => (a.y || 0) - (b.y || 0));
-  view.innerHTML = `<div class="page"><div class="page-head"><h1>${esc(name)}</h1><span class="count">${asDir.length + asCast.length} titles</span></div>
+  const follow = S.labels.faces && asCast.filter((s) => s.k === "film").length >= 2
+    ? `<span class="grow"></span><a class="btn small" href="#/follow?name=${encodeURIComponent(name)}" title="Find ${esc(name)} on screen in these films and make a reel (research only)">Follow on screen ›</a>` : "";
+  view.innerHTML = `<div class="page"><div class="page-head"><h1>${esc(name)}</h1><span class="count">${asDir.length + asCast.length} titles</span>${follow}</div>
     ${asDir.length ? `<h2 class="group-title">Directed · ${asDir.length}</h2><div class="grid">${asDir.map(posterCard).join("")}</div>` : ""}
     ${asCast.length ? `<h2 class="group-title">Appears in · ${asCast.length}</h2><div class="grid">${asCast.map(posterCard).join("")}</div>` : ""}</div>`;
 }
@@ -1719,9 +1721,10 @@ function showWho(f) {
   box.hidden = !on;
   if (!on || box.dataset.k === k) return;
   box.dataset.k = k;
-  const card = (x) => `<a class="who-card" href="#/p/${encodeURIComponent(x.name)}" title="${esc(`${x.name} · score ${x.score.toFixed(2)}`)}">
+  const card = (x) => `<div class="who-card"><a class="who-link" href="#/p/${encodeURIComponent(x.name)}" title="${esc(`${x.name} · score ${x.score.toFixed(2)}`)}">
       <div class="who-face">${x.photo ? `<img src="${esc(img(x.photo, "w185"))}" alt="">` : ph({ t: x.name })}</div>
-      <b>${esc(x.name)}</b>${x.role ? `<i>as ${esc(x.role)}</i>` : ""}${x.or ? `<small>or ${esc(x.or)}</small>` : ""}</a>`;
+      <b>${esc(x.name)}</b>${x.role ? `<i>as ${esc(x.role)}</i>` : ""}${x.or ? `<small>or ${esc(x.or)}</small>` : ""}</a>
+      <a class="who-follow" href="#/follow?pid=${x.pid}&name=${encodeURIComponent(x.name)}" title="Find ${esc(x.name)} in your other films and make a reel">Follow ›</a></div>`;
   const more = f.unnamed ? `${f.unnamed} more face${f.unnamed === 1 ? "" : "s"} not named` : "";
   box.innerHTML = `<div class="who-head"><b>On screen</b><span class="why">named from the film's cast · research only</span><button class="who-x" id="who-x" title="Hide" aria-label="Hide">×</button></div>
     ${f.faces.length ? `<div class="who-cards">${f.faces.map(card).join("")}</div>` : `<p class="who-none">No one from the cast that Foyer can tell.</p>`}
@@ -1985,6 +1988,59 @@ function roomScene(cv, R) {
   draw();
   return { set(l, s, recorded) { lv = l; scr = s; rec = recorded; draw(); }, mark(m) { marks = m || []; draw(); },
     stop() { alive = false; window.removeEventListener("resize", onResize); } };
+}
+
+// ---------------------------------------------------------------- follow this actor (research only): their scenes across the library
+async function vFollow(r) {
+  const name = r.q.name || "", pid = r.q.pid ? +r.q.pid : null;
+  view.innerHTML = `<div class="page follow"><div class="page-head"><h1>${esc(name || "Follow")}</h1><span class="sub" id="fo-sub">on screen across your films</span>
+    <span class="badge-research">research only</span><span class="grow"></span>${name ? `<a class="btn small ghost" href="#/p/${encodeURIComponent(name)}">All their titles ›</a>` : ""}</div>
+    <div id="fo-run"></div><div id="fo-body"></div></div>`;
+  let started = false, timer = null;
+  async function poll() {
+    let F; try { F = await api(pid ? `/api/follow?pid=${pid}` : `/api/follow?name=${encodeURIComponent(name)}`); } catch (e) { $("#fo-sub").textContent = e.message; return; }
+    if (!$("#fo-body")) return;
+    if (!F.installed && !(F.films || []).length) { $("#fo-body").innerHTML = `<div class="empty">Following an actor uses the face helper of Who's on screen, which isn't installed here (tools/faces/install.sh). It's for research use only.</div>`; return; }
+    const j = F.job;
+    if (!pid && j?.pid) { history.replaceState(null, "", `#/follow?pid=${j.pid}&name=${encodeURIComponent(j.name || name)}`); return render(true); }
+    const running = j && ["finding", "scanning"].includes(j.state);
+    $("#fo-run").innerHTML = running ? `<div class="fo-progress"><b>${j.state === "finding" ? "Finding their films…" : `Looking at ${esc(j.film || "")}`}</b>
+        <span>${j.total ? `${j.done} of ${j.total} films` : ""}${j.found ? ` · found in ${j.found}` : ""}</span><div class="fo-bar"><i style="width:${j.total ? (j.done / j.total * 100).toFixed(1) : 4}%"></i></div>
+        <button class="btn small ghost" id="fo-stop">Stop</button></div>`
+      : j?.state === "failed" ? `<div class="empty small">It stopped: ${esc(j.why || "")}</div>` : "";
+    const films = F.films || [], reel = F.reel || [];
+    if (!films.length && !running) {
+      $("#fo-body").innerHTML = started ? "" : `<div class="fo-intro"><p>Foyer looks at the thumbnails of each film whose cast lists ${esc(name || "them")} (the film itself isn't read), finds their face with the help of the film's own cast, and makes a reel of the stretches they're in. It takes about a minute a film.</p>
+        <button class="btn primary" id="fo-go">Find ${esc(name || "them")}</button></div>`;
+      return;
+    }
+    const secs = reel.reduce((n, x) => n + x.end - x.start, 0);
+    const card = (x) => `<div class="fo-item"><div class="ask-art" data-play="${x.tid}" data-args='${esc(JSON.stringify({ release: x.release, at: x.start, label: `${x.title}: ${fmtTime(x.start)}` }))}' title="Play from ${fmtTime(x.start)}">
+        ${imgTag(`/thumb/${x.release}-${x.start + 5}.jpg`, x.title, img(S.byId.get(x.tid)?.b, "w780"))}<span class="play-orb">${PLAY}</span></div>
+      <div class="ask-txt"><a class="t" href="#/t/${x.tid}">${esc(x.title)}${x.year ? ` <span class="y">${x.year}</span>` : ""}</a>
+        <div class="w">${fmtTime(x.start)} to ${fmtTime(x.end)} · seen in ${x.n} thumbnail${x.n === 1 ? "" : "s"} · score ${x.score.toFixed(2)}</div></div></div>`;
+    const missed = films.filter((f) => !f.hits);
+    $("#fo-body").innerHTML = `${reel.length ? `<div class="reel-head"><button class="btn primary" id="fo-play">${PLAY}Play the reel</button><button class="btn small" id="fo-add">＋ Add to your reel</button>
+        <span class="count">${reel.length} scene${reel.length === 1 ? "" : "s"} from ${new Set(reel.map((x) => x.tid)).size} films · about ${Math.max(1, Math.round(secs / 60))} minutes</span>
+        <span class="grow"></span>${running || !F.installed ? "" : `<button class="btn small ghost" id="fo-go">Look again</button>`}</div>
+      <div class="fo-list">${reel.map(card).join("")}</div>` : running ? "" : `<div class="empty small">Not found in any film's thumbnails yet.</div>`}
+      ${missed.length ? `<p class="lanes-note">Not found in: ${missed.map((f) => `${esc(f.title)}${f.why ? ` (${esc(f.why)})` : ""}`).join(", ")}. The thumbnails are small, so a face in a wide shot is often too small to tell.</p>` : ""}
+      <p class="lanes-note">Research use only: the face models are licensed for non-commercial research. A thumbnail counts when the face's best match among the film's billed cast is this actor, clearly ahead of everyone else. Stretches are built around those thumbnails, a few seconds before the first to one thumbnail after the last.</p>`;
+  }
+  view.querySelector(".follow").addEventListener("click", async (e) => {
+    const t = e.target.closest("#fo-go,#fo-stop,#fo-play,#fo-add"); if (!t) return;
+    if (t.id === "fo-go") { started = true; try { await api("/api/follow", { action: "start", pid: pid || undefined, name }); } catch (err) { toast(err.message, 6000); } poll(); }
+    else if (t.id === "fo-stop") { await api("/api/follow", { action: "stop" }).catch(() => {}); poll(); }
+    else if (t.id === "fo-play") follow(`${name}: on screen`, "Gathering the scenes that were found", "follow", (job) => api("/api/follow", { action: "play", pid, job }));
+    else if (t.id === "fo-add") {
+      const F = await api(`/api/follow?pid=${pid}`);
+      const items = F.reel.map((x) => ({ id: x.tid, start: x.start, end: x.end, release: x.release, name: `${name}: ${x.title}` }));
+      await refreshAfter(async () => { await api("/api/reel", { action: "moments", items }); toast(`${items.length} scenes added to your reel (Showcase › Your reel)`, 4500); });
+    }
+  });
+  await poll();
+  timer = setInterval(() => { if (!document.hidden) poll(); }, 2000);
+  S.leave = () => clearInterval(timer);
 }
 
 // ---------------------------------------------------------------- where was that: a listening game through Spatial-Lab
