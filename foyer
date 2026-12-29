@@ -8,6 +8,7 @@
   foyer serve      run the server in this terminal
   foyer scan       scan the library once and print what was found
   foyer scenes     queue new titles for automatic scene discovery
+  foyer scenesearch [now|bench]  find a scene: how far it has got, start its round now, or time the model
 """
 import json
 import os
@@ -154,7 +155,15 @@ def main(argv):
             return 1
         sub = argv[2] if len(argv) > 2 else "status"
         try:
-            if sub == "bench":
+            if sub == "now":
+                req = urllib.request.Request(url(cfg) + "api/scenesearch", data=json.dumps({"action": "now"}).encode(),
+                                             headers={"Content-Type": "application/json", "X-Foyer": "1"}, method="POST")
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    b = json.load(r)
+                print("not installed (tools/scenesearch/install.sh)" if not b["installed"] else
+                      "A film is playing: the round starts when it stops." if b["playing"] else
+                      "Started. Follow it with: foyer scenesearch")
+            elif sub == "bench":
                 print("Timing the model on 200 of your thumbnails (the first run also loads the model)…")
                 req = urllib.request.Request(url(cfg) + "api/scenesearch", data=json.dumps({"action": "bench"}).encode(),
                                              headers={"Content-Type": "application/json", "X-Foyer": "1"}, method="POST")
@@ -168,6 +177,10 @@ def main(argv):
                 print(f"{'installed' if s['installed'] else 'not installed (tools/scenesearch/install.sh)'}, model {s['model']}: "
                       f"{s['films']} of {s['thumbs']} films with thumbnails searchable" + (f"; working on {s['busy']}" if s.get("busy") else "")
                       + (f"; last error: {s['error']}" if s.get("error") else ""))
+                c = s.get("copy")
+                if c:
+                    print(f"copy on {c['to']}: " + (time.strftime("%Y-%m-%d %H:%M", time.localtime(c["at"])) if c.get("at") else "not yet")
+                          + (f"; {c['restored']} films fetched back" if c.get("restored") else "") + (f"; {c['error']}" if c.get("error") else ""))
         except urllib.error.HTTPError as e:
             print(f"Foyer said: {json.load(e).get('error', e)}", file=sys.stderr)
             return 1

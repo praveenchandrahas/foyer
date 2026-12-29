@@ -442,7 +442,10 @@ def make_handler(cat):
                     return self.send_json(cat.playback.tour(b.get("job")))
                 if p == "/api/scenesearch":
                     if not self.local():
-                        return self.send_json({"error": "the model is timed on this computer only"}, 403)
+                        return self.send_json({"error": "only from this computer"}, 403)
+                    if b.get("action") == "now":           # start the background round now rather than at its next turn
+                        cat.finder.wake.set()
+                        return self.send_json({"ok": True, "installed": cat.finder.installed(), "playing": bool(cat.player.now.get("playing"))})
                     if b.get("action") != "bench":
                         return self.send_json({"error": "unknown action"}, 400)
                     try:

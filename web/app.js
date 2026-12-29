@@ -1795,10 +1795,16 @@ async function vAsk() {
   $$("[data-ask-reel]").forEach((b) => b.addEventListener("click", () => askReel(+b.dataset.askReel)));
 }
 // ---- find a scene: the thumbnails searched by description, or by a picture ("more like this")
+// Ready-made searches: scenes that show what the room and the projector can do, and a few that are simply fun to find.
+const FIND_TRY = ["a rocket launch at night", "an explosion", "a car chase in the rain", "a spaceship in space", "fireworks over a city",
+  "a storm at sea", "lightning in a dark sky", "a desert at sunrise", "a city at night from above", "underwater, fish all around",
+  "a snowy forest", "a battle with many soldiers", "a room lit by candles", "a crowd at a concert"];
 function findBox() {
   if (!S.labels.scenesearch) return `<p class="lanes-note find-off">Find a scene by description ("a rocket launch at night") once scene search is installed: <code>bash tools/scenesearch/install.sh</code>, then <code>foyer restart</code>.</p>`;
   return `<form class="find" id="find" role="search"><input id="find-q" type="search" placeholder="Find a scene: a rocket launch at night, rain on a window, a desert at sunrise…" autocomplete="off" aria-label="Describe a scene">
-    <button class="btn small" type="submit">Find</button></form><p class="lanes-note" id="find-sub"></p><div id="find-out"></div>`;
+    <button class="btn small" type="submit">Find</button></form>
+    <div class="find-try" aria-label="Try one">${FIND_TRY.map((t) => `<button class="chip" type="button" data-find-try="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+    <p class="lanes-note" id="find-sub"></p><div id="find-out"></div>`;
 }
 function findItem(x, i) {
   const s = S.byId.get(x.tid) || { id: x.tid, t: x.title };
@@ -1823,11 +1829,13 @@ function wireFind() {
   const f = $("#find"); if (!f) return;
   api("/api/scenesearch").then((st) => { if ($("#find-sub") && !$("#find-out").innerHTML) $("#find-sub").textContent =
     `${st.films} of ${st.thumbs} films with thumbnails can be searched${st.busy ? ` · now looking at ${st.busy}` : ""}${st.error ? ` · last problem: ${st.error}` : ""}`; }).catch(() => {});
-  f.addEventListener("submit", async (e) => {
-    e.preventDefault(); const q = $("#find-q").value.trim(); if (!q) return;
+  const find = async (q) => {
     $("#find-sub").textContent = "Looking…";
+    for (const c of document.querySelectorAll("[data-find-try]")) c.classList.toggle("on", c.dataset.findTry === q);
     try { showFind(await api(`/api/scenesearch?q=${encodeURIComponent(q)}`), `“${q}”`); } catch (err) { $("#find-sub").textContent = err.message; }
-  });
+  };
+  f.addEventListener("submit", (e) => { e.preventDefault(); const q = $("#find-q").value.trim(); if (q) find(q); });
+  $(".find-try")?.addEventListener("click", (e) => { const c = e.target.closest("[data-find-try]"); if (!c) return; $("#find-q").value = c.dataset.findTry; find(c.dataset.findTry); });
   $(".ask").addEventListener("click", async (e) => {
     const lk = e.target.closest("[data-find-like]"), rl = e.target.closest("[data-find-reel]");
     if (lk) { $("#find-sub").textContent = "Looking…";
