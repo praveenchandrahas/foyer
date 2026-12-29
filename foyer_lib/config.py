@@ -43,6 +43,8 @@ DEFAULTS = {
     "faces_on_pause": "yes",             # say who's on screen each time a film is paused (otherwise only when asked)
     "room_layout": "~/.config/omniphony/config.yaml",   # the room view's speakers: Omniphony's measured layout (read only)
     "room_ft": "",                       # the room's width, depth and height in feet; empty = 10,10,9 (not measured)
+    "lab_url": "http://127.0.0.1:8780",  # Spatial-Lab, the 3D test bench the room page starts and links to. Empty = not offered
+    "lab_cmd": "spatial-lab",            # how Spatial-Lab is run here; Foyer adds: serve --port <lab_url's port>
     "seat_from_back_ft": "",             # the seat's distance from the back wall; empty = 1 (not measured)
     "ear_ft": "",                        # ear height when seated; empty = 2
     "render": "yes",                     # render the top films' object tracks with orender for their sound lanes (needs tools/render/install.sh)

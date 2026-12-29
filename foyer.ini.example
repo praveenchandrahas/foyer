@@ -54,6 +54,11 @@ faces_on_pause = yes
 # The room view: the speakers come from Omniphony's measured layout (only read). The room's size and the seat's place in it
 # are yours to give, in feet; until they are, the values below are used and the page says they aren't measured.
 room_layout = ~/.config/omniphony/config.yaml
+# Spatial-Lab (the 3D test bench that moves a test sound around the real speakers) can be started, opened and stopped from
+# the room page. It has to be on this computer. Foyer runs `lab_cmd serve --port <the port in lab_url>`, never while the
+# player is open, and stops only a Spatial-Lab it started. Leave lab_url empty to leave it off the page.
+lab_url = http://127.0.0.1:8780
+# lab_cmd = spatial-lab
 # width, depth, height
 # room_ft = 10,10,9
 # the seat's distance from the back wall
