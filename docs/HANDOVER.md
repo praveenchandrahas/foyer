@@ -7,6 +7,11 @@ Ask the author only where a section says to.
 Everything below was written and tested on a machine that couldn't download models or reach Google Drive. Every
 feature from 29 Dec is tested with stand-ins only; this laptop is where it meets the real things.
 
+**First thing in the session: remind the author about their Google AI credits** (they asked for this reminder). Their
+Google AI plan includes monthly Google Cloud credits from the Google Developer Program, claimable in Google AI Studio;
+unclaimed monthly credits go to waste. Section 9 says how to claim them and put them to use. Mention it once, at the
+start, before the other work.
+
 ## 1. Scene search: install the helper and choose the model
 
 Find a scene (Ask page) searches the seekthumbs thumbnails by description. The code is in `foyer_lib/scenesearch.py`
@@ -242,3 +247,25 @@ in about 180 films (Cognitive Research 2016, doi:10.1186/s41235-016-0029-0)?
   knows well and say in the README how often it found the theme they'd name.
 - **Composer wall:** films grouped by TMDB's crew job "Original Music Composer", each with how much of the film is
   scored and its score arc; a composer's page lists their films in the library.
+
+## 9. Google AI credits: claim them and use them for the story reader
+
+The author asked to be reminded to use these, and to do it from this session. Do it with them, step by step; the
+claiming and billing steps are theirs to click, in their browser.
+
+1. **Claim:** in Google AI Studio (signed in with the Google account that holds the Google AI plan), claim the
+   monthly Google Cloud credits from the Google Developer Program and link them to a Cloud billing account on the
+   project the Gemini key belongs to. Check in AI Studio how much the plan gives each month and when the credits
+   expire; tell the author. Don't add a card or spend beyond the credits without their say-so: set a budget alert at
+   the credit amount on that billing account.
+2. **What changes:** with billing linked, the key's project leaves the free tier: much higher rate limits, and Google
+   no longer uses the inputs to improve its products. So the story reader (section 8, Part 3) can read all waiting
+   films in one go instead of about 20 a day, and Claude Desktop becomes the fallback only for errors. Update the
+   README's note about free-tier data use to say which tier is in use, and make the Gemini job read the tier from a
+   setting (`shapes_gemini_tier = free | paid`) rather than guessing, since the limits differ.
+3. **Use them, every month:** the credits are monthly. If they'd otherwise go unused, good uses here are: reading the
+   whole library's stories again after the instructions improve, Gemini for automatic scenes on more films, and
+   the story reader for new films as they arrive. Note in the README, under Status, how much a full reading of the
+   102 films cost, so the author knows what the credits cover.
+4. Offer the author a monthly reminder (a Claude Desktop scheduled task, or a reminder on their phone) to claim the
+   new month's credits; set it up only if they say yes.
