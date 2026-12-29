@@ -1,5 +1,5 @@
-"""Rendered sound lanes: which copy and track can be rendered (object mixes only), the layout's channels and roles in
-orender's order, ffmpeg's per-second levels, the three-program pipe (with fakes: no ffmpeg or orender runs here), a
+"""Rendered sound lanes: which copy and track are rendered (the film's own mix, lossless first; an object mix through
+orender, a channel mix decoded and folded onto the bed), the layout's channels and roles in orender's order, ffmpeg's per-second levels, the three-program pipe (with fakes: no ffmpeg or orender runs here), a
 render stopped when a film starts, and the film page, Ask the library and the room view falling back to rendered levels
 with what they are said."""
 import json
@@ -165,42 +165,73 @@ class FakeProc:
 
 
 class Tracks(unittest.TestCase):
-    def test_only_object_mixes_are_rendered_and_how_each_is_read(self):
-        self.assertEqual(render.object_kind("Atmos (TrueHD) 7.1"), ("truehd", "dolby"))
-        self.assertEqual(render.object_kind("Atmos (DD+) 5.1"), ("eac3", "dolby"))
-        self.assertEqual(render.object_kind("DTS:X 7.1"), ("dts", "dts"))
+    def test_an_object_mix_goes_through_orender_and_any_other_is_decoded(self):
+        self.assertEqual(render.kind("Atmos (TrueHD) 7.1"), ("truehd", "dolby"))
+        self.assertEqual(render.kind("Atmos (DD+) 5.1"), ("eac3", "dolby"))
+        self.assertEqual(render.kind("DTS:X 7.1"), ("dts", "dts"))
         for d in ("TrueHD 7.1", "DTS-HD MA 5.1", "DD+ 5.1", "", None):
-            self.assertIsNone(render.object_kind(d))
+            self.assertIs(render.kind(d), render.CHANNELS)
+        self.assertEqual([render.lossless(d) for d in ("Atmos (TrueHD) 7.1", "DTS-HD MA 5.1", "PCM 2.0", "FLAC 1.0", "Atmos (DD+) 5.1",
+                                                       "DD+ 5.1", "DTS 5.1", "DTS-HD HRA 7.1", "AAC 2.0")],
+                         [True, True, True, True, False, False, False, False, False])
 
-    def test_the_played_track_of_the_smallest_copy_with_objects(self):
+    def test_lossless_first_then_objects_then_the_smallest_copy(self):
         big = {"id": "a", "path": "/a.mkv", "size": 70e9, "tracks": [{"aid": 1, "desc": "Atmos (TrueHD) 7.1", "default": True}]}
-        small = {"id": "b", "path": "/b.mkv", "size": 9e9, "play_aid": 2,
-                 "tracks": [{"aid": 1, "desc": "DD 5.1", "default": True}, {"aid": 2, "desc": "Atmos (DD+) 5.1"}]}
+        web = {"id": "b", "path": "/b.mkv", "size": 9e9, "play_aid": 2,
+               "tracks": [{"aid": 1, "desc": "DD 5.1", "default": True}, {"aid": 2, "desc": "Atmos (DD+) 5.1"}]}
         bed = {"id": "c", "path": "/c.mkv", "size": 1e9, "tracks": [{"aid": 1, "desc": "DTS-HD MA 5.1", "default": True}]}
         disc = {"id": "d", "path": "/d.iso", "size": 1, "disc": True, "tracks": [{"aid": 1, "desc": "Atmos (TrueHD) 7.1"}]}
-        r, tr, k = render.choose({"releases": [big, small, bed, disc]})
-        self.assertEqual((r["id"], tr["aid"], k), ("b", 2, ("eac3", "dolby")))
-        small["play_aid"] = 1                       # the player takes the DD 5.1: that copy has nothing to render
-        self.assertEqual(render.choose({"releases": [big, small, bed]})[0]["id"], "a")
-        self.assertEqual(render.choose({"releases": [bed]}), (None, None, render.UPMIXED))
+        r, tr, k = render.choose({"releases": [web, big, bed, disc]})
+        self.assertEqual((r["id"], tr["aid"], k), ("a", 1, ("truehd", "dolby")))    # never DD+ while TrueHD is there
+        r, tr, k = render.choose({"releases": [web, bed]})
+        self.assertEqual((r["id"], k), ("c", render.CHANNELS))                       # lossless 5.1 over DD+ with objects
+        self.assertEqual(render.choose({"releases": [web]})[:2], (web, web["tracks"][1]))   # the player's track, when nothing else
+        small = dict(big, id="s", size=50e9)
+        self.assertEqual(render.choose({"releases": [big, small, bed]})[0]["id"], "s")
         self.assertIn("haven't been read", render.choose({"releases": [{"id": "e", "path": "/e.mkv"}]})[2])
         dtsx = {"id": "f", "path": "/f.mkv", "size": 1, "tracks": [{"aid": 1, "desc": "DTS:X 7.1", "default": True}]}
         self.assertEqual(render.choose({"releases": [dtsx, big]})[2], ("dts", "dts"))
 
     def test_only_the_original_mix_of_the_whole_film(self):
         orig = {"id": "o", "path": "/o.mkv", "size": 60e9, "dur": 10100, "tracks": [{"aid": 1, "desc": "DTS-HD MA 5.1", "default": True, "original": True}]}
-        remix = {"id": "r", "path": "/r.mkv", "size": 50e9, "dur": 10140,
-                 "tracks": [{"aid": 1, "desc": "Atmos (TrueHD) 7.1", "default": True}, {"aid": 4, "desc": "PCM 7.1"}]}
-        r, tr, why = render.choose({"releases": [orig, remix]})          # an Atmos remix of a 5.1 film: not the film's sound
+        remix = {"id": "r", "path": "/r.mkv", "size": 50e9, "dur": 10140,       # an Atmos remix of a 5.1 film: not the film's sound
+                 "tracks": [{"aid": 1, "desc": "Atmos (TrueHD) 7.1", "default": True, "added": True},
+                            {"aid": 2, "desc": "DTS-HD MA 5.1", "original": True}]}
+        r, tr, k = render.choose({"releases": [dict(remix, tracks=remix["tracks"][:1]), orig]})
+        self.assertEqual((r["id"], tr["aid"], k), ("o", 1, render.CHANNELS))
+        r, tr, k = render.choose({"releases": [remix]})                          # the copy's own 5.1, though it plays the remix
+        self.assertEqual((r["id"], tr["aid"]), ("r", 2))
+        lossy = {"id": "w", "path": "/w.mkv", "size": 5e9, "dur": 10100, "tracks": [{"aid": 1, "desc": "DD+ 5.1", "default": True, "original": True}]}
+        self.assertEqual(render.choose({"releases": [lossy, orig]})[0]["id"], "o")
+        dub = {"id": "x", "path": "/x.mkv", "size": 5e9, "tracks": [{"aid": 1, "desc": "DD 5.1", "default": True}]}
+        self.assertEqual(render.choose({"releases": [dub, dict(lossy, tracks=[])]})[0]["id"], "x")     # nothing marked: as played
+        self.assertEqual(render.choose({"releases": [dub, dict(orig, dur=None, size=1)]})[0]["id"], "o")
+        r, _, why = render.choose({"releases": [dub, dict(orig, tracks=[dict(orig["tracks"][0], original=False)]), lossy]})
+        self.assertEqual(r["id"], "w")
+        r, _, why = render.choose({"releases": [dub, {"id": "y", "path": "/y.mkv", "tracks": [{"aid": 1, "desc": "DD 2.0", "original": True}], "dur": 100},
+                                                dict(dub, id="z", dur=10100)]})
         self.assertIsNone(r)
-        self.assertIn("added", why)
+        self.assertIn("split", why)                                              # its one original is a part of a split film
+        r, _, why = render.choose({"releases": [dict(dub, tracks=[dict(dub["tracks"][0], added=True)]),
+                                                {"id": "q", "path": "/q.mkv", "tracks": [{"aid": 1, "desc": "DD 2.0", "original": True}]}]})
+        self.assertEqual(r["id"], "q")
         full = {"id": "f", "path": "/f.mkv", "size": 90e9, "dur": 15800, "tracks": [{"aid": 1, "desc": "Atmos (TrueHD) 7.1", "default": True, "original": True}]}
         disc1 = {"id": "d", "path": "/d1.mkv", "size": 40e9, "dur": 7660, "tracks": [{"aid": 1, "desc": "Atmos (TrueHD) 7.1", "default": True, "original": True}]}
         self.assertEqual(render.choose({"releases": [disc1, full]})[0]["id"], "f")   # the smaller file is only its first half
-        self.assertIn("split", render.choose({"releases": [disc1, dict(disc1, id="e", dur=15800, tracks=orig["tracks"])]})[2])
+        self.assertIn("split", render.choose({"releases": [disc1, dict(disc1, id="e", dur=15800, tracks=[dict(orig["tracks"][0], original=False)])]})[2])
         self.assertEqual(render.choose({"releases": [dict(disc1, id="n", dur=None), full]})[0]["id"], "n")  # length unknown: kept
-        unmarked = dict(remix, id="u")                                       # no copy says which track is the original: as played
-        self.assertEqual(render.choose({"releases": [unmarked]})[0]["id"], "u")
+        self.assertEqual(render.choose({"releases": [dict(dub, tracks=[dict(dub["tracks"][0])]), dict(full, tracks=[])]})[2:], (render.CHANNELS,))
+
+    def test_a_channel_mix_is_folded_onto_the_beds_speakers_by_name(self):
+        names = ["FL", "FR", "FC", "LFE", "SL", "SR", "TFL", "TFR"]
+        fold, where = render.bed(names)
+        self.assertEqual(fold, "FL+FR+FC+LFE+SL+SR")
+        self.assertEqual(where, {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5})
+        fold, where = render.bed(["FL", "FC", "LFE", "TFR", "ODD"])
+        self.assertEqual((fold, where), ("FL+FC+LFE", {0: 0, 1: 1, 2: 2}))
+        rows = render.placed({7: {"p": [-1.0, -2.0, -3.0], "r": [-10.0, -20.0, -30.0]}}, where, 5)
+        self.assertEqual(rows[7]["r"], [-10.0, -20.0, -30.0, -120.0, -120.0])     # nothing plays on the ceiling: the floor
+        self.assertEqual(render.bed(["TFL", "TFR"]), ("", {}))
 
 
 class Reading(unittest.TestCase):
@@ -221,6 +252,9 @@ class Reading(unittest.TestCase):
         self.assertEqual(rows[1], {"p": [1.5, -40.0], "r": [-12.0, -120.0]})      # over 0 dBFS is kept: the output is float
         cut = render.parse(lines + ["frame:2    pts:96000  pts_time:2\n", "lavfi.astats.1.Peak_level=-3.0\n", "lavfi.astats.1.RMS_level=-9.0\n"])
         self.assertEqual(sorted(cut), [0, 1])                                        # printing stopped part way: not a row
+        jit = render.parse([ln for i, t in enumerate(("0", "0.9995", "2.0015", "2.99983"))
+                            for ln in (f"frame:{i}    pts:0  pts_time:{t}\n", f"lavfi.astats.1.RMS_level=-{i}.0\n")])
+        self.assertEqual(sorted(jit), [0, 1, 2, 3])                                  # a decoded stream's seconds, a little off
 
 
 class Pipe(unittest.TestCase):
@@ -305,7 +339,7 @@ class Pipe(unittest.TestCase):
         self.cat.dav = Dav()
         src = self.ren.source(self.rel)
         self.assertTrue(src.startswith("http://127.0.0.1:8686/dav/" + self.rel["id"] + "/"))
-        ex = self.ren.commands(src, 0, "truehd", "/tmp/c.yaml")[0]
+        ex = self.ren.commands(src, 0, ("truehd", "dolby"), "/tmp/c.yaml")[0][1]
         self.assertNotIn("secret", " ".join(ex))
         self.assertIn("-reconnect", ex)
 
@@ -373,11 +407,40 @@ class Pipe(unittest.TestCase):
         self.assertEqual(self.ren.run(), 0)
         self.assertIn("ffmpeg (measuring) stopped (exit 1)", self.ren.state["error"])
 
-    def test_asking_for_a_bed_track_says_why_not(self):
-        self.rel["play_aid"] = 1
+    def test_a_5_1_original_is_decoded_onto_the_bed_without_orender(self):
+        self.rel["tracks"] = [{"aid": 1, "desc": "DTS-HD MA 5.1", "default": True, "original": True},
+                              {"aid": 2, "desc": "Atmos (TrueHD) 7.1", "added": True}]
+        os.remove(os.path.join(self.cfg["orender_dir"], "orender"))                 # not needed for a channel mix
+        self.assertTrue(self.ren.for_title(self.film)["can"])
+        self.assertTrue(self.ren.for_title(self.film)["decoded"])
+        measure = FakeProc(astats({s: [(-6.0, -20.0), (-8.0, -22.0), (-10.0, -30.0)] for s in range(3)}))
+        procs = [FakeProc(), measure]
+
+        def popen(cmd, **kw):
+            self.calls.append((cmd, kw))
+            return procs[len(self.calls) - 1] if len(self.calls) <= len(procs) else FakeProc()
+        self.ren.popen = popen
+        rec = self.ren.render_one(self.film)
+        self.assertEqual(len(self.calls), 2)                                          # the reader and the decoder: no orender
+        (ex, _), (me, _) = self.calls
+        self.assertEqual((ex[ex.index("-map") + 1], ex[ex.index("-f") + 1]), ("0:a:0", "matroska"))
+        self.assertIn("aformat=sample_fmts=flt:channel_layouts=FL+FC+LFE,", me[me.index("-af") + 1])
+        self.assertEqual(rec["channels"], ["FL", "FC", "LFE", "TFR", "ODD"])
+        self.assertEqual(rec["rows"]["1"]["r"], [-20.0, -22.0, -30.0, -120.0, -120.0])
+        self.assertEqual((rec["track"], rec["engine"], rec["decoded"]), ("DTS-HD MA 5.1", "ffmpeg", {"fold": "FL, FC, LFE"}))
+        L = self.cat.lanes(self.film["id"])
+        self.assertEqual((L["sound"]["source"], L["sound"]["decoded"]), ("rendered", {"fold": "FL, FC, LFE"}))
+
+    def test_asking_for_a_film_without_its_mix_says_why_not(self):
+        self.rel["tracks"] = [{"aid": 1, "desc": "DD 5.1", "default": True}, {"aid": 2, "desc": "Atmos (TrueHD) 7.1", "added": True}]
+        other = dict(self.rel, id="ffffffffffff", tracks=[{"aid": 1, "desc": "DD 5.1", "original": True}], dur=100)
+        self.film["releases"].append(other)
+        self.rel["dur"] = 7000
         with self.assertRaises(ValueError) as e:
             self.ren.request(self.film["id"])
-        self.assertIn("live upmixer", str(e.exception))
+        self.assertIn("split", str(e.exception))
+        self.film["releases"].remove(other)
+        self.rel["dur"] = None
         with self.assertRaises(LookupError):
             self.ren.request("000000000000")
         self.rel["play_aid"] = 2

@@ -113,7 +113,8 @@ def build(cat, t):
     if snd:
         snd["source"] = source
         if source == "rendered":
-            snd.update(track=s.get("track"), name=s.get("name"), engine=s.get("engine"), made=s.get("made"), sampled=s.get("sampled"))
+            snd.update(track=s.get("track"), name=s.get("name"), engine=s.get("engine"), made=s.get("made"), sampled=s.get("sampled"),
+                       decoded=s.get("decoded"))
     ren = cat.renderer.for_title(t)
     if not pic and not snd and not ren["can"] and not ren["have"]:
         return None
