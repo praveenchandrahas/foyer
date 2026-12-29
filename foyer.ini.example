@@ -8,6 +8,8 @@ extra =
 curated =
 # Folder names never scanned, anywhere.
 skip = __bad__, lost+found, .Trash-1000
+# Smaller files (in MB) are not films (samples, extras), unless they are demos.
+# min_film_mb = 300
 # Optional: a sync-library.py whose MOVIE_RULES / TV_RULES give canonical titles, genre groups and franchises.
 rules =
 # TMDB key for posters and details (a v3 key or a v4 read token). Or set TMDB_KEY, or point tmdb_key_from at an ini
@@ -16,8 +18,14 @@ tmdb_key =
 tmdb_key_from =
 # Age certificates for this country (two letters); falls back to US.
 region = US
+# 127.0.0.1 keeps Foyer to this computer. A network address opens it to that network, with no password (see README, Security).
 bind = 127.0.0.1
 port = 8686
+# Where Foyer keeps your lists, history, scenes, play log, scores and blind tests, and where it caches images.
+# data_dir = ~/.local/share/foyer
+# cache_dir = ~/.cache/foyer
+# mpv-shelf's watch history, shared with Continue Watching when it's there.
+# shelf_history = ~/.local/share/mpv-shelf/history.json
 # How many MB of posters, backdrops and frame grabs to keep in ~/.cache/foyer. Past it, the ones shown longest ago are removed
 # (and fetched again if a page asks). 0 = no limit.
 cache_mb = 2000
@@ -25,30 +33,39 @@ cache_mb = 2000
 player = mpv-object-audio
 # seconds of film to buffer before it starts, and again if it ever runs dry; 0 starts at once
 buffer = 5
+# mpv's IPC socket. Empty = $THEATER_MPV_SOCK, else $XDG_RUNTIME_DIR/theater-mpv.sock, as the players use.
 ipc_socket =
 # The Sound page shows and drives the rig through theater-ctld (Roomtone, gui/install-ctld.sh). It has to be on this computer;
 # leave rig_url empty to turn the page off.
 rig_url = http://127.0.0.1:8765
 # rig_token_from = ~/.local/state/theater/ctl-token
 # While a film plays, write down what each speaker was sent, second by second (the film's score), from theater-ctld's level stream.
+# It needs rig_url. The score gives the film page's sound lanes, Ask's sound questions and the programme's interval.
 scores = yes
-# Who's on screen when a film is paused (RESEARCH USE ONLY: InsightFace's models are for non-commercial research).
-# Needs the helper: bash tools/faces/install.sh. The top films' casts are made ready in the background while nothing plays.
+# Who's on screen when a film is paused. RESEARCH USE ONLY: InsightFace's models are licensed for non-commercial research.
+# Needs the helper: bash tools/faces/install.sh; without it nothing happens.
 faces = yes
+# How many top films get their cast made ready in the background, while nothing plays.
 faces_top = 100
+# no = say who's on screen only when you ask (the now-playing bar's button, or a key in mpv: see README), not at each pause.
 faces_on_pause = yes
+# The helper's python; empty = the one install.sh made, under the data folder.
 # faces_python = ~/.local/share/foyer/faces/venv/bin/python
 # The room view: the speakers come from Omniphony's measured layout (only read). The room's size and the seat's place in it
-# are yours to give, in feet; until they are, the page says they aren't measured.
+# are yours to give, in feet; until they are, the values below are used and the page says they aren't measured.
 room_layout = ~/.config/omniphony/config.yaml
+# width, depth, height
 # room_ft = 10,10,9
+# the seat's distance from the back wall
 # seat_from_back_ft = 1
+# ear height when seated
 # ear_ft = 2
 # A reel plays scenes and clips one after another. A scene with no end of its own plays this many seconds in it.
 reel_scene = 180
-# Also copy your lists, history, scenes, scene book and this file off this disk: an rclone remote and folder, such as "gdrive:Foyer backup".
-# Use a private one if this file holds keys. Empty = off.
+# Also copy your lists, history, scenes, reel, the state's daily copies, the play log, scores, blind tests, scene book and this file
+# off this disk: an rclone remote and folder, such as "gdrive:Foyer backup". Use a private one if this file holds keys. Empty = off.
 backup_to =
+# Empty = ffprobe on PATH; an MVC-capable build reads 3D discs better.
 ffprobe =
 
 # Optional: a seekthumbs store (github.com/praveenchandrahas/seekthumbs). Scene pictures are taken from it when it has the film,
@@ -70,10 +87,12 @@ seekthumbs_library =
 # Backup for films the mount can't read: the WebDAV address of the same folder, or a seekthumbs config that holds it.
 # webdav_url = https://user:password@dav.example.com/folder/
 # webdav_from = ~/.config/seekthumbs/config.ini
-# How the best version is chosen.
+# How the best version is chosen (yes/no): the disc's own mix in the film's language over added Atmos/DTS:X remixes;
+# IMAX expanded-aspect editions over plain ones; read each release's tracks once (ffprobe, a few MB per file).
 prefer_original_audio = yes
 prefer_imax = yes
 probe = yes
+# For your own films (Intros) made in an SDR and an HDR10 grade, play the one for this display: sdr, or hdr.
 display = sdr
 # Folders of your own short films; they form the Intros section and can play before a feature.
 intros =
