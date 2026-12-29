@@ -16,7 +16,7 @@ It's one Python process using only the standard library (about 50 MB of memory),
 <td><img src="docs/screenshots/series.jpg" alt="A series: a saved scene, then seasons and episodes"></td>
 <td><img src="docs/screenshots/search.jpg" alt="Search narrowed by director"></td>
 </tr><tr>
-<td><img src="docs/screenshots/score.jpg" alt="A film's Score: where the sound sat between screen, surrounds and ceiling, the sub below it, and where the picture goes near black, with the values at a saved scene"></td>
+<td><img src="docs/screenshots/score.jpg" alt="A film's Score: where the sound sat between screen, surrounds and ceiling, the sub below it, then the picture: near black, lit in its colour, its brightness and how colourful, with the values at a saved scene"></td>
 <td><img src="docs/screenshots/ask.jpg" alt="Ask the library: the stretches with the most sound overhead and the biggest quiet-to-loud jump"></td>
 </tr><tr>
 <td><img src="docs/screenshots/room.jpg" alt="The room: the speaker layout in 3D, replaying what each speaker was sent over one stretch of a film"></td>
@@ -182,11 +182,11 @@ Each showing also gets a **receipt** in the play log, shown as **Last showing** 
 
 ## The score on a film's page
 
-A film's page has a **Score**: where the sound sat across the film, and where the picture goes dark.
+A film's page has a **Score**: where the sound sat across the film, and what the picture did.
 
 - **Where the sound sat:** three bands, screen at the bottom, then surrounds, then ceiling. Each stretch of the film (about 240 across it, at least 10 s each) shows how the power sent to those three groups of speakers was split between them, so a stretch where the mix moves overhead or around you stands out, however loud it is. The groups come from the speaker layout: the front speakers, the side and rear ones, and the heights. The levels come from the film's [score](#what-the-room-did-scores-and-receipts) as sent to the amplifiers, after EQ and after mpv's volume, or from its [rendered](#rendered-sound-lanes) levels. Pointing at a stretch gives the split, the sub's level and the whole mix's level (and mpv's volume when it wasn't 100 %; whether theater-ctld's meters follow it hasn't been checked). A stretch no showing reached stays empty rather than showing silence.
 - **Sub:** under the bands, brighter where the sub works harder, measured against its own quietest and loudest stretches in this film.
-- **Near black:** how much of the preview thumbnails (usually one every 20 s, letterbox bars left out) is near black: the stretches a projector shows worst. These are the thumbnails' coded values, so they are relative, not light measured on the screen. A background job reads them once per film, with one ffmpeg per film, and again when the film's best copy or its thumbnails change; Settings shows how far it has got. The same readings answer Ask's picture questions.
+- **Picture:** under the sound, the same stretches from the preview thumbnails (usually one every 20 s, letterbox bars left out). From the bottom in navy, how much of the picture is near black: the stretches a projector shows worst. Above it, the rest, in the stretch's own colour. The line is how bright the picture is, and the row below it how colourful, each against the rest of this film. These are the thumbnails' coded values, so they are relative, not light measured on the screen. A background job reads them once per film, with one ffmpeg per film, and again when the film's best copy or its thumbnails change; Settings shows how far it has got. The same readings answer Ask's picture questions.
 - **Use it:** click anywhere to play from there (like a scene, it doesn't move your place in the film), or focus it and use the arrow keys (Shift for a minute) and Enter. Your marked scenes show as small markers along the top.
 
 ### Rendered sound lanes
