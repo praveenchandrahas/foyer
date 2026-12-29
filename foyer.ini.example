@@ -32,6 +32,12 @@ rig_url = http://127.0.0.1:8765
 # rig_token_from = ~/.local/state/theater/ctl-token
 # While a film plays, write down what each speaker was sent, second by second (the film's score), from theater-ctld's level stream.
 scores = yes
+# Who's on screen when a film is paused (RESEARCH USE ONLY: InsightFace's models are for non-commercial research).
+# Needs the helper: bash tools/faces/install.sh. The top films' casts are made ready in the background while nothing plays.
+faces = yes
+faces_top = 100
+faces_on_pause = yes
+# faces_python = ~/.local/share/foyer/faces/venv/bin/python
 # A reel plays scenes and clips one after another. A scene with no end of its own plays this many seconds in it.
 reel_scene = 180
 # Also copy your lists, history, scenes, scene book and this file off this disk: an rclone remote and folder, such as "gdrive:Foyer backup".

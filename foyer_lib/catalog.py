@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import autoscene, browse, cachelimit, names, offsite, playlog, probe, rank, rig, scan, score, seekpack, sources, store, tmdb, webdav
+from . import autoscene, browse, cachelimit, faces, names, offsite, playlog, probe, rank, rig, scan, score, seekpack, sources, store, tmdb, webdav
 from .playback import Playback
 from .player import Player, clock
 
@@ -82,6 +82,8 @@ class Catalog:
         self.pictures = cachelimit.Limit(cfg)
         self.rig = rig.Rig(cfg)
         self.recorder = score.Recorder(cfg, self.rig, self.player)
+        self.faces = faces.Faces(cfg, self)
+        self.player.on_faces = self._faces_from_player
         self.player.relayed = self.playback.relayed_path
         self.dav = webdav.from_config(cfg)
         if self.dav:
@@ -430,7 +432,7 @@ class Catalog:
             index = {"items": [self.summary(t, hist) for t in titles.values()],
                      "settings": self.store.s["settings"], "scenes": self.scene_list(), "reel": self.reel_list(),
                      "labels": {"intros": self.cfg["intros_title"], "find": self.online.on(), "reel_s": self.cfg.get("reel_scene") or 180,
-                                "sound": self.rig.on()}}
+                                "sound": self.rig.on(), "faces": self.faces.installed()}}
             # title pages are cached against the version too, so it covers everything they are made from
             state = {k: v for k, v in self.store.s.items() if k != "scene_attempts"}
             seen = json.dumps([index, titles, probes, state], separators=(",", ":"), default=str)
@@ -792,6 +794,7 @@ class Catalog:
             out["clips"] = [self.summary(self.titles[c], None) for c in t["clips"] if c in self.titles]
         out["scenes"] = [x for x in self.scene_list() if x["tid"] == tid]
         out["showing"] = self.last_showing(tid)
+        out["faces"] = self.faces.state(t)
         return out
 
     def _log_play(self, sitting):
@@ -808,6 +811,12 @@ class Catalog:
         if room is not None:
             rec["receipt"] = {**(rec.get("receipt") or {}), "room": room}
         playlog.append(self.cfg["data_dir"], {k: v for k, v in rec.items() if v is not None})
+
+    def _faces_from_player(self):
+        try:
+            self.faces.identify()
+        except faces.FaceError as e:
+            self.player.command(["show-text", f"Who's on screen: {e}", 5000])
 
     def _go_on_from_player(self):
         try:

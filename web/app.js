@@ -825,6 +825,14 @@ function showingHtml(sh, runtimeMin) {
     <div class="facts">${f.map(([k, v]) => `<div class="fact"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("")}</div></div>`;
 }
 
+// who's on screen (research only): get this film's cast ready, so a pause names them
+function inSceneHtml(d) {
+  const f = d.faces; const id = d.summary.id;
+  const why = f.ready ? `ready · ${f.cast} of the cast can be named when you pause` : f.building ? "getting the cast ready…" : "pause the film to see who's on screen";
+  return `<div class="section" id="in-scene"><h2>In-scene<span class="why">${why} · research only</span></h2>
+    <div class="btns"><button class="btn small ghost" data-faces-build="${id}"${f.ready || f.building ? " disabled" : ""}>${f.ready ? "✓ In-scene ready" : f.building ? "Building in-scene…" : "✦ Build in-scene"}</button></div></div>`;
+}
+
 async function vTitle(r) {
   const id = r.parts[1];
   const s = S.byId.get(id);
@@ -882,6 +890,7 @@ async function vTitle(r) {
     <div class="btns"><button class="btn small ghost" data-scene-auto="${d.summary.id}">✦ Auto-find scenes</button></div></div>`;
   if (d.seasons) html += seasonsHtml(d, r.q.s);
   if (["film", "concert"].includes(d.kind) && rels.length) html += scenesHtml(d, best || rels[0]);
+  if (d.faces) html += inSceneHtml(d);
   if (d.clips?.length) html += `<div class="section"><h2>Reference clips<span class="why">from your Movie-Demos</span></h2><div class="rail-wrap"><div class="rail" style="padding-left:0">${d.clips.map((c) => wideCard(c, { sub: c.fmt })).join("")}</div></div></div>`;
   if (d.showing) html += showingHtml(d.showing, sm.rt || m.runtime);
   if (rels.length) html += versionsHtml(d, flat, three);
@@ -1406,6 +1415,7 @@ async function settings() {
       <span>Track reading</span><b>${st.probe ? `${st.probe.known} read, ${st.probe.queued + st.probe.active} to go${st.probe.error ? ` · ${esc(st.probe.error)}` : ""}` : "—"}</b>
       <span>Backup</span><b>${st.backup ? `${st.backup.at ? `copied to ${esc(st.backup.to)}, ${new Date(st.backup.at * 1000).toLocaleString()}` : `to ${esc(st.backup.to)}, not yet`}${st.backup.error ? ` · failed: ${esc(st.backup.error)}` : ""}` : "on this disk only"}</b>
       <span>Pictures kept</span><b>${st.pictures?.mb != null ? `${st.pictures.mb.toLocaleString()} MB${st.pictures.limit ? ` of ${st.pictures.limit.toLocaleString()} MB at most` : ", no limit"}` : "not measured yet"}</b>
+      <span>Who's on screen</span><b>${st.faces?.installed ? `research only · ${st.faces.done} film${st.faces.done === 1 ? "" : "s"} ready${st.faces.pending ? `, ${st.faces.pending} of the top ${st.faces.top} to go` : ""}${st.faces.busy ? ` (now: ${esc(st.faces.busy)})` : ""}${st.faces.error ? ` · ${esc(st.faces.error)}` : ""}` : "not installed (tools/faces/install.sh)"}</b>
       <span>Auto scenes</span><b>${st.scenes_auto ? `${st.scenes_auto.enabled ? "on" : "off"} · ${st.scenes_auto.gemini ? "scene book + Gemini" : "scene book only"}${st.scenes_auto.pending ? ` · ${st.scenes_auto.pending} queued` : ""}${st.scenes_auto.running ? ` (${esc(st.scenes_auto.running)})` : ""}${st.scenes_auto.error ? ` · ${esc(st.scenes_auto.error)}` : ""}` : "—"}</b>
     </div>
     <div style="margin-top:20px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small gold" id="rescan">Scan for new files now</button><button class="btn small ghost" id="auto-scenes-all">Find scenes for new films</button><button class="btn small ghost" id="sclose">Close</button></div>
@@ -1423,7 +1433,7 @@ async function settings() {
 
 // one listener for every click
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("#np-mark,#reel-play,#reel-clear,[data-rig],[data-reel-move],[data-reel],[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
+  const t = e.target.closest("[data-faces-build],#np-faces,#np-mark,#reel-play,#reel-clear,[data-rig],[data-reel-move],[data-reel],[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
   if (!t) return;
   if (t.matches(".np button[data-a]")) { e.preventDefault(); await control(t.dataset.a, t.dataset.v); return; }
   if (t.dataset.rig) { rigAct(JSON.parse(t.dataset.rig)); return; }
@@ -1463,6 +1473,8 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.chapSave) { const pos = +t.dataset.pos; const h = fmtTime(pos);
     refreshAfter(async () => { await api("/api/scene", { action: "add", id: t.dataset.chapSave, release: t.dataset.rel, pos, name: t.dataset.name || `Scene at ${h}` }); toast("Kept as a scene"); }); return; }
   if (t.id === "np-mark") { markNow(); return; }
+  if (t.id === "np-faces") { whoNow(); return; }
+  if (t.dataset.facesBuild) { buildInScene(t.dataset.facesBuild, t); return; }
   if (t.dataset.q) { setQuery({ [t.dataset.q]: route().q[t.dataset.q] === t.dataset.v && t.dataset.q !== "tab" && t.dataset.q !== "s" ? "" : t.dataset.v }); return; }
   if (t.dataset.size) { S.posterSize = t.dataset.size; localStorage.foyerSize = S.posterSize; document.documentElement.style.setProperty("--poster", SIZES[S.posterSize]); render(true); return; }
   if (t.dataset.hero) { S.heroGo?.(+t.dataset.hero); S.heroAuto?.(); return; }
@@ -1523,6 +1535,38 @@ async function pollNow() {
   $("#np-fill").style.width = n.dur ? `${Math.min(100, (n.pos / n.dur) * 100)}%` : "0";
   $("#np-time").textContent = n.dur ? `${fmtTime(n.pos)} / ${fmtTime(n.dur)}` : fmtTime(n.pos);
   $("#np-pp").textContent = n.paused ? "▶" : "❚❚";
+  $("#np-faces").hidden = !S.labels.faces || s?.k !== "film";
+  showWho(n.faces);
+}
+// who's on screen (research only): the paused frame's faces, named from the film's own cast
+function showWho(f) {
+  const box = $("#np-who");
+  if (!f) { box.hidden = true; box.dataset.k = ""; return; }
+  const k = JSON.stringify(f);
+  if (box.dataset.k === k) return;
+  box.dataset.k = k; box.hidden = false;
+  box.innerHTML = f.faces.length ? f.faces.map((x) => `<a class="who" href="#/p/${encodeURIComponent(x.name)}" title="${esc(`score ${x.score.toFixed(2)}`)}">${x.photo ? `<img src="${esc(img(x.photo, "w185"))}" alt="">` : ""}<span><b>${esc(x.name)}${x.or ? ` or ${esc(x.or)}` : ""}</b>${x.role ? `<i>${esc(x.role)}</i>` : ""}</span></a>`).join("")
+    + (f.unnamed ? `<span class="who-more">+${f.unnamed} not named</span>` : "")
+    : `<span class="who-more">No one from the cast that Foyer can tell${f.unnamed ? ` (${f.unnamed} face${f.unnamed === 1 ? "" : "s"} not named)` : ""}</span>`;
+}
+async function buildInScene(id, btn) {
+  let r; try { r = await api("/api/faces/build", { id }); } catch { toast("Foyer didn't answer"); return; }
+  if (!r.ok) { toast(`In-scene: ${r.error}`, 6000); return; }
+  btn.disabled = true; btn.textContent = r.state === "ready" ? "✓ In-scene ready" : "Building in-scene…";
+  if (r.state === "ready") return;
+  toast("Getting the cast ready: about half a minute", 4000);
+  for (let i = 0; i < 60; i++) {                      // follow it until it's ready, while this page is open
+    await new Promise((ok) => setTimeout(ok, 3000));
+    if (!document.body.contains(btn)) return;
+    const d = await api(`/api/title/${id}`).catch(() => null);
+    if (d?.faces?.ready) { S.detailCache.set(id, d); btn.textContent = "✓ In-scene ready"; toast(`In-scene ready: ${d.faces.cast} of the cast`, 4000); return; }
+    if (d?.faces && !d.faces.building) { btn.disabled = false; btn.textContent = "✦ Build in-scene"; toast("In-scene couldn't be built; see Settings", 6000); return; }
+  }
+}
+async function whoNow() {
+  let r; try { r = await api("/api/faces/now", {}); } catch { toast("Foyer didn't answer"); return; }
+  if (!r.ok) { toast(`Who's on screen: ${r.error}`, 6000); return; }
+  showWho({ faces: r.faces, unnamed: r.unnamed });
 }
 // a film that stopped arriving midway: say so, and offer to go on from another copy
 function showTrouble(t) {
