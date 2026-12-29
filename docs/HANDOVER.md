@@ -126,7 +126,8 @@ and `docs/handover/castspot.zip` (the same files without git).
 The plan is "The shape of every film" in the author's claude.ai docs; its research and reasoning are there. The author's
 decisions: **dialogue** from their own copies first (subtitle files beside the films, then text tracks inside them),
 OpenSubtitles only where there are none; **fuller story** from Wikipedia plot summaries and screenplays (no audio
-description, no thumbnail captions for now); the **reader** is a small Claude model with the author's API key;
+description, no thumbnail captions for now); the **reader** is Claude itself, in a Claude Desktop session on the author's plan (they have no Anthropic API key, and
+the API is billed separately from a Claude plan, so Foyer never calls it);
 **spoilers**: shapes and turning points are shown on every film, watched or not (but never in the Guest tour);
 **scope**: all five parts below, one PR each, merged when CI is green. **Music** (decided the same day): the score
 becomes a fourth arc; the score model is CLAP (`laion/clap-htsat-fused`, Apache-2.0) with Essentia's arousal and
@@ -190,13 +191,23 @@ in about 180 films (Cognitive Research 2016, doi:10.1186/s41235-016-0029-0)?
 3. **Screenplays:** for films that have one on IMSDb, Script Slug or Daily Script, found by title and year, and
    accepted only when its dialogue clearly overlaps the film's subtitles (else it's another film or too far a draft).
    For the author's own use: kept on this computer only, never in the `backup_to` copy, never in the repo or tests.
-4. **The reader:** a small Claude model through the Anthropic API, **asking the author for the key** (a file path
-   setting, like `tmdb_key_from`). Input: the 100 slices with each slice's subtitle lines (SDH cues kept), the plot
-   summary, and the screenplay's scenes placed on the slices by dialogue matching. Output (JSON, validated): a score
-   per slice from -1 to +1 for how things stand for the main character, and the five turning points of Papalampidi
-   et al. 2019 (opportunity, change of plans, point of no return, major setback, climax) as slice numbers with a
-   line each. Cached per film; re-read only when its inputs change. Log tokens used, and show the total on Settings.
-   The score arc goes to the reader too, slice by slice, so a quiet scene over a creeping score reads as tense.
+4. **The reader: Claude, in a session, not the API.** Foyer makes a reading packet per film and a session reads it:
+   - `foyer shapes packets` writes `shapes/to-read/<key>.json` for every film whose inputs are ready and changed since
+     its last reading: the 100 slices, each with its subtitle lines (SDH cues kept) and its score-arc value, the
+     Wikipedia plot, and the screenplay's scenes placed on the slices by dialogue matching. Beside them,
+     `shapes/to-read/HOW-TO-READ.md` holds the instructions and the exact output format.
+   - The session (you, now; or a later Claude Desktop session asked "read the waiting films") reads each packet and
+     writes `shapes/read/<key>.json`: a score per slice from -1 to +1 for how things stand for the main character, and
+     the five turning points of Papalampidi et al. 2019 (opportunity, change of plans, point of no return, major
+     setback, climax) as slice numbers with one line each, plus `reader` (the model's name) and the date.
+   - `foyer shapes import` checks each file against the format (100 numbers in range, turning points in order, the
+     packet's inputs unchanged since it was written) and files it; anything malformed is reported and left waiting.
+   - Read all 102 films in this session. Keep the packets small enough to read well (subtitle text, not timings), and
+     read them one by one with the same instructions, so films are scored alike.
+   - Settings shows how many films are waiting to be read, and the film page says "not read yet" with the
+     picture-only shape until then. The README explains how to get new films read: open Claude Desktop in the Foyer
+     repo and ask it to read the waiting films. (A Claude Desktop scheduled task could do this weekly; offer it to
+     the author, don't set it up unasked.)
    This becomes the Feeling arc where it exists, and the turning points show as markers on the film's arcs. Where
    the score arc and the dialogue's feeling disagree strongly, mark it on the film's page.
 5. Measure and write in the README: how often the story shape and the picture-only shape agree, and a few films the
