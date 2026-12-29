@@ -51,6 +51,13 @@ faces_top = 100
 faces_on_pause = yes
 # The helper's python; empty = the one install.sh made, under the data folder.
 # faces_python = ~/.local/share/foyer/faces/venv/bin/python
+# Find a scene (on Ask): search the films' thumbnails by description. Needs the helper: bash tools/scenesearch/install.sh.
+# Its vectors are made in the background, never while a film plays.
+scenesearch = yes
+# siglip2 (SigLIP 2 Base, Apache-2.0, the default) or clip (CLIP ViT-B/32, MIT: smaller, English only, weaker).
+scenesearch_model = siglip2
+# The helper's python; empty = the one install.sh made, under the data folder.
+# scenesearch_python = ~/.local/share/foyer/scenesearch/venv/bin/python
 # The room view: the speakers come from Omniphony's measured layout (only read). The room's size and the seat's place in it
 # are yours to give, in feet; until they are, the values below are used and the page says they aren't measured.
 room_layout = ~/.config/omniphony/config.yaml

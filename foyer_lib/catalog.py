@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import ask, autoscene, blind, booth, browse, cachelimit, faces, follow, lab, lanes, names, offsite, picture, playlog, probe, rank, render, rig, scan, score, seekpack, sources, store, tickets, tmdb, webdav, where
+from . import ask, autoscene, blind, booth, browse, cachelimit, faces, follow, lab, lanes, names, offsite, picture, playlog, probe, rank, render, rig, scan, scenesearch, score, seekpack, sources, store, tickets, tmdb, webdav, where
 from .playback import Playback
 from .store import is_moment
 from .player import Player, clock
@@ -87,6 +87,7 @@ class Catalog:
         self.booth = booth.Booth(self)
         self.game = where.Game(self)
         self.follow = follow.Follow(self)
+        self.finder = scenesearch.SceneSearch(cfg, self)
         self.recorder = score.Recorder(cfg, self.rig, self.player)
         self.faces = faces.Faces(cfg, self)
         self.lane = picture.Lane(cfg, self)
@@ -443,7 +444,7 @@ class Catalog:
             index = {"items": [self.summary(t, hist) for t in titles.values()],
                      "settings": self.store.s["settings"], "scenes": self.scene_list(), "reel": self.reel_list(),
                      "labels": {"intros": self.cfg["intros_title"], "find": self.online.on(), "reel_s": self.cfg.get("reel_scene") or 180,
-                                "sound": self.rig.on(), "faces": self.faces.installed()}}
+                                "sound": self.rig.on(), "faces": self.faces.installed(), "scenesearch": self.finder.installed()}}
             # title pages are cached against the version too, so it covers everything they are made from
             state = {k: v for k, v in self.store.s.items() if k != "scene_attempts"}
             seen = json.dumps([index, titles, probes, state], separators=(",", ":"), default=str)

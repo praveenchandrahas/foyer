@@ -39,6 +39,9 @@ DEFAULTS = {
     "rig_url": "http://127.0.0.1:8765",
     "scores": "yes",
     "faces": "yes",                      # who's on screen when a film is paused (research only; needs tools/faces/install.sh)
+    "scenesearch": "yes",                # find a scene by description (needs tools/scenesearch/install.sh)
+    "scenesearch_model": "siglip2",      # siglip2 (SigLIP 2 Base, Apache-2.0) or clip (CLIP ViT-B/32, MIT: faster, English only)
+    "scenesearch_python": "",            # the helper's python; empty = ~/.local/share/foyer/scenesearch/venv/bin/python
     "faces_python": "",                  # the face helper's python; empty = ~/.local/share/foyer/faces/venv/bin/python
     "faces_top": "100",                  # how many top films get their cast ready in the background
     "faces_on_pause": "yes",             # say who's on screen each time a film is paused (otherwise only when asked)
@@ -118,7 +121,7 @@ def load():
     s = dict(DEFAULTS)
     if cp.has_section("foyer"):
         s.update({k: v.strip() for k, v in cp.items("foyer")})
-    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library", "gemini_key_from", "scenebook", "webdav_from", "faces_python", "orender_dir", "render_bridges"):
+    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library", "gemini_key_from", "scenebook", "webdav_from", "faces_python", "orender_dir", "render_bridges", "scenesearch_python"):
         s[k] = os.path.expanduser(s[k])
     if s["ffprobe"]:
         from . import probe
@@ -159,7 +162,7 @@ def load():
         s["reel_scene"] = max(5.0, float(s["reel_scene"] or 180))
     except ValueError:
         s["reel_scene"] = 180.0
-    for k in ("prefer_original_audio", "prefer_imax", "probe", "auto_scenes", "scores", "faces", "faces_on_pause", "render"):
+    for k in ("prefer_original_audio", "prefer_imax", "probe", "auto_scenes", "scores", "faces", "faces_on_pause", "render", "scenesearch"):
         s[k] = str(s[k]).lower() in ("yes", "true", "1", "on")
     if not s["tmdb_key"]:
         s["tmdb_key"] = os.environ.get("TMDB_KEY") or _key_from_ini(s["tmdb_key_from"])
