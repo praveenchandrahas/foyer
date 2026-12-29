@@ -1521,7 +1521,7 @@ async function pollNow() {
   if (n.failed && n.failed.at !== S.failShown) { S.failShown = n.failed.at; if (!act) toast(n.failed.msg, 8000); }
   showTrouble(n.trouble);
   const bar = $("#np");
-  if (!n.playing) { bar.hidden = true; document.body.classList.remove("playing"); return; }
+  if (!n.playing) { bar.hidden = true; $("#who-panel").hidden = true; document.body.classList.remove("playing"); return; }
   bar.hidden = false; document.body.classList.add("playing");
   const s = n.id && S.byId.get(n.id);
   $("#np-title").textContent = n.title || "Playing";
@@ -1538,17 +1538,23 @@ async function pollNow() {
   $("#np-faces").hidden = !S.labels.faces || s?.k !== "film";
   showWho(n.faces);
 }
-// who's on screen (research only): the paused frame's faces, named from the film's own cast
+// who's on screen (research only): while paused, the frame's faces named from the film's own cast, as large cards
 function showWho(f) {
-  const box = $("#np-who");
-  if (!f) { box.hidden = true; box.dataset.k = ""; return; }
-  const k = JSON.stringify(f);
-  if (box.dataset.k === k) return;
-  box.dataset.k = k; box.hidden = false;
-  box.innerHTML = f.faces.length ? f.faces.map((x) => `<a class="who" href="#/p/${encodeURIComponent(x.name)}" title="${esc(`score ${x.score.toFixed(2)}`)}">${x.photo ? `<img src="${esc(img(x.photo, "w185"))}" alt="">` : ""}<span><b>${esc(x.name)}${x.or ? ` or ${esc(x.or)}` : ""}</b>${x.role ? `<i>${esc(x.role)}</i>` : ""}</span></a>`).join("")
-    + (f.unnamed ? `<span class="who-more">+${f.unnamed} not named</span>` : "")
-    : `<span class="who-more">No one from the cast that Foyer can tell${f.unnamed ? ` (${f.unnamed} face${f.unnamed === 1 ? "" : "s"} not named)` : ""}</span>`;
+  const box = $("#who-panel");
+  const k = f ? JSON.stringify(f) : "";
+  const on = !!f && k !== S.whoGone && (S.now.paused || Date.now() < (S.whoUntil || 0));
+  box.hidden = !on;
+  if (!on || box.dataset.k === k) return;
+  box.dataset.k = k;
+  const card = (x) => `<a class="who-card" href="#/p/${encodeURIComponent(x.name)}" title="${esc(`${x.name} · score ${x.score.toFixed(2)}`)}">
+      <div class="who-face">${x.photo ? `<img src="${esc(img(x.photo, "w185"))}" alt="">` : ph({ t: x.name })}</div>
+      <b>${esc(x.name)}</b>${x.role ? `<i>as ${esc(x.role)}</i>` : ""}${x.or ? `<small>or ${esc(x.or)}</small>` : ""}</a>`;
+  const more = f.unnamed ? `${f.unnamed} more face${f.unnamed === 1 ? "" : "s"} not named` : "";
+  box.innerHTML = `<div class="who-head"><b>On screen</b><span class="why">named from the film's cast · research only</span><button class="who-x" id="who-x" title="Hide" aria-label="Hide">×</button></div>
+    ${f.faces.length ? `<div class="who-cards">${f.faces.map(card).join("")}</div>` : `<p class="who-none">No one from the cast that Foyer can tell.</p>`}
+    ${more && f.faces.length ? `<p class="who-more">${more}</p>` : ""}`;
 }
+$("#who-panel").addEventListener("click", (e) => { if (e.target.closest("#who-x")) { S.whoGone = $("#who-panel").dataset.k; $("#who-panel").hidden = true; } });
 async function buildInScene(id, btn) {
   let r; try { r = await api("/api/faces/build", { id }); } catch { toast("Foyer didn't answer"); return; }
   if (!r.ok) { toast(`In-scene: ${r.error}`, 6000); return; }
@@ -1566,6 +1572,7 @@ async function buildInScene(id, btn) {
 async function whoNow() {
   let r; try { r = await api("/api/faces/now", {}); } catch { toast("Foyer didn't answer"); return; }
   if (!r.ok) { toast(`Who's on screen: ${r.error}`, 6000); return; }
+  S.whoUntil = Date.now() + 10000; S.whoGone = null;
   showWho({ faces: r.faces, unnamed: r.unnamed });
 }
 // a film that stopped arriving midway: say so, and offer to go on from another copy

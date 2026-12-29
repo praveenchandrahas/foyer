@@ -169,6 +169,7 @@ class Showing:
         self.channels = None
         self.loudest = None
         self.frames = 0
+        self.skipped = {}                   # level frames not taken, by why: kept with the showing, to find out what went wrong
         self.why = None                     # why no levels were read, as the receipt will say it
         self.rig = None
         self.clip0 = self.clip1 = None
@@ -292,24 +293,31 @@ class Recorder:
             return
         peak, rms = j.get("peak"), j.get("rms")
         if peak is None or rms is None:                 # CamillaDSP answers, but has no levels: it isn't processing
+            s.skipped["no levels"] = s.skipped.get("no levels", 0) + 1
             if not s.frames:
                 s.why = "CamillaDSP gave no levels (it wasn't processing sound)"
             return
         if not s.channels or not isinstance(peak, list) or not isinstance(rms, list) or not (len(peak) == len(rms) == len(s.channels)):
-            return
+            return self._skip(s, "shape")
         now = self.player.now or {}
-        if now.get("path") != s.path or now.get("paused") or now.get("buffering") or now.get("pos") is None:
-            return
+        if now.get("path") != s.path:
+            return self._skip(s, "another file")
+        if now.get("paused") or now.get("buffering") or now.get("pos") is None:
+            return self._skip(s, "paused or waiting")
         t = j.get("t") if isinstance(j.get("t"), (int, float)) else time.time()
         ahead = t - (now.get("at") or 0)
         if not -0.5 <= ahead <= STALE_S:
-            return
+            return self._skip(s, "position too old" if ahead > 0 else "position ahead of the level")
         sec = int(now["pos"] + max(0.0, ahead))
         with s.lock:
             s.fold.add(sec, peak, rms, now.get("volume"), now.get("mute"))
         s.frames += 1
         s.why = None
         s.loudest = [max(a, _db(b)) for a, b in zip(s.loudest, peak)] if s.loudest and len(s.loudest) == len(peak) else [_db(b) for b in peak]
+
+    @staticmethod
+    def _skip(s, why):
+        s.skipped[why] = s.skipped.get(why, 0) + 1
 
     def _flush(self, s, everything=False, showing=None):
         s.flushed = time.time()
@@ -337,7 +345,12 @@ class Recorder:
                 hit = self.done.pop(p, None)
                 return hit[1] if hit else None
         s.stop.set()
-        self._flush(s, everything=True, showing={"at": int(time.time()), "frames": s.frames})
+        showing = {"at": int(time.time()), "frames": s.frames}
+        if s.skipped:
+            showing["skipped"] = dict(s.skipped)
+        if s.why and not s.frames:
+            showing["why"] = s.why
+        self._flush(s, everything=True, showing=showing)
         room = {"secs": s.saved}
         if s.rig:
             room["rig"] = s.rig
@@ -345,7 +358,7 @@ class Recorder:
             room["loudest"] = dict(zip(s.channels, [round(x, 1) for x in s.loudest]))
         else:
             room["why"] = s.why or "no levels arrived while the film played"
-        if s.clip0 is not None and s.clip1 is not None and s.clip1 >= s.clip0:
+        if s.frames and s.clip0 is not None and s.clip1 is not None and s.clip1 >= s.clip0:      # a count from a DSP that wasn't processing isn't a zero
             room["clipped"] = s.clip1 - s.clip0
         if keep:
             with self.lock:
