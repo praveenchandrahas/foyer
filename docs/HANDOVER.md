@@ -126,8 +126,9 @@ and `docs/handover/castspot.zip` (the same files without git).
 The plan is "The shape of every film" in the author's claude.ai docs; its research and reasoning are there. The author's
 decisions: **dialogue** from their own copies first (subtitle files beside the films, then text tracks inside them),
 OpenSubtitles only where there are none; **fuller story** from Wikipedia plot summaries and screenplays (no audio
-description, no thumbnail captions for now); the **reader** is Claude itself, in a Claude Desktop session on the author's plan (they have no Anthropic API key, and
-the API is billed separately from a Claude plan, so Foyer never calls it);
+description, no thumbnail captions for now); the **reader** is Gemini's free tier first, through the Gemini key Foyer already has (`gemini_key` or `gemini_key_from`; reuse `GeminiClient` in `foyer_lib/autoscene.py`, used by
+automatic scenes), and Claude in a Claude Desktop session for whatever Gemini's daily free quota leaves unread (the
+author has no Anthropic API key, so Foyer never calls Anthropic's API);
 **spoilers**: shapes and turning points are shown on every film, watched or not (but never in the Guest tour);
 **scope**: all five parts below, one PR each, merged when CI is green. **Music** (decided the same day): the score
 becomes a fourth arc; the score model is CLAP (`laion/clap-htsat-fused`, Apache-2.0) with Essentia's arousal and
@@ -191,23 +192,35 @@ in about 180 films (Cognitive Research 2016, doi:10.1186/s41235-016-0029-0)?
 3. **Screenplays:** for films that have one on IMSDb, Script Slug or Daily Script, found by title and year, and
    accepted only when its dialogue clearly overlaps the film's subtitles (else it's another film or too far a draft).
    For the author's own use: kept on this computer only, never in the `backup_to` copy, never in the repo or tests.
-4. **The reader: Claude, in a session, not the API.** Foyer makes a reading packet per film and a session reads it:
+4. **The readers: Gemini's free tier, then Claude Desktop.** Foyer makes a reading packet per film; Gemini reads what
+   its free quota allows each day, and a Claude Desktop session reads the rest.
    - `foyer shapes packets` writes `shapes/to-read/<key>.json` for every film whose inputs are ready and changed since
      its last reading: the 100 slices, each with its subtitle lines (SDH cues kept) and its score-arc value, the
      Wikipedia plot, and the screenplay's scenes placed on the slices by dialogue matching. Beside them,
-     `shapes/to-read/HOW-TO-READ.md` holds the instructions and the exact output format.
-   - The session (you, now; or a later Claude Desktop session asked "read the waiting films") reads each packet and
-     writes `shapes/read/<key>.json`: a score per slice from -1 to +1 for how things stand for the main character, and
-     the five turning points of Papalampidi et al. 2019 (opportunity, change of plans, point of no return, major
-     setback, climax) as slice numbers with one line each, plus `reader` (the model's name) and the date.
-   - `foyer shapes import` checks each file against the format (100 numbers in range, turning points in order, the
-     packet's inputs unchanged since it was written) and files it; anything malformed is reported and left waiting.
-   - Read all 102 films in this session. Keep the packets small enough to read well (subtitle text, not timings), and
-     read them one by one with the same instructions, so films are scored alike.
-   - Settings shows how many films are waiting to be read, and the film page says "not read yet" with the
-     picture-only shape until then. The README explains how to get new films read: open Claude Desktop in the Foyer
-     repo and ask it to read the waiting films. (A Claude Desktop scheduled task could do this weekly; offer it to
-     the author, don't set it up unasked.)
+     `shapes/to-read/HOW-TO-READ.md` holds the instructions and the exact output format. **Both readers get the same
+     instructions and format,** word for word, so a film is scored alike whoever reads it.
+   - **Gemini, automatically:** a background job sends waiting packets to Gemini's free tier, one per request, using a
+     Flash model available on the free tier (check AI Studio for which, and its limits; they change). It answers in the
+     same JSON format (ask for JSON output). On a 429 RESOURCE_EXHAUSTED for the day's quota, it stops until the
+     quota resets (midnight Pacific time) and leaves the rest waiting; on a per-minute limit it waits and retries. It
+     must leave room for automatic scenes, which use the same key: keep a few requests a day for them (a setting,
+     `shapes_gemini_reserve`). Tell the author in the README that free-tier inputs may be used by Google to improve
+     its products: the packets hold subtitles, plot summaries and screenplay text, nothing about the author.
+   - **Claude Desktop, for the rest:** when asked "read the waiting films" (or in this build session, for whatever
+     Gemini hasn't done), read each waiting packet with the same instructions and write `shapes/read/<key>.json`.
+   - The answer, from either: a score per slice from -1 to +1 for how things stand for the main character, and the five
+     turning points of Papalampidi et al. 2019 (opportunity, change of plans, point of no return, major setback,
+     climax) as slice numbers with one line each, plus `reader` (`gemini:<model>` or `claude:<model>`) and the date.
+   - `foyer shapes import` (and the Gemini job, for its own answers) checks each against the format (100 numbers in
+     range, turning points in order, the packet's inputs unchanged) and files it; anything malformed is reported and
+     left waiting.
+   - **Do the two readers agree?** Have both read the same 5 films the author knows well, and write in the README how
+     close their arcs are (correlation, and whether they name the same shape and turning points). If they disagree
+     badly, tell the author before mixing them across the library.
+   - Settings shows how many films each reader has read, how many are waiting, and when Gemini's quota resets; the
+     film page says which reader read it, or "not read yet" with the picture-only shape. The README explains how to get
+     the waiting ones read by Claude Desktop. (A Claude Desktop scheduled task could do it weekly; offer it to the
+     author, don't set it up unasked.)
    This becomes the Feeling arc where it exists, and the turning points show as markers on the film's arcs. Where
    the score arc and the dialogue's feeling disagree strongly, mark it on the film's page.
 5. Measure and write in the README: how often the story shape and the picture-only shape agree, and a few films the
