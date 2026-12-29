@@ -23,7 +23,8 @@ TOP = 8
 BRIGHT_S = 120          # the brightest / most colourful stretch is the best this long
 DARK_MIN_S = 60         # a near-black stretch is at least this long ...
 DARK_SHARE = 50         # ... with at least this share (%) of each preview near black
-OVERHEAD_S = 60         # the most sound overhead: the loudest ceiling over this long
+OVERHEAD_S = 60         # the most sound overhead: the loudest ceiling over this long ...
+OVERHEAD_MIN_DB = -80.0  # ... when it carries any sound at all: a 5.1 mix's empty ceiling isn't an answer
 JUMP_QUIET_S = 10       # a jump: this long of quiet ...
 JUMP_LOUD_S = 3         # ... then the loudest of this long, compared
 CREDITS_GAP_S = 90      # the end credits: near-black previews running to the end, gaps up to this long allowed ...
@@ -33,7 +34,7 @@ BASS_MIN_S = 5          # ... for at least this long, one missing second allowed
 
 QUESTIONS = [
     {"id": "overhead", "label": "Most sound overhead", "needs": "sound",
-     "how": f"the loudest {OVERHEAD_S} s of the ceiling speakers (mean RMS, as recorded)"},
+     "how": f"the loudest {OVERHEAD_S} s of the ceiling speakers (mean RMS, as recorded); a film whose ceiling stays silent isn't listed"},
     {"id": "jump", "label": "Biggest quiet-to-loud jump", "needs": "sound",
      "how": f"the loudest {JUMP_LOUD_S} s against the {JUMP_QUIET_S} s before it, all speakers together"},
     {"id": "bass", "label": "Longest deep bass", "needs": "sound",
@@ -151,7 +152,7 @@ def sound_answers(s):
     out = {}
     sampled = bool(s.get("sampled"))            # held between samples: a jump would only be where one sample meets the next
     b = best_window(ceil, OVERHEAD_S)
-    if b:
+    if b and b[1] > OVERHEAD_MIN_DB:
         out["overhead"] = (b[0], b[0] + OVERHEAD_S, round(b[1], 1), f"ceiling at {b[1]:.1f} dBFS RMS on average")
     best = None
     for t in range(JUMP_QUIET_S, end - JUMP_LOUD_S + 1) if not sampled else ():
