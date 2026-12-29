@@ -27,7 +27,7 @@ import threading
 import time
 import urllib.parse
 
-from . import room, score
+from . import mkv, room, score
 
 FIRST_S = 300                       # after Foyer starts, before the first round
 EVERY_S = 3600
@@ -37,6 +37,8 @@ STALL_S = 30                        # nothing out of orender for this long while
 RESUME_S = (3, 30, 120)             # the next piece starts this far past where the last stopped, further if it stops at once
 MAX_PIECES = 12
 WATCH_S = 1.0
+WINDOW_S = 4                        # a sampled stretch; its first second is left out (the renderer settles on the objects)
+RENDERS = 4                         # stretches rendered at once, while up to `render_fetches` are being read
 KINDS = ("film", "concert")
 BRIDGES = {"dolby": "libharletty_dolby_bridge.so", "dts": "libharletty_dts_bridge.so"}
 UPMIXED = "its track has no objects: in the theatre its ceiling comes from the live upmixer, which rendering doesn't run"
@@ -191,10 +193,28 @@ def save(data_dir, key, rec):
         os.replace(p + ".tmp", p)
 
 
+def filled(s):
+    """A sampled record as the lanes, Ask and the room read it: each sampled second held until the next one (never for
+    longer than the sampling interval, nor past the film's end). The file keeps only what was measured; anything else is returned as it is."""
+    sm = (s or {}).get("sampled")
+    if not sm:
+        return s
+    every = int(sm.get("every") or 20)
+    rows = {int(k): v for k, v in s["rows"].items()}
+    secs = sorted(rows)
+    end = int(s.get("dur") or 0) or None
+    out = {}
+    for i, sec in enumerate(secs):
+        stop = min(secs[i + 1] if i + 1 < len(secs) else sec + every, sec + every, end or sec + every)
+        for x in range(sec, stop):
+            out[str(x)] = rows[sec]
+    return dict(s, rows=out)
+
+
 def levels_for(data_dir, key):
     """What a film's sound lanes are drawn from: the recorded score, unless it is empty or covers less than half of what
     was rendered, in which case the rendered levels. (score or None, "recorded" | "rendered" | None)"""
-    rec, ren = score.load(data_dir, key), load(data_dir, key)
+    rec, ren = score.load(data_dir, key), filled(load(data_dir, key))
     n_rec = len((rec or {}).get("rows") or {})
     n_ren = len((ren or {}).get("rows") or {})
     if n_rec and n_rec * 2 >= n_ren:
@@ -212,6 +232,9 @@ class Renderer:
         self.dir = os.path.expanduser(cfg.get("orender_dir") or "~/.local/share/foyer/orender")
         self.bridge_dir = os.path.expanduser(cfg.get("render_bridges") or "~/.local/opt/mpv-object-audio/lib")
         self.top = cfg.get("render_top", 10)
+        self.every = int(cfg.get("render_every", 20) or 0)      # sample a stretch every this many seconds; 0 = the whole file
+        self.fetches = max(1, int(cfg.get("render_fetches", 8) or 8))
+        self._full = set()                  # title ids asked to be rendered whole
         self.on = cfg.get("render", True)
         self.state = {"pending": 0, "busy": None, "progress": None, "error": None, "skipped": {}}
         self._asked = []                    # title ids asked for from the film page, done first
@@ -262,7 +285,8 @@ class Renderer:
         elif r:
             why = self.missing()
         return {"can": bool(r) and not why, "why": why, "state": state, "progress": self.state.get("progress") if state == "busy" else None,
-                "have": {"secs": len(have["rows"]), "track": have.get("track"), "name": have.get("name"), "made": have.get("made")} if have else None,
+                "have": {"secs": len(have["rows"]), "track": have.get("track"), "name": have.get("name"), "made": have.get("made"),
+                         "sampled": have.get("sampled")} if have else None,
                 "track": tr.get("desc") if r else None, "error": self.state["skipped"].get(t["id"])}
 
     def ranked(self):
@@ -296,8 +320,9 @@ class Renderer:
             out.append(t)
         return out
 
-    def request(self, tid):
-        """Render this film next. Raises LookupError (unknown), ValueError (nothing to render, with why)."""
+    def request(self, tid, full=False):
+        """Render this film next: sampled, or the whole file (`full`). Raises LookupError (unknown), ValueError (nothing
+        to render, with why)."""
         t = self.cat.titles.get(tid)
         if not t:
             raise LookupError(tid)
@@ -312,6 +337,8 @@ class Renderer:
         with self._lock:
             if tid not in self._asked and self.state.get("busy_id") != tid:
                 self._asked.append(tid)
+            if full:
+                self._full.add(tid)
             self.state["skipped"].pop(tid, None)
         self._wake.set()
         return self.for_title(t)
@@ -385,6 +412,156 @@ class Renderer:
         if why:
             raise Stopped(why[0])
         return {start + s: row for s, row in rows.items()}, codes, tails, bool(stalled)
+
+    def render_film(self, t, stop=None, full=False):
+        """Sampled when it can be (a Matroska file with an index, and render_every set), else the whole file."""
+        if not full and self.every:
+            try:
+                return self.sample_one(t, stop)
+            except mkv.NotIndexed:
+                pass
+        return self.render_one(t, stop)
+
+    def reader(self, r):
+        """(read(start, end) -> bytes, size) for a copy: from the WebDAV side in Foyer itself when there is one (no link on
+        any command line), else from the file."""
+        dav = self.cat.dav
+        if dav and dav.covers(r["path"]):
+            size = dav.link(r["path"])[1]
+            return (lambda a, b: b"".join(dav.read(r["path"], a, b - 1))), size
+
+        def read(a, b):
+            with open(r["path"], "rb") as f:
+                f.seek(a)
+                return f.read(b - a)
+        return read, os.path.getsize(r["path"])
+
+    def window(self, idx, blob, t1, at, index, fmt, cfg_copy):
+        """Render one sampled stretch from the clusters in `blob`: {film second: row}, its first second left out."""
+        ff = self.which("ffmpeg") or "ffmpeg"
+        extract = [ff, "-nostdin", "-v", "fatal", "-f", "matroska", "-i", "-", "-map", f"0:a:{index}", "-ss", f"{max(0.0, at - t1):.3f}",
+                   "-t", str(WINDOW_S), "-c", "copy", "-f", fmt, "-"]
+        _, rend, measure = self.commands("", index, fmt, cfg_copy)
+        env = dict(os.environ, LD_LIBRARY_PATH=self.dir)
+        nice = (lambda: os.nice(10))
+        procs = []
+        try:
+            a = self.popen(extract, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, preexec_fn=nice)
+            procs.append(a)
+            b = self.popen(rend, stdin=a.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, preexec_fn=nice)
+            procs.append(b)
+            a.stdout.close()
+            c = self.popen(measure, stdin=b.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, preexec_fn=nice)
+            procs.append(c)
+            b.stdout.close()
+
+            def feed():
+                try:
+                    a.stdin.write(idx.head)
+                    a.stdin.write(blob)
+                except (BrokenPipeError, OSError):
+                    pass
+                finally:
+                    try:
+                        a.stdin.close()
+                    except OSError:
+                        pass
+            th = threading.Thread(target=feed, daemon=True)
+            th.start()
+            lv = Levels()
+            for raw in c.stdout:
+                lv.feed(raw.decode("utf-8", "replace"))
+            rows = lv.close()
+            for p in procs:
+                p.wait()
+            th.join(5)
+        finally:
+            for p in procs:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+        return {at + s: row for s, row in rows.items() if 1 <= s < WINDOW_S}
+
+    def sample_one(self, t, stop=None):
+        """Render a stretch every `render_every` seconds, reading only the clusters that hold them, several at once so the
+        line stays full. Raises mkv.NotIndexed (the file can only be read whole), Stopped, NotInstalled, ValueError."""
+        miss = self.missing()
+        if miss:
+            raise NotInstalled(miss)
+        r, tr, k = choose(t)
+        if not r:
+            raise ValueError(k)
+        fmt, _ = k
+        dur = r.get("dur") or 0
+        if not dur:
+            raise mkv.NotIndexed("the copy's length isn't known")
+        names, plan = layout(self.layout_path())
+        title = (t.get("meta") or {}).get("title") or t.get("title")
+        began = time.time()
+        read, size = self.reader(r)
+        idx = mkv.Index(read, size)
+        every = int(self.every)
+        starts = list(range(every // 2, int(dur) - WINDOW_S, every))
+        halt, lock, sem = threading.Event(), threading.Lock(), threading.Semaphore(RENDERS)
+        rows, failed, done, why = {}, [], [0], []
+
+        def watch():
+            while not halt.is_set():
+                reason = ("a film started" if self.busy() else "Foyer was asked to stop" if stop and stop.is_set()
+                          else "it took longer than four hours" if time.time() - began > TIMEOUT_S else None)
+                if reason:
+                    why.append(reason)
+                    halt.set()
+                    return
+                time.sleep(WATCH_S)
+
+        def one(at, cfg_copy):
+            if halt.is_set():
+                return
+            sp = idx.span(at, WINDOW_S)
+            if not sp:
+                return
+            try:
+                blob = read(sp[0], sp[1])
+                if halt.is_set():
+                    return
+                with sem:
+                    got = self.window(idx, blob, sp[2], at, int(tr["aid"]) - 1, fmt, cfg_copy)
+            except (OSError, ValueError) as e:
+                failed.append(f"{at}: {e}")
+                return
+            with lock:
+                for s, row in got.items():
+                    rows.setdefault(s, row)
+                done[0] += 1
+                self.state["progress"] = min(0.99, done[0] / max(1, len(starts)))
+
+        with tempfile.TemporaryDirectory(prefix="foyer-render-") as tmp:
+            cfg_copy = os.path.join(tmp, "config.yaml")             # orender is given a copy: the real one is never written
+            shutil.copyfile(self.layout_path(), cfg_copy)
+            threading.Thread(target=watch, daemon=True).start()
+            import concurrent.futures
+            try:
+                with concurrent.futures.ThreadPoolExecutor(self.fetches) as pool:
+                    for f in [pool.submit(one, at, cfg_copy) for at in starts]:
+                        f.result()
+            finally:
+                stopped = bool(why)
+                halt.set()
+        if stopped:
+            raise Stopped(why[0])
+        if len(failed) > 0.1 * len(starts) or done[0] < 0.9 * len(starts):
+            raise ValueError(f"only {done[0]} of {len(starts)} sampled stretches could be rendered" + (f" ({failed[0]})" if failed else ""))
+        width = max((len(x["r"]) for x in rows.values()), default=0)
+        if width != len(names):
+            raise ValueError(f"orender gave {width} channels, but the layout has {len(names)}")
+        rec = {"v": 1, "key": self.cat.score_key(t), "title": title, "source": "rendered", "channels": names, "plan": plan,
+               "rows": {str(s): row for s, row in sorted(rows.items())}, "release": r["id"], "name": r.get("name") or os.path.basename(r["path"]),
+               "aid": tr.get("aid"), "track": tr.get("desc"), "engine": self.version(), "layout": self.layout_path(),
+               "made": int(time.time()), "took": round(time.time() - began, 1), "relayed": bool(self.cat.dav), "breaks": [],
+               "sampled": {"every": every, "kept": WINDOW_S - 1, "stretches": done[0]}, "dur": round(dur)}
+        save(self.data_dir, rec["key"], rec)
+        return rec
 
     def render_one(self, t, stop=None):
         """Render one film and save it. Raises Stopped, NotInstalled, or ValueError / OSError with what went wrong.
@@ -483,7 +660,7 @@ class Renderer:
             self.state.update(busy=(t.get("meta") or {}).get("title") or t.get("title"), busy_id=t["id"], progress=0.0)
             done = False
             try:
-                self.render_one(t, stop)
+                self.render_film(t, stop, full=t["id"] in self._full)
                 n += 1
                 done = True
                 self.state["error"] = None
@@ -502,6 +679,7 @@ class Renderer:
                     with self._lock:
                         if t["id"] in self._asked:
                             self._asked.remove(t["id"])
+                        self._full.discard(t["id"])
                 self.state.update(busy=None, busy_id=None, progress=None)
         self.state["pending"] = len([t for t in self.todo() if t["id"] not in self.state["skipped"]]) if self.on else 0
         return n

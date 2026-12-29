@@ -312,7 +312,7 @@ def make_handler(cat):
                         return self.send_json({"ok": False, "error": str(e)})
                 if p == "/api/render":                 # render this film's object track for its sound lanes, next
                     try:
-                        return self.send_json({"ok": True, "state": cat.renderer.request(b.get("id"))})
+                        return self.send_json({"ok": True, "state": cat.renderer.request(b.get("id"), full=bool(b.get("full")))})
                     except LookupError:
                         return self.send_json({"error": "no such title"}, 404)
                     except ValueError as e:

@@ -849,20 +849,22 @@ async function initLanes(id, d) {
   if (pic) notes.push(`Picture: relative brightness and colour of the preview thumbnails (one every ${pic.interval} s), not light measured on the screen; from ${esc(pic.name || "the best copy")}.`);
   else notes.push("Picture: no seekthumbs thumbnails for this film yet.");
   const ren = L.render || {};
-  if (snd?.source === "rendered") notes.push(`Sound: rendered from the file, not recorded. Omniphony's renderer${snd.engine ? ` ${esc(snd.engine)}` : ""} worked the ${esc(snd.track || "object track")} of ${esc(snd.name || "a copy")} out for the measured layout, without playing it: the loudest speaker of each group, before room EQ, bass management (Sub is the LFE channel alone) and mpv's volume, so it reads louder than a showing. A recorded showing takes its place once it covers half the film.`);
+  if (snd?.source === "rendered" && snd.sampled) notes.push(`Sound: rendered from the file, not recorded, and sampled: ${snd.sampled.kept} s of every ${snd.sampled.every} s were rendered, and each is held until the next, so short moments between them are missed. Omniphony's renderer${snd.engine ? ` ${esc(snd.engine)}` : ""} worked the ${esc(snd.track || "object track")} of ${esc(snd.name || "a copy")} out for the measured layout, without playing it: the loudest speaker of each group, before room EQ, bass management (Sub is the LFE channel alone) and mpv's volume. A recorded showing takes its place once it covers half the film.`);
+  else if (snd?.source === "rendered") notes.push(`Sound: rendered from the file, not recorded. Omniphony's renderer${snd.engine ? ` ${esc(snd.engine)}` : ""} worked the ${esc(snd.track || "object track")} of ${esc(snd.name || "a copy")} out for the measured layout, without playing it: the loudest speaker of each group, before room EQ, bass management (Sub is the LFE channel alone) and mpv's volume, so it reads louder than a showing. A recorded showing takes its place once it covers half the film.`);
   else notes.push(snd ? `Sound: the loudest speaker of each group, as sent to the amplifiers (after EQ, and after mpv's volume), from ${snd.showings} showing${snd.showings === 1 ? "" : "s"} covering ${fmtSecsLong(snd.secs)}. Gaps weren't recorded.`
     : "Sound: no showing recorded yet. The lanes fill in as you watch, when the sound goes through CamillaDSP.");
-  const renLine = () => ren.state === "busy" ? `Rendering the ${esc(ren.track || "track")} now${ren.progress != null ? ` (${Math.round(ren.progress * 100)}%)` : ""}: the whole file is read once, while nothing plays.`
+  const renLine = () => ren.state === "busy" ? `Rendering the ${esc(ren.track || "track")} now${ren.progress != null ? ` (${Math.round(ren.progress * 100)}%)` : ""}, while nothing plays.`
     : ren.state === "queued" ? "Waiting to render: it starts when nothing is playing."
     : ren.error ? `The last render failed: ${esc(ren.error)}` : "";
-  const renBtn = ren.can && !ren.state && !ren.have && snd?.source !== "recorded"
-    ? ` <button class="btn small ghost" id="lanes-render" title="Read the file once and render its ${esc(ren.track || "object track")} with orender, without playing it">Render the sound lanes</button>` : "";
+  const whole = !!ren.have?.sampled;           // sampled already: offer the whole file
+  const renBtn = ren.can && !ren.state && (!ren.have || whole) && snd?.source !== "recorded"
+    ? ` <button class="btn small ghost" id="lanes-render" data-full="${whole ? 1 : ""}" title="${whole ? "Read the whole file and render every second" : `Render its ${esc(ren.track || "object track")} with orender, without playing it`}">${whole ? "Render it all (reads the whole file)" : "Render the sound lanes"}</button>` : "";
   if (!snd && ren.why && !ren.can) notes.push(`Rendering: ${esc(ren.why)}.`);
   if (renLine() || renBtn) notes.push(renLine() + renBtn);
   $("#lanes-note").innerHTML = notes.join("<br>");
   $("#lanes-render")?.addEventListener("click", async (e) => {
     e.target.disabled = true;
-    let r; try { r = await api("/api/render", { id }); } catch { toast("Foyer didn't answer"); e.target.disabled = false; return; }
+    let r; try { r = await api("/api/render", { id, full: !!e.target.dataset.full }); } catch { toast("Foyer didn't answer"); e.target.disabled = false; return; }
     if (!r.ok) { toast(r.error, 6000); e.target.disabled = false; return; }
     toast("Queued: the sound lanes are rendered when nothing is playing. Come back to this page later.", 5000);
     e.target.replaceWith(document.createTextNode("Waiting to render: it starts when nothing is playing."));
@@ -1738,7 +1740,7 @@ function askItem(x, i, shelf) {
     <div class="ask-n">${i + 1}</div>
     <div class="ask-art" data-play="${x.tid}" data-args='${args}' title="Play from ${fmtTime(x.start)}">${imgTag(pic, x.title, img(s.b, "w780"))}<span class="play-orb">${PLAY}</span></div>
     <div class="ask-txt"><a class="t" href="#/t/${x.tid}">${esc(x.title)}${x.year ? ` <span class="y">${x.year}</span>` : ""}</a>
-      <div class="m">${esc(x.text)}</div><div class="w">${fmtTime(x.start)} to ${fmtTime(x.end)}${shelf ? " · demo shelf" : ""}${x.source === "rendered" ? " · rendered" : ""}</div></div>
+      <div class="m">${esc(x.text)}</div><div class="w">${fmtTime(x.start)} to ${fmtTime(x.end)}${shelf ? " · demo shelf" : ""}${x.source === "rendered" ? (x.sampled ? " · rendered, sampled" : " · rendered") : ""}</div></div>
     <a class="btn small ghost" href="#/room?id=${x.tid}&from=${x.start}&to=${x.end}" title="Replay it in the room view">Room</a></div>`;
 }
 const REEL_MOMENT_S = 300;                  // a reel takes this much of a long stretch, from its start
@@ -1788,7 +1790,7 @@ async function roomReplay(room, tid, from, to) {
   const col = (P.channels || []).reduce((m, n, i) => (m[n] = i, m), {});
   const have = Object.keys(P.rows).length;
   $("#room-sub").textContent = `${P.title}, ${fmtTime(P.start)} to ${fmtTime(P.end)}`;
-  const line = have && P.source === "rendered" ? `Replaying what Omniphony's renderer worked out for each speaker from the file (RMS per second, before room EQ, bass management and mpv's volume): no showing of this stretch was recorded. This is a replay, not the live sound.`
+  const line = have && P.source === "rendered" ? `Replaying what Omniphony's renderer worked out for each speaker from the file (RMS per second, before room EQ, bass management and mpv's volume)${P.sampled ? `, sampled: ${P.sampled.kept} s of every ${P.sampled.every} s, each held until the next` : ""}. No showing of this stretch was recorded. This is a replay, not the live sound.`
     : have ? `Replaying what each speaker was sent in a recorded showing (RMS per second, after EQ and mpv's volume): ${have} of ${P.end - P.start} seconds here were recorded. This is a replay, not the live sound.`
     : "No showing of this stretch was recorded, so the speakers stay dark. The screen follows the preview thumbnails.";
   $("#room-note").innerHTML = line + "<br>" + $("#room-note").innerHTML;
