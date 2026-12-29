@@ -228,7 +228,7 @@ class Game(unittest.TestCase):
         r = self.game.rounds[0]
         p = next(d["p"] for d in sound if d["t"] == "pos")
         self.assertAlmostEqual(math.degrees(math.atan2(-p[0], p[1])), r["az"], delta=0.5)        # where it played is where the round says
-        self.assertLessEqual(math.dist(p, (0, 0, 0)), where.SOUND_R + 1e-6)
+        self.assertLessEqual(math.dist(p, (0, 0, 0)), where.SOUND_R + 0.002)                      # rounded to the millimetre
         v = self.game.view()
         self.assertNotIn("az", json.dumps(v["shown"]))                                          # the page doesn't know yet
         v = self.game.answer(r["az"], r["el"])
