@@ -220,7 +220,7 @@ The format bridges (harletty-bridge) are the player's, from `~/.local/opt/mpv-ob
 
 | Question | From | How |
 |---|---|---|
-| Most sound overhead | scores | the loudest 60 s of the ceiling speakers |
+| Most sound overhead | scores | the loudest 60 s of the ceiling speakers; a film whose ceiling stays silent (a 5.1 or 7.1 mix rendered from the file) isn't listed |
 | Biggest quiet-to-loud jump | scores | the loudest 3 s against the 10 s before it, all speakers together |
 | Longest deep bass | scores | the longest run of the sub at −35 dBFS RMS or more |
 | Brightest stretch | picture lanes | the brightest 2 minutes of the previews |

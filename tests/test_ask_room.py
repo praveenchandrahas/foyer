@@ -144,6 +144,11 @@ class Questions(unittest.TestCase):
         self.assertGreater(a["jump"][2], 25)
         self.assertEqual(a["bass"][:3], (220, 240, 20))
         self.assertEqual(ask.sound_answers(None), {})
+        for r in rows.values():
+            r["r"][2] = r["r"][3] = -120.0                               # a 5.1 mix: nothing on the ceiling, ever
+        a = ask.sound_answers({"channels": chans, "rows": {str(k): v for k, v in rows.items()}})
+        self.assertNotIn("overhead", a)                                  # not an answer, at the bottom of the list
+        self.assertEqual(a["bass"][:3], (220, 240, 20))
 
 
 class OnThePage(unittest.TestCase):
