@@ -1,21 +1,28 @@
-"""Rendered sound lanes: what each speaker would be sent, worked out from a film's object track without playing it.
+"""Rendered sound lanes: what each speaker would be sent, worked out from a film's own mix without playing it.
 
-A recorded score (score.py) needs the film to be watched. For a film whose track is an object mix (Atmos in TrueHD or
-DD+, DTS:X), Omniphony's own renderer can do the same work offline: ffmpeg copies the track out of the file as it is,
-orender (the renderer the player uses, run as a program: see tools/render/install.sh) renders it to the speakers of the
-measured layout in Omniphony's config.yaml, and a second ffmpeg measures each speaker's peak and RMS level per second.
-Nothing is played, and the rig's audio path is not touched: orender writes to a pipe, never to PipeWire.
+A recorded score (score.py) needs the film to be watched. The same levels can be worked out offline from the file:
 
-What this gives is not what a showing records. The levels are Omniphony's output before CamillaDSP: no room EQ, no
-bass management (the sub lane is the LFE channel alone), no mpv volume, and peaks over 0 dBFS are possible, since the
-output is floating point. The film page, Ask the library and the room view say which kind they show. A 5.1 or 7.1
-track has no objects: in the theatre its ceiling comes from the live upmixer, which this doesn't run, so such a film
-isn't rendered, and the reason is kept.
+  an object mix (Atmos in TrueHD or DD+, DTS:X): ffmpeg copies the track out of the file as it is, orender (the renderer
+    the player uses, run as a program: see tools/render/install.sh) renders it to the speakers of the measured layout in
+    Omniphony's config.yaml, and a second ffmpeg measures each speaker's peak and RMS level per second;
+  a channel mix (5.1, 7.1, stereo): ffmpeg decodes it and folds it onto the layout's bed speakers by name (a 7.1 track's
+    back pair into the side surrounds, at -3 dB each, as ffmpeg folds it), and measures them. Its ceiling stays empty:
+    the mix has none. In the theatre the router's bed upmix adds some, which this doesn't model.
 
-The whole file is read once (the track is spread through it), over Foyer's own WebDAV relay when there is one, so the
-signed link never appears on a command line. Among a film's copies with an object track the smallest is read. The job
-runs only while nothing plays: when a film starts, the render is stopped and done again later. One file per film:
-rendered/<key>.json.gz in the data folder, shaped like a score."""
+Nothing is played, and the rig's audio path is not touched: everything writes to a pipe, never to PipeWire.
+
+Only the film's own mix is used: the track the ranking marks as the original (an Atmos remix of a 5.1 film is not the
+film's sound), from a copy of the whole film (not DISC1 of a split one), and a lossless one (TrueHD, DTS-HD MA, PCM,
+FLAC) whenever any copy has it: DD+ and the other lossy formats squeeze the dynamic range and the LFE.
+
+What this gives is not what a showing records. The levels are before CamillaDSP: no room EQ, no bass management (the sub
+lane is the LFE channel alone), no mpv volume, and peaks over 0 dBFS are possible, since the output is floating point.
+The film page, Ask the library and the room view say which kind they show.
+
+A Matroska file with an index is sampled (a stretch every `render_every` seconds, reading only the clusters that hold
+them); anything else is read whole, over Foyer's own WebDAV relay when there is one, so the signed link never appears on
+a command line. The job runs only while nothing plays: when a film starts, the render is stopped and done again later.
+One file per film: rendered/<key>.json.gz in the data folder, shaped like a score."""
 import gzip
 import json
 import os
@@ -41,7 +48,12 @@ WINDOW_S = 4                        # a sampled stretch; its first second is lef
 RENDERS = 4                         # stretches rendered at once, while up to `render_fetches` are being read
 KINDS = ("film", "concert")
 BRIDGES = {"dolby": "libharletty_dolby_bridge.so", "dts": "libharletty_dts_bridge.so"}
-UPMIXED = "its track has no objects: in the theatre its ceiling comes from the live upmixer, which rendering doesn't run"
+CHANNELS = ("matroska", None)      # a channel mix: copied out in Matroska and decoded by ffmpeg, no renderer
+LOSSLESS = ("Atmos (TrueHD)", "TrueHD", "DTS-HD MA", "DTS:X", "PCM", "FLAC")
+# Omniphony's speaker names (as room.lane_name gives them) -> the channel of a decoded mix that plays on that speaker
+BED = {"FL": "FL", "FR": "FR", "FC": "FC", "LFE": "LFE", "SL": "SL", "SR": "SR", "LS": "SL", "RS": "SR", "BL": "BL", "BR": "BR",
+       "RL": "BL", "RR": "BR", "LB": "BL", "RB": "BR", "SBL": "BL", "SBR": "BR", "BC": "BC", "FLC": "FLC", "FRC": "FRC"}
+FF_ORDER = ("FL", "FR", "FC", "LFE", "BL", "BR", "FLC", "FRC", "BC", "SL", "SR")       # ffmpeg's own order of those channels
 _save_lock = threading.Lock()
 
 
@@ -66,6 +78,15 @@ def object_kind(desc):
     return None
 
 
+def kind(desc):
+    """How a track is read: (format, bridge) for an object mix, CHANNELS for any other."""
+    return object_kind(desc) or CHANNELS
+
+
+def lossless(desc):
+    return (desc or "").startswith(LOSSLESS)
+
+
 def played_track(r):
     """The track the player takes from this copy: the one Foyer picked, else the default, else the first."""
     tracks = r.get("tracks") or []
@@ -74,39 +95,51 @@ def played_track(r):
     return t or next((x for x in tracks if x.get("default")), None) or (tracks[0] if tracks else None)
 
 
-ADDED = "its original mix has no objects: the object tracks in your copies were added (a remix or upmix), not the film's own"
 PART = 0.8                          # a copy shorter than this share of the longest is one part of a split film (DISC1, CD1)
 
 
 def choose(t):
-    """(copy, track, (format, bridge)) to render for a title, or (None, None, why). Only the film's original mix: a copy
-    whose played track the ranking marks as added (a remix, an upmix, an Atmos track only the hybrids carry) isn't used,
-    nor one part of a film split across files. Of the copies left whose played track is an object mix, the smallest."""
+    """(copy, track, kind) to render for a title, or (None, None, why). Only the film's original mix: when the ranking
+    marks one in any copy, each copy's original track (whatever a pin makes the player take), else the track it plays;
+    never one part of a film split across files. Of those, a lossless track before a lossy one (DD+ squeezes the dynamic
+    range and the LFE), then an object mix before a channel one, then the smallest file."""
     rels = [r for r in t.get("releases") or [] if not r.get("disc") and not r.get("is3d") and r.get("path")]
     longest = max((r.get("dur") or 0 for r in rels), default=0)
     marked = any(x.get("original") for r in rels for x in r.get("tracks") or [])
-    cands, seen, added, part = [], False, False, False
+    cands, seen, part = [], False, False
     for r in rels:
-        tr = played_track(r)
-        if not tr:
+        if not r.get("tracks"):
             continue
         seen = True
-        k = object_kind(tr.get("desc"))
-        if not k:
-            continue
-        if marked and not tr.get("original"):
-            added = True
+        tr = next((x for x in r["tracks"] if x.get("original")), None) if marked else played_track(r)
+        if not tr:                                                      # this copy has only added tracks (a dub, a remix)
             continue
         if longest and r.get("dur") and r["dur"] < PART * longest:      # a copy whose length isn't known yet is kept
             part = True
             continue
-        cands.append((r.get("size") or 0, r, tr, k))
+        k = kind(tr.get("desc"))
+        cands.append(((not lossless(tr.get("desc")), k is CHANNELS, r.get("size") or 0), r, tr, k))
     if not cands:
-        why = ADDED if added else "its only copies with an object track are parts of a film split across files" if part else UPMIXED
-        return None, None, (why if seen else "its copies' tracks haven't been read yet")
+        return None, None, ("its only copies with its original mix are parts of a film split across files" if part
+                            else "its copies' tracks haven't been read yet" if not seen else "none of its copies has a track to read")
     cands.sort(key=lambda c: c[0])
     _, r, tr, k = cands[0]
     return r, tr, k
+
+
+def bed(names):
+    """For a channel mix: (ffmpeg's channel layout to fold the decoded mix to, {layout index: index in what comes out}),
+    from the layout's speaker names. Speakers with no channel of their own (the ceiling) get none."""
+    want = {i: BED[n] for i, n in enumerate(names) if n in BED}
+    out = [c for c in FF_ORDER if c in set(want.values())]
+    return "+".join(out), {i: out.index(c) for i, c in want.items()}
+
+
+def placed(rows, where, width):
+    """Decoded rows ({sec: {"p", "r"}} in ffmpeg's order) laid out in the layout's order, the floor where nothing plays."""
+    f = score.FLOOR_DB
+    return {s: {k: [row[k][where[i]] if i in where and where[i] < len(row[k]) else f for i in range(width)] for k in ("p", "r")}
+            for s, row in rows.items()}
 
 
 # ------------------------------------------------------------------ the layout: channel names and roles, in orender's order
@@ -154,7 +187,7 @@ class Levels:
         m = _FRAME.search(line)
         if m:
             self._close()
-            self.sec, self._cur = int(float(m.group(1)) + 1e-6), {}
+            self.sec, self._cur = int(float(m.group(1)) + 0.5), {}        # nearest: a decoded stream's seconds come out at 0.9995, 2.0015
             return
         m = _STAT.search(line)
         if m and self._cur is not None:
@@ -275,11 +308,14 @@ class Renderer:
     def installed(self):
         return bool(self.exe() and self.which("ffmpeg") and self.bridges())
 
-    def missing(self):
-        if not self.exe():
-            return "orender isn't installed (bash tools/render/install.sh)"
+    def missing(self, k=None):
+        """What is missing to render a track of this kind (any kind: everything), or None."""
         if not self.which("ffmpeg"):
             return "ffmpeg isn't installed"
+        if k is CHANNELS:
+            return None                             # decoded by ffmpeg alone
+        if not self.exe():
+            return "orender isn't installed (bash tools/render/install.sh)"
         if not self.bridges():
             return f"no format bridges in {self.bridge_dir}"
         return None
@@ -297,14 +333,14 @@ class Renderer:
         if r and not self.on:
             why = "rendering is off in foyer.ini (render = no)"
         elif r:
-            why = self.missing()
+            why = self.missing(k)
         return {"can": bool(r) and not why, "why": why, "state": state, "progress": self.state.get("progress") if state == "busy" else None,
                 "have": {"secs": len(have["rows"]), "track": have.get("track"), "name": have.get("name"), "made": have.get("made"),
-                         "sampled": have.get("sampled")} if have else None,
-                "track": tr.get("desc") if r else None, "error": self.state["skipped"].get(t["id"])}
+                         "sampled": have.get("sampled"), "decoded": have.get("decoded")} if have else None,
+                "track": tr.get("desc") if r else None, "decoded": bool(r) and k is CHANNELS, "error": self.state["skipped"].get(t["id"])}
 
     def ranked(self):
-        """Films worth rendering first: in progress, on My List, then the most voted. Only those with an object track."""
+        """Films worth rendering first: in progress, on My List, then the most voted. Only those whose own mix can be read."""
         cat = self.cat
         wl = set((cat.store.s.get("watchlist") or {}).keys())
         films = [t for t in list(cat.titles.values()) if t["kind"] in KINDS and choose(t)[0]]
@@ -345,7 +381,7 @@ class Renderer:
             raise ValueError(f"This film can't be rendered: {why}.")
         if not self.on:
             raise ValueError("Rendering is off in foyer.ini (render = no).")
-        miss = self.missing()
+        miss = self.missing(choose(t)[2])
         if miss:
             raise ValueError(f"Can't render: {miss}.")
         with self._lock:
@@ -365,48 +401,60 @@ class Renderer:
             return f"http://127.0.0.1:{self.cfg['port']}/dav/{r['id']}/{urllib.parse.quote(os.path.basename(r['path']))}"
         return r["path"]
 
-    def commands(self, src, index, fmt, cfg_path, start=0):
-        """The three programs of one piece. From `start` (seconds), the file is sought to and every packet before it is
-        dropped (the output -ss 0): stream copy would otherwise begin at the keyframe before, seconds early."""
+    def commands(self, src, index, k, cfg_path, start=0, fold=None):
+        """The programs of one piece, as [(name, command, env)]: the reader, orender (an object mix only) and the measurer.
+        From `start` (seconds), the file is sought to and every packet before it is dropped (the output -ss 0): stream copy
+        would otherwise begin at the keyframe before, seconds early. A channel mix is decoded by the measurer and folded to
+        `fold` (bed()'s channel layout)."""
         ff = self.which("ffmpeg") or "ffmpeg"
+        fmt = k[0]
         net = ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "30"] if src.startswith("http") else []
         seek, trim = (["-ss", str(start)], ["-ss", "0"]) if start else ([], [])
         extract = [ff, "-nostdin", "-v", "fatal", *net, *seek, "-i", src, "-map", f"0:a:{index}", *trim, "-c", "copy", "-f", fmt, "-"]
+        stats = ("aresample=48000,asetnsamples=n=48000:p=0,astats=metadata=1:reset=1:measure_perchannel=RMS_level+Peak_level"
+                 ":measure_overall=none,ametadata=print:file=-")
+        if k is CHANNELS:
+            measure = [ff, "-nostdin", "-v", "error", "-f", "matroska", "-i", "-", "-af",
+                       f"aformat=sample_fmts=flt:channel_layouts={fold},{stats}", "-f", "null", "-"]
+            return [("ffmpeg (reading the track)", extract, None), ("ffmpeg (decoding and measuring)", measure, None)]
         render = [self.exe(), "--config", cfg_path, "--loglevel", "error", "render", "--no-osc", "--no-continuous"]
         for b in self.bridges().values():
             render += ["--bridge-path", b]
         render += ["--output-backend", "file", "--output-file", "-", "--output-file-format", "caf", "-"]
-        measure = [ff, "-nostdin", "-v", "error", "-f", "caf", "-i", "-", "-af",
-                   "aresample=48000,asetnsamples=n=48000:p=0,astats=metadata=1:reset=1:measure_perchannel=RMS_level+Peak_level"
-                   ":measure_overall=none,ametadata=print:file=-", "-f", "null", "-"]
-        return extract, render, measure
+        measure = [ff, "-nostdin", "-v", "error", "-f", "caf", "-i", "-", "-af", stats, "-f", "null", "-"]
+        return [("ffmpeg (reading the track)", extract, None), ("orender", render, dict(os.environ, LD_LIBRARY_PATH=self.dir)),
+                ("ffmpeg (measuring)", measure, None)]
+
+    def chain(self, stages, first_in, procs):
+        """Start the programs piped one into the next, adding each to `procs` as it starts; the first reads `first_in`
+        (DEVNULL, or PIPE to be fed). stages: [(name, command, env, stderr)]."""
+        nice = (lambda: os.nice(10))
+        for _, cmd, env, err in stages:
+            kw = {"env": env} if env else {}
+            p = self.popen(cmd, stdin=procs[-1].stdout if procs else first_in, stdout=subprocess.PIPE, stderr=err,
+                           preexec_fn=nice, **kw)
+            if procs:
+                procs[-1].stdout.close()
+            procs.append(p)
+        return procs
 
     def busy(self):
         return bool(self.cat.player.now.get("playing"))
 
-    def piece(self, tmp, src, index, fmt, cfg_copy, start, dur, stop, began):
-        """One run of the three programs from `start`: (rows by film second, exit codes, error tails, stalled). Raises
-        Stopped when a film starts. `stalled`: orender gave nothing for STALL_S while the file was still being read (the
-        bridge stops at some breaks in a stream, such as an interval, and then only swallows the rest)."""
-        extract, rend, measure = self.commands(src, index, fmt, cfg_copy, start)
-        env = dict(os.environ, LD_LIBRARY_PATH=self.dir)
-        errs = [open(os.path.join(tmp, f"err{start}-{i}"), "w+b") for i in range(3)]
-        nice = (lambda: os.nice(10))
+    def piece(self, tmp, src, index, k, cfg_copy, start, dur, stop, began, fold=None):
+        """One run of the programs from `start`: (rows by film second, [(program, exit code, error tail)], stalled).
+        Raises Stopped when a film starts. `stalled`: nothing came out for STALL_S while the file was still being read
+        (orender's bridge stops at some breaks in a stream, such as an interval, and then only swallows the rest)."""
+        stages = self.commands(src, index, k, cfg_copy, start, fold)
+        errs = [open(os.path.join(tmp, f"err{start}-{i}"), "w+b") for i in range(len(stages))]
         procs, tails, why, stalled = [], [], [], []
         lv = Levels()
         seen = [time.time()]                    # when the last second came out
         try:
-            a = self.popen(extract, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errs[0], preexec_fn=nice)
-            procs.append(a)
-            b = self.popen(rend, stdin=a.stdout, stdout=subprocess.PIPE, stderr=errs[1], env=env, preexec_fn=nice)
-            procs.append(b)
-            a.stdout.close()
-            c = self.popen(measure, stdin=b.stdout, stdout=subprocess.PIPE, stderr=errs[2], preexec_fn=nice)
-            procs.append(c)
-            b.stdout.close()
+            self.chain([(n, c, e, f) for (n, c, e), f in zip(stages, errs)], subprocess.DEVNULL, procs)
             threading.Thread(target=self._watch, args=(procs, stop, began, why, seen, stalled), daemon=True).start()
             last = None
-            for raw in c.stdout:
+            for raw in procs[-1].stdout:
                 lv.feed(raw.decode("utf-8", "replace"))
                 if lv.sec != last:
                     last, seen[0] = lv.sec, time.time()
@@ -425,7 +473,7 @@ class Renderer:
                 f.close()
         if why:
             raise Stopped(why[0])
-        return {start + s: row for s, row in rows.items()}, codes, tails, bool(stalled)
+        return {start + s: row for s, row in rows.items()}, [(n, c, e) for (n, _, _), c, e in zip(stages, codes, tails)], bool(stalled)
 
     def render_film(self, t, stop=None, full=False):
         """Sampled when it can be (a Matroska file with an index, and render_every set), else the whole file."""
@@ -450,24 +498,16 @@ class Renderer:
                 return f.read(b - a)
         return read, os.path.getsize(r["path"])
 
-    def window(self, idx, blob, t1, at, index, fmt, cfg_copy):
+    def window(self, idx, blob, t1, at, index, k, cfg_copy, fold=None):
         """Render one sampled stretch from the clusters in `blob`: {film second: row}, its first second left out."""
         ff = self.which("ffmpeg") or "ffmpeg"
         extract = [ff, "-nostdin", "-v", "fatal", "-f", "matroska", "-i", "-", "-map", f"0:a:{index}", "-ss", f"{max(0.0, at - t1):.3f}",
-                   "-t", str(WINDOW_S), "-c", "copy", "-f", fmt, "-"]
-        _, rend, measure = self.commands("", index, fmt, cfg_copy)
-        env = dict(os.environ, LD_LIBRARY_PATH=self.dir)
-        nice = (lambda: os.nice(10))
+                   "-t", str(WINDOW_S), "-c", "copy", "-f", k[0], "-"]
+        stages = [("ffmpeg (reading the stretch)", extract, None)] + self.commands("", index, k, cfg_copy, fold=fold)[1:]
         procs = []
         try:
-            a = self.popen(extract, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, preexec_fn=nice)
-            procs.append(a)
-            b = self.popen(rend, stdin=a.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, preexec_fn=nice)
-            procs.append(b)
-            a.stdout.close()
-            c = self.popen(measure, stdin=b.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, preexec_fn=nice)
-            procs.append(c)
-            b.stdout.close()
+            self.chain([(n, c, e, subprocess.DEVNULL) for n, c, e in stages], subprocess.PIPE, procs)
+            a = procs[0]
 
             def feed():
                 try:
@@ -483,7 +523,7 @@ class Renderer:
             th = threading.Thread(target=feed, daemon=True)
             th.start()
             lv = Levels()
-            for raw in c.stdout:
+            for raw in procs[-1].stdout:
                 lv.feed(raw.decode("utf-8", "replace"))
             rows = lv.close()
             for p in procs:
@@ -496,21 +536,50 @@ class Renderer:
                     p.wait()
         return {at + s: row for s, row in rows.items() if 1 <= s < WINDOW_S}
 
-    def sample_one(self, t, stop=None):
-        """Render a stretch every `render_every` seconds, reading only the clusters that hold them, several at once so the
-        line stays full. Raises mkv.NotIndexed (the file can only be read whole), Stopped, NotInstalled, ValueError."""
-        miss = self.missing()
-        if miss:
-            raise NotInstalled(miss)
+    def prepare(self, t):
+        """(copy, track, kind, layout names, plan, fold, where) for a film, or raises ValueError / NotInstalled."""
         r, tr, k = choose(t)
         if not r:
             raise ValueError(k)
-        fmt, _ = k
+        miss = self.missing(k)
+        if miss:
+            raise NotInstalled(miss)
+        names, plan = layout(self.layout_path())
+        fold, where = bed(names) if k is CHANNELS else (None, None)
+        if k is CHANNELS and not fold:
+            raise ValueError("the layout has no bed speakers by the names a channel mix plays on (FL, FR, FC, LFE, SL, SR, ...)")
+        return r, tr, k, names, plan, fold, where
+
+    def record(self, t, r, tr, k, names, plan, where, rows, began, **extra):
+        """Check the rows against the layout, place a decoded mix's channels, save, and return the record."""
+        width = max((len(x["r"]) for x in rows.values()), default=0)
+        if k is CHANNELS:
+            if width != len(set(where.values())):
+                raise ValueError(f"ffmpeg gave {width} channels, but the layout's bed has {len(set(where.values()))}")
+            rows = placed(rows, where, len(names))
+        elif width != len(names):
+            raise ValueError(f"orender gave {width} channels, but the layout has {len(names)}")
+        rec = {"v": 1, "key": self.cat.score_key(t), "title": (t.get("meta") or {}).get("title") or t.get("title"), "source": "rendered",
+               "channels": names, "plan": plan, "rows": {str(s): row for s, row in sorted(rows.items())}, "release": r["id"],
+               "name": r.get("name") or os.path.basename(r["path"]), "aid": tr.get("aid"), "track": tr.get("desc"),
+               "engine": "ffmpeg" if k is CHANNELS else self.version(), "layout": self.layout_path(), "made": int(time.time()),
+               "took": round(time.time() - began, 1), "relayed": bool(self.cat.dav), **extra}
+        if k is CHANNELS:
+            rec["decoded"] = {"fold": self.fold_text(where, names)}
+        save(self.data_dir, rec["key"], rec)
+        return rec
+
+    @staticmethod
+    def fold_text(where, names):
+        return ", ".join(n for i, n in enumerate(names) if i in where)
+
+    def sample_one(self, t, stop=None):
+        """Render a stretch every `render_every` seconds, reading only the clusters that hold them, several at once so the
+        line stays full. Raises mkv.NotIndexed (the file can only be read whole), Stopped, NotInstalled, ValueError."""
+        r, tr, k, names, plan, fold, where = self.prepare(t)
         dur = r.get("dur") or 0
         if not dur:
             raise mkv.NotIndexed("the copy's length isn't known")
-        names, plan = layout(self.layout_path())
-        title = (t.get("meta") or {}).get("title") or t.get("title")
         began = time.time()
         read, size = self.reader(r)
         idx = mkv.Index(read, size)
@@ -540,7 +609,7 @@ class Renderer:
                 if halt.is_set():
                     return
                 with sem:
-                    got = self.window(idx, blob, sp[2], at, int(tr["aid"]) - 1, fmt, cfg_copy)
+                    got = self.window(idx, blob, sp[2], at, int(tr["aid"]) - 1, k, cfg_copy, fold)
             except (OSError, ValueError) as e:
                 failed.append(f"{at}: {e}")
                 return
@@ -566,41 +635,25 @@ class Renderer:
             raise Stopped(why[0])
         if len(failed) > 0.1 * len(starts) or done[0] < 0.9 * len(starts):
             raise ValueError(f"only {done[0]} of {len(starts)} sampled stretches could be rendered" + (f" ({failed[0]})" if failed else ""))
-        width = max((len(x["r"]) for x in rows.values()), default=0)
-        if width != len(names):
-            raise ValueError(f"orender gave {width} channels, but the layout has {len(names)}")
-        rec = {"v": 1, "key": self.cat.score_key(t), "title": title, "source": "rendered", "channels": names, "plan": plan,
-               "rows": {str(s): row for s, row in sorted(rows.items())}, "release": r["id"], "name": r.get("name") or os.path.basename(r["path"]),
-               "aid": tr.get("aid"), "track": tr.get("desc"), "engine": self.version(), "layout": self.layout_path(),
-               "made": int(time.time()), "took": round(time.time() - began, 1), "relayed": bool(self.cat.dav), "breaks": [],
-               "sampled": {"every": every, "kept": WINDOW_S - 1, "stretches": done[0]}, "dur": round(dur)}
-        save(self.data_dir, rec["key"], rec)
-        return rec
+        return self.record(t, r, tr, k, names, plan, where, rows, began, breaks=[],
+                           sampled={"every": every, "kept": WINDOW_S - 1, "stretches": done[0]}, dur=round(dur))
 
     def render_one(self, t, stop=None):
         """Render one film and save it. Raises Stopped, NotInstalled, or ValueError / OSError with what went wrong.
 
         When the output stops before the film's end (orender stalls, or ends cleanly, at a break in the stream), the
         rest is rendered in another piece, sought to just past where it stopped; the seconds skipped stay empty."""
-        miss = self.missing()
-        if miss:
-            raise NotInstalled(miss)
-        r, tr, k = choose(t)
-        if not r:
-            raise ValueError(k)
-        fmt, _ = k
-        names, plan = layout(self.layout_path())
+        r, tr, k, names, plan, fold, where = self.prepare(t)
         src = self.source(r)
-        title = (t.get("meta") or {}).get("title") or t.get("title")
         dur = r.get("dur") or 0
         began = time.time()
-        rows, breaks, start, tries = {}, [], 0, 0
+        rows, breaks, start, tries, last = {}, [], 0, 0, []
         with tempfile.TemporaryDirectory(prefix="foyer-render-") as tmp:
             cfg_copy = os.path.join(tmp, "config.yaml")             # orender is given a copy: the real one is never written
             shutil.copyfile(self.layout_path(), cfg_copy)
             while True:
-                got, codes, tails, stalled = self.piece(tmp, src, int(tr["aid"]) - 1, fmt, cfg_copy, start, dur, stop, began)
-                bad = [(n, c, e) for n, c, e in zip(("ffmpeg (reading the track)", "orender", "ffmpeg (measuring)"), codes, tails) if c]
+                got, last, stalled = self.piece(tmp, src, int(tr["aid"]) - 1, k, cfg_copy, start, dur, stop, began, fold)
+                bad = [(n, c, e) for n, c, e in last if c]
                 if bad and not stalled:
                     n, c, e = bad[0]
                     raise ValueError(f"{n} stopped (exit {c})" + (f": {e.splitlines()[-1]}" if e else ""))
@@ -619,19 +672,12 @@ class Renderer:
                 if start >= dur:
                     break
         if not rows:
-            raise ValueError("nothing came out of orender" + (f": {tails[1].splitlines()[-1]}" if tails[1] else ""))
+            n, _, e = next((x for x in last if x[2]), last[-2] if len(last) > 1 else ("ffmpeg", 0, ""))
+            raise ValueError(f"nothing came out of {n}" + (f": {e.splitlines()[-1]}" if e else ""))
         end = max(rows) + 1
         if dur and end < 0.97 * dur:                        # cut short: not kept as the whole film
             raise ValueError(f"only {end} s of the film's {round(dur)} s came out")
-        width = max(len(x["r"]) for x in rows.values())
-        if width != len(names):
-            raise ValueError(f"orender gave {width} channels, but the layout has {len(names)}")
-        rec = {"v": 1, "key": self.cat.score_key(t), "title": title, "source": "rendered", "channels": names, "plan": plan,
-               "rows": {str(s): row for s, row in sorted(rows.items())}, "release": r["id"], "name": r.get("name") or os.path.basename(r["path"]),
-               "aid": tr.get("aid"), "track": tr.get("desc"), "engine": self.version(), "layout": self.layout_path(),
-               "made": int(time.time()), "took": round(time.time() - began, 1), "relayed": src != r["path"], "breaks": breaks}
-        save(self.data_dir, rec["key"], rec)
-        return rec
+        return self.record(t, r, tr, k, names, plan, where, rows, began, breaks=breaks, relayed=src != r["path"])
 
     def _watch(self, procs, stop, began, why, seen, stalled):
         """Stops the render when a film starts, when asked, or when it has taken too long; ends the piece when orender

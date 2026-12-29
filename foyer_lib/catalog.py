@@ -823,7 +823,7 @@ class Catalog:
         s = score.load(self.cfg["data_dir"], key)
         source = "recorded"
         if not s or not any(start <= int(k) < end for k in s["rows"]):
-            s2 = render.filled(render.load(self.cfg["data_dir"], key))      # nothing recorded here: what orender made of the file
+            s2 = render.filled(render.load(self.cfg["data_dir"], key))      # nothing recorded here: what was rendered from the file
             if s2:
                 s, source = s2, "rendered"
         rows = {}
@@ -839,7 +839,8 @@ class Catalog:
                       "rows": [(r[:4] if r else None) for r in pic["rows"][int(start // iv):int(end // iv) + 1]]}
         return {"tid": tid, "title": m.get("title") or t.get("title"), "start": start, "end": end,
                 "channels": (s or {}).get("channels") or [], "rows": rows, "secs": len((s or {}).get("rows") or {}),
-                "picture": colour, "source": source if s else None, "sampled": (s or {}).get("sampled") if source == "rendered" else None}
+                "picture": colour, "source": source if s else None, "sampled": (s or {}).get("sampled") if source == "rendered" else None,
+                "decoded": bool((s or {}).get("decoded")) if source == "rendered" else None}
 
     def _log_play(self, sitting):
         """One line in the play log for a sitting the player reports, named as the catalogue knows the file."""

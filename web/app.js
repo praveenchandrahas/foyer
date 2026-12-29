@@ -858,8 +858,12 @@ async function initLanes(id, d) {
   if (pic) notes.push(`Picture: in each stretch, how much of the preview thumbnails (one every ${pic.interval} s) is near black (navy, from the bottom: the stretches a projector shows worst) and how much is lit, in its colour; the line is how bright it is, and the row below how colourful, each against the rest of this film. From the thumbnails' coded values, not light measured on the screen, from ${esc(pic.name || "the best copy")}.`);
   else notes.push("Picture: no seekthumbs thumbnails for this film yet.");
   const ren = L.render || {};
-  if (snd?.source === "rendered" && snd.sampled) notes.push(`Sound: rendered from the file, not recorded, and sampled: ${snd.sampled.kept} s of every ${snd.sampled.every} s were rendered, and each is held until the next, so short moments between them are missed. Omniphony's renderer${snd.engine ? ` ${esc(snd.engine)}` : ""} worked the ${esc(snd.track || "object track")} of ${esc(snd.name || "a copy")} out for the measured layout, without playing it: before room EQ, bass management (Sub is the LFE channel alone) and mpv's volume. A recorded showing takes its place once it covers half the film.`);
-  else if (snd?.source === "rendered") notes.push(`Sound: rendered from the file, not recorded. Omniphony's renderer${snd.engine ? ` ${esc(snd.engine)}` : ""} worked the ${esc(snd.track || "object track")} of ${esc(snd.name || "a copy")} out for the measured layout, without playing it: before room EQ, bass management (Sub is the LFE channel alone) and mpv's volume, so it reads louder than a showing. A recorded showing takes its place once it covers half the film.`);
+  if (snd?.source === "rendered") {
+    const how = snd.decoded
+      ? `ffmpeg decoded the film's own ${esc(snd.track || "mix")} from ${esc(snd.name || "a copy")} onto the speakers it plays on (${esc(snd.decoded.fold)}), without playing it. The mix has no ceiling, so Ceiling stays empty: in the theatre the bed upmix adds some, which isn't modelled here`
+      : `Omniphony's renderer${snd.engine ? ` ${esc(snd.engine)}` : ""} worked the film's own ${esc(snd.track || "object track")} of ${esc(snd.name || "a copy")} out for the measured layout, without playing it`;
+    notes.push(`Sound: rendered from the file, not recorded${snd.sampled ? `, and sampled: ${snd.sampled.kept} s of every ${snd.sampled.every} s were rendered, and each is held until the next, so short moments between them are missed` : ""}. ${how}. Levels are before room EQ, bass management (Sub is the LFE channel alone) and mpv's volume${snd.sampled ? "" : ", so they read louder than a showing"}. A recorded showing takes its place once it covers half the film.`);
+  }
   else notes.push(snd ? `Sound: as sent to the amplifiers (after EQ, and after mpv's volume), from ${snd.showings} showing${snd.showings === 1 ? "" : "s"} covering ${fmtSecsLong(snd.secs)}. Gaps weren't recorded.`
     : "Sound: no showing recorded yet. The Score fills in as you watch, when the sound goes through CamillaDSP.");
   const renLine = () => ren.state === "busy" ? `Rendering the ${esc(ren.track || "track")} now${ren.progress != null ? ` (${Math.round(ren.progress * 100)}%)` : ""}, while nothing plays.`
@@ -867,7 +871,7 @@ async function initLanes(id, d) {
     : ren.error ? `The last render failed: ${esc(ren.error)}` : "";
   const whole = !!ren.have?.sampled;           // sampled already: offer the whole file
   const renBtn = ren.can && !ren.state && (!ren.have || whole) && snd?.source !== "recorded"
-    ? ` <button class="btn small ghost" id="lanes-render" data-full="${whole ? 1 : ""}" title="${whole ? "Read the whole file and render every second" : `Render its ${esc(ren.track || "object track")} with orender, without playing it`}">${whole ? "Render it all (reads the whole file)" : "Render the sound lanes"}</button>` : "";
+    ? ` <button class="btn small ghost" id="lanes-render" data-full="${whole ? 1 : ""}" title="${whole ? "Read the whole file and render every second" : `${ren.decoded ? "Decode" : "Render"} its ${esc(ren.track || "track")} ${ren.decoded ? "with ffmpeg" : "with orender"}, without playing it`}">${whole ? "Render it all (reads the whole file)" : "Render the sound lanes"}</button>` : "";
   if (!snd && ren.why && !ren.can) notes.push(`Rendering: ${esc(ren.why)}.`);
   if (renLine() || renBtn) notes.push(renLine() + renBtn);
   $("#lanes-note").innerHTML = notes.join("<br>");
@@ -1778,7 +1782,7 @@ async function vAsk() {
   const h = A.have;
   $("#ask-sub").textContent = `${h.picture} of ${h.films} films have a picture lane · ${h.sound} have a recorded score` + (h.rendered ? ` · ${h.rendered} more have rendered sound` : "");
   $("#ask-body").innerHTML = A.questions.map((q, n) => askSection(q, n, h)).join("") +
-    `<p class="lanes-note">Answers come only from what Foyer measured: the picture from the seekthumbs previews (their coded brightness and colour, not light on the screen), the sound from showings recorded through CamillaDSP, at the volume they were played. Films with no recorded showing but rendered sound (their Atmos or DTS:X track worked out by Omniphony's renderer from the file, before EQ, bass management and volume) are listed apart under each sound question, since those levels can't be ranked against recorded ones. A film without either is left out, not guessed at. Each film is answered once per question, at its best stretch. The picture's times come from the copy that has previews, which can be a different cut from the one that plays.</p>`;
+    `<p class="lanes-note">Answers come only from what Foyer measured: the picture from the seekthumbs previews (their coded brightness and colour, not light on the screen), the sound from showings recorded through CamillaDSP, at the volume they were played. Films with no recorded showing but rendered sound (their own mix worked out from the file: an Atmos or DTS:X track by Omniphony's renderer, a 5.1 or 7.1 one decoded as it is, with no ceiling; before EQ, bass management and volume) are listed apart under each sound question, since those levels can't be ranked against recorded ones. A film without either is left out, not guessed at. Each film is answered once per question, at its best stretch. The picture's times come from the copy that has previews, which can be a different cut from the one that plays.</p>`;
   $$("[data-ask-reel]").forEach((b) => b.addEventListener("click", () => askReel(+b.dataset.askReel)));
 }
 function askSection(q, n, have) {
@@ -1852,7 +1856,7 @@ async function roomReplay(room, tid, from, to) {
   const col = (P.channels || []).reduce((m, n, i) => (m[n] = i, m), {});
   const have = Object.keys(P.rows).length;
   $("#room-sub").textContent = `${P.title}, ${fmtTime(P.start)} to ${fmtTime(P.end)}`;
-  const line = have && P.source === "rendered" ? `Replaying what Omniphony's renderer worked out for each speaker from the file (RMS per second, before room EQ, bass management and mpv's volume)${P.sampled ? `, sampled: ${P.sampled.kept} s of every ${P.sampled.every} s, each held until the next` : ""}. No showing of this stretch was recorded. This is a replay, not the live sound.`
+  const line = have && P.source === "rendered" ? `Replaying what ${P.decoded ? "the film's 5.1 or 7.1 mix, decoded from the file, sends each speaker (no ceiling: the bed upmix isn't modelled;" : "Omniphony's renderer worked out for each speaker from the file ("} RMS per second, before room EQ, bass management and mpv's volume)${P.sampled ? `, sampled: ${P.sampled.kept} s of every ${P.sampled.every} s, each held until the next` : ""}. No showing of this stretch was recorded. This is a replay, not the live sound.`
     : have ? `Replaying what each speaker was sent in a recorded showing (RMS per second, after EQ and mpv's volume): ${have} of ${P.end - P.start} seconds here were recorded. This is a replay, not the live sound.`
     : "No showing of this stretch was recorded, so the speakers stay dark. The screen follows the preview thumbnails.";
   $("#room-note").innerHTML = line + "<br>" + $("#room-note").innerHTML;
