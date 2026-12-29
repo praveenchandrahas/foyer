@@ -151,14 +151,23 @@ in the README as numbers: does brightness dip through the middle half and rise i
 in about 180 films (Cognitive Research 2016, doi:10.1186/s41235-016-0029-0)?
 
 ### Part 2: picture-and-sound shapes
-- **The audio pass.** The overnight render (`foyer_lib/render.py`) already decodes each film's audio. In the same
-  pass, write a temporary 48 kHz mono mix of the non-centre channels (where 5.1 and Atmos mixes keep music and
-  effects; for stereo, the whole mix) and hand it to a new music helper (own venv under `tools/music/`, JSON lines,
-  idle exit, like the scene-search helper). Delete the temporary file afterwards: the film is never read twice over
-  the network for this. Per 10 s window the helper stores: CLAP's audio vector (kept, for Find a sound), music /
-  speech / effects / silence from CLAP phrases, and, where music plays, the score's mood from CLAP phrases ("tense,
-  ominous music" / "warm, uplifting music") and from Essentia's arousal and valence models. The score arc is CLAP's
-  mood, with Essentia's beside it; report in the README how often the two agree.
+- **The audio pass.** The renderer (`foyer_lib/render.py`) doesn't read whole films: for an indexed MKV it samples a
+  4 s stretch every `render_every` (20) seconds, reading only those clusters, and by default it renders only the top
+  10 films (`render_top`). So the music needs its own care, in two depths:
+  - **Sampled (score arc, where the music is, Find a sound):** reuse the renderer's sampling. For each of the 102
+    films with thumbnails (not only the top 10), decode the sampled stretches' audio, write a temporary 48 kHz mono mix
+    of the non-centre channels (where 5.1 and Atmos mixes keep music and effects; for stereo, the whole mix), and hand
+    it to a new music helper (own venv under `tools/music/`, JSON lines, idle exit, like the scene-search helper). One
+    stretch per 20 s matches the thumbnails' spacing. If the render runs for that film anyway, do it in the same pass so
+    the stretches are read once.
+  - **Whole (theme map):** recurring themes need continuous music, so the theme map needs the whole audio track, which
+    means reading the whole file. Do it in the same overnight read that extracts an embedded text subtitle track for
+    Part 3 when the film needs one, so the file is read once for both; otherwise only for films the author picks (a
+    "Map its themes" button), never for all 102 unasked.
+  - Delete the temporary audio afterwards. Per stretch the helper stores CLAP's audio vector (kept, for Find a sound),
+    music / speech / effects / silence from CLAP phrases, and, where music plays, the score's mood from CLAP phrases
+    ("tense, ominous music" / "warm, uplifting music") and from Essentia's arousal and valence models. The score arc is
+    CLAP's mood with Essentia's beside it; report in the README how often the two agree.
 - **Where the music is:** the share of the film with music, the silences, and which speakers carry it (from the
   rendered lanes per speaker during music windows), on the film's page.
 - **Pace:** cosine distance between neighbouring scene-search vectors. **Picture feeling:** each thumbnail's vector
