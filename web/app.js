@@ -330,7 +330,7 @@ async function render(keepScroll = false) {
   const y = window.scrollY;
   const pages = { home: vHome, films: vFilms, series: vSeries, showcase: vShowcase, "3d": v3D, intros: vIntros, list: vList, search: vSearch, discover: vDiscover,
                   t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes, insights: vInsights, sound: vSound,
-                  ask: vAsk, room: vRoom, blind: vBlind, tickets: vTickets, tour: vTour };
+                  ask: vAsk, room: vRoom, blind: vBlind, tickets: vTickets, tour: vTour, booth: vBooth };
   if (S.leave) { S.leave(); S.leave = null; }          // the page being left stops what it had running
   const fn = pages[top] || vHome;
   await fn(r);
@@ -1479,7 +1479,7 @@ async function pollSound() {
 }
 function vSound() {
   S.sound = {};
-  view.innerHTML = `<div class="page sound insights"><div class="page-head"><h1>Sound</h1><span class="sub" id="sound-sub">Asking the rig…</span><span class="grow"></span><a class="btn small ghost" href="#/blind">Blind test ›</a></div><div id="sound-body"></div></div>`;
+  view.innerHTML = `<div class="page sound insights"><div class="page-head"><h1>Sound</h1><span class="sub" id="sound-sub">Asking the rig…</span><span class="grow"></span><a class="btn small ghost" href="#/booth">Booth ›</a><a class="btn small ghost" href="#/blind">Blind test ›</a></div><div id="sound-body"></div></div>`;
   pollSound();
   const t = setInterval(() => { if (!document.hidden) pollSound(); }, 2000);
   S.leave = () => { clearInterval(t); S.sound?.es?.close(); S.sound = null; };
@@ -1603,9 +1603,9 @@ async function settings() {
 
 // one listener for every click
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-programme],[data-faces-build],#np-faces,#np-mark,#reel-play,#reel-clear,[data-rig],[data-reel-move],[data-reel],[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a]");
+  const t = e.target.closest("[data-programme],[data-faces-build],#np-faces,#np-mark,#reel-play,#reel-clear,[data-rig],[data-reel-move],[data-reel],[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a],.bt-ctl button[data-a]");
   if (!t) return;
-  if (t.matches(".np button[data-a]")) { e.preventDefault(); await control(t.dataset.a, t.dataset.v); return; }
+  if (t.matches(".np button[data-a], .bt-ctl button[data-a]")) { e.preventDefault(); await control(t.dataset.a, t.dataset.v); return; }
   if (t.dataset.rig) { rigAct(JSON.parse(t.dataset.rig)); return; }
   if (t.dataset.reelMove) { e.preventDefault(); e.stopPropagation();
     refreshAfter(() => api("/api/reel", { action: "move", id: t.dataset.reelId, sid: t.dataset.sid || null, by: +t.dataset.reelMove })); return; }
@@ -1972,6 +1972,131 @@ function roomScene(cv, R) {
   let rt; const onResize = () => { clearTimeout(rt); rt = setTimeout(draw, 120); }; window.addEventListener("resize", onResize);
   draw();
   return { set(l, s, recorded) { lv = l; scr = s; rec = recorded; draw(); }, stop() { alive = false; window.removeEventListener("resize", onResize); } };
+}
+
+// ---------------------------------------------------------------- booth mode: the room live, the score with a playhead, what's coming up
+// a channel's lane, as lanes.group_of decides it: from the layout's role and direction when the level stream gives them
+function groupOf(name, plan) {
+  if (plan) {
+    if (plan.role === "sub") return "sub";
+    if (plan.role === "height") return "ceiling";
+    if (plan.role === "bed" && typeof plan.az === "number") return Math.abs(plan.az) <= 45 ? "screen" : "surrounds";
+  }
+  const n = (name || "").toUpperCase();
+  if (["LFE", "SUB", "SW"].includes(n)) return "sub";
+  if (n.startsWith("T")) return "ceiling";
+  return ["FL", "FR", "FC", "C", "L", "R"].includes(n) ? "screen" : "surrounds";
+}
+const BOOTH_LANES = [["ceiling", "Ceiling"], ["screen", "Screen"], ["surrounds", "Surrounds"], ["sub", "Sub"]];
+const MOMENT_ICON = { ceiling: "↑", sub: "◉", jump: "⚡", dark: "◑" };
+async function vBooth() {
+  document.body.classList.add("booth-on");
+  view.innerHTML = `<div class="booth"><div class="bt-top"><span class="bt-mark">BOOTH</span><div class="bt-title" id="bt-title">Nothing is playing</div>
+      <div class="bt-time" id="bt-time"></div><span class="grow"></span>
+      <div class="bt-ctl"><button data-a="seek" data-v="-10" title="Back 10 s">−10</button><button data-a="pause" id="bt-pp" title="Play / pause">❚❚</button><button data-a="seek" data-v="30" title="Forward 30 s">+30</button></div>
+      <a class="bt-leave" href="#/">Leave the booth</a></div>
+    <div class="bt-grid"><div class="bt-room"><canvas id="bt-cv" role="img" aria-label="The room, each speaker lit with what it is being sent now. Drag to turn it."></canvas>
+        <p class="bt-note" id="bt-note"></p></div>
+      <div class="bt-side"><h2>Coming up</h2><ol class="bt-next" id="bt-next"></ol>
+        <h2>Since the booth opened</h2><div class="bt-peaks" id="bt-peaks"></div></div></div>
+    <div class="bt-score"><canvas id="bt-score" aria-label="The film's score: picture and speakers across the running time, with where it is now"></canvas></div></div>`;
+  const B = { tid: null, film: null, lanes: null, pos: 0, dur: 0, paused: true, at: performance.now(), names: null, plan: null, peaks: {}, opened: Date.now(), live: false };
+  let R; try { R = await api("/api/room"); } catch { R = null; }
+  if (!$("#bt-cv")) return;
+  const room = R && !R.error ? roomScene($("#bt-cv"), R) : null;
+  const roomNames = new Set((R?.speakers || []).map((s) => s.name));
+  if (!room) $("#bt-note").textContent = R?.error || "The room view needs Omniphony's layout (room_layout in foyer.ini).";
+  let wake = null; try { wake = await navigator.wakeLock?.request("screen"); } catch { wake = null; }
+  // the live levels: what theater-ctld sees CamillaDSP send each speaker, 20 times a second; the room is redrawn at most 10 times a second
+  let es = null, lv = null, drawn = 0;
+  if (S.labels.sound) {
+    try {
+      es = new EventSource("/api/rig/levels");
+      es.onmessage = (e) => {
+        let d; try { d = JSON.parse(e.data); } catch { return; }
+        if (d.layout) { B.names = d.layout; B.plan = d.channels; const miss = d.layout.filter((n) => !roomNames.has(n));
+          if (room) $("#bt-note").textContent = miss.length ? `Not in Omniphony's layout, so not drawn: ${miss.join(", ")}` : ""; return; }
+        if (!d.ok || !B.names) { if (d.ok === false) $("#bt-note").textContent = d.reason || "No levels from CamillaDSP"; lv = null; return; }
+        B.live = true; lv = {};
+        B.names.forEach((n, i) => {
+          const rms = d.rms?.[i] ?? -120, peak = d.peak?.[i] ?? -120;
+          lv[n] = Math.max(0, Math.min(1, (rms + 60) / 60));
+          const g = groupOf(n, (B.plan || []).find((c) => c.name === n));
+          if (peak > -100 && (B.peaks[g] == null || peak > B.peaks[g])) B.peaks[g] = peak;
+        });
+        const now = performance.now();
+        if (room && now - drawn > 100) { drawn = now; room.set(lv, screenColour(), true); }
+      };
+    } catch { es = null; }
+  } else $("#bt-note").textContent = "No live levels: the Sound page is off (rig_url in foyer.ini), or this isn't the computer the rig is on.";
+  const screenColour = () => {
+    const p = B.lanes?.picture; if (!p) return null;
+    const r = p.rows[Math.floor(posNow() / p.interval)]; return r ? r.slice(0, 3) : null;
+  };
+  const posNow = () => B.paused ? B.pos : Math.min(B.dur || Infinity, B.pos + (performance.now() - B.at) / 1000);
+  async function poll() {
+    let n; try { n = await api("/api/now"); } catch { return; }
+    if (!$("#bt-score")) return;
+    B.pos = n.pos || 0; B.dur = n.dur || 0; B.paused = !n.playing || !!n.paused || !!n.buffering; B.at = performance.now();
+    $("#bt-title").textContent = n.playing ? (n.title || "Playing") : "Nothing is playing";
+    $("#bt-pp").textContent = n.paused ? "▶" : "❚❚";
+    if (n.playing && n.id && n.id !== B.tid) {
+      B.tid = n.id; B.film = null; B.lanes = null;
+      const [f, l] = await Promise.all([api(`/api/booth/${n.id}`).catch(() => null), api(`/api/lanes/${n.id}`).catch(() => null)]);
+      if (B.tid === n.id) { B.film = f; B.lanes = l; }
+    } else if (!n.playing) { B.tid = null; B.film = null; B.lanes = null; }
+  }
+  function tick() {
+    if (!$("#bt-score")) return;
+    const pos = posNow();
+    $("#bt-time").textContent = B.tid ? `${fmtTime(pos)} / ${fmtTime(B.dur)} · ${fmtTime(Math.max(0, B.dur - pos))} left` : "";
+    const ms = B.film?.moments || [];
+    const on = ms.filter((m) => m.at <= pos && pos < m.at + Math.max(m.len, 4));
+    const next = ms.filter((m) => m.at > pos).slice(0, 5);
+    $("#bt-next").innerHTML = !B.tid ? `<li class="none">Start a film and its moments count down here.</li>`
+      : !ms.length ? `<li class="none">${B.film ? "No moments: this film has no recorded showing, rendered sound or picture lane yet." : "Reading the film's measurements…"}</li>`
+      : [...on.map((m) => [m, true]), ...next.map((m) => [m, false])].slice(0, 5).map(([m, now]) => {
+        const left = m.at - pos;
+        return `<li class="${now ? "now" : left < 30 ? "soon" : ""}"><span class="ic" aria-hidden="true">${MOMENT_ICON[m.kind] || "•"}</span>
+          <span class="l">${esc(m.label)}</span><span class="c">${now ? "now" : fmtTime(left)}</span><span class="tx">${esc(m.text)} · at ${fmtTime(m.at)}</span></li>`; }).join("")
+        + (B.film?.source === "rendered" ? `<li class="src">from the sound rendered from the file, before EQ and volume</li>` : "");
+    const pk = B.peaks, row = (k, l) => `<div><span>${l}</span><b>${pk[k] != null ? `${pk[k].toFixed(1)} dBFS` : "—"}</b></div>`;
+    const mins = Math.floor((Date.now() - B.opened) / 60000);
+    $("#bt-peaks").innerHTML = B.live ? row("sub", "Sub peak") + row("ceiling", "Ceiling peak") + row("screen", "Screen peak") + row("surrounds", "Surrounds peak")
+      + `<p>peaks sent to each group in the last ${mins ? `${mins} min` : "minute"}, after EQ and volume</p>` : `<p>No live levels.</p>`;
+    drawBoothScore($("#bt-score"), B, pos);
+    if (room && !B.live) room.set(null, screenColour(), false);
+  }
+  poll(); tick();
+  const tp = setInterval(() => { if (!document.hidden) poll(); }, 1000), tt = setInterval(() => { if (!document.hidden) tick(); }, 250);
+  S.leave = () => { clearInterval(tp); clearInterval(tt); es?.close(); room?.stop(); try { wake?.release(); } catch {} document.body.classList.remove("booth-on"); };
+}
+// the score as a strip: the picture's colour, then a lane per speaker group, the film's moments as ticks, and a playhead
+function drawBoothScore(cv, B, pos) {
+  const w = cv.clientWidth, h = 150, dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = h + "px"; }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const L = B.lanes, dur = B.dur || L?.dur || 0, x0 = 86, W = w - x0 - 8;
+  g.font = "11px system-ui, sans-serif"; g.textBaseline = "middle";
+  if (!dur || !L) { g.fillStyle = "#6b5332"; g.fillText(B.tid ? "No score for this film yet" : "", x0, h / 2); return; }
+  const X = (sec) => x0 + W * Math.max(0, Math.min(1, sec / dur));
+  g.fillStyle = "#8a6a3c"; g.fillText("Picture", 6, 12);
+  if (L.picture) { const p = L.picture; p.rows.forEach((r, i) => { if (!r) return; g.fillStyle = `rgb(${r[0] * .7 | 0},${r[1] * .7 | 0},${r[2] * .7 | 0})`;
+    g.fillRect(X(i * p.interval), 4, Math.max(1, X((i + 1) * p.interval) - X(i * p.interval)), 16); }); }
+  const s = L.sound;
+  BOOTH_LANES.forEach(([k, l], j) => {
+    const y = 30 + j * 26, hh = 20;
+    g.fillStyle = "#8a6a3c"; g.fillText(l, 6, y + hh / 2);
+    g.fillStyle = "rgba(217,163,90,.06)"; g.fillRect(x0, y, W, hh);
+    if (!s) return;
+    const arr = s.rms[k] || [];
+    g.fillStyle = "rgba(217,163,90,.75)";
+    arr.forEach((v, i) => { if (v == null) return; const f = Math.max(0, Math.min(1, (v + 60) / 60)); const bh = Math.max(1, f * hh);
+      g.fillRect(X(i * s.step), y + (hh - bh) / 2, Math.max(1, X((i + 1) * s.step) - X(i * s.step)), bh); });
+  });
+  for (const m of B.film?.moments || []) { g.fillStyle = m.kind === "dark" ? "#6f7fb0" : "#f2c27a"; g.fillRect(X(m.at), 136, Math.max(2, X(m.at + m.len) - X(m.at)), 6); }
+  const px = X(pos); g.fillStyle = "#ffe3b0"; g.fillRect(px - 1, 0, 2, h);
+  g.beginPath(); g.moveTo(px - 5, 0); g.lineTo(px + 5, 0); g.lineTo(px, 7); g.fill();
 }
 
 // ---------------------------------------------------------------- the guest tour: the library's best moments here, one after another

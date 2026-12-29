@@ -53,6 +53,8 @@ check("the room view reads the made-up Omniphony layout", not room["error"] and 
 check("the made-up blind tests are listed", len(get("/api/blind")["history"]) == 2)
 tk = get("/api/tickets")
 check("the ticket wall reads the made-up showings, with records", tk["total"] >= 10 and any(r["value"] is not None for r in tk["records"]))
+check("the booth answers with nothing playing", get("/api/booth")["now"]["playing"] is False)
+check("the booth finds a film's moments", len(get(f"/api/booth/{by['Tidewater']['id']}")["moments"]) > 0)
 tour = get("/api/tour")
 check("the guest tour picks a stop per question from the made-up measurements", len(tour["stops"]) == 5 and len({s["tid"] for s in tour["stops"]}) == 5)
 import demo
