@@ -89,3 +89,44 @@ Each has a line in the README's Status section saying what was and wasn't checke
 
 When Foyer starts while mpv is already playing a film, the now-playing bar doesn't name it: the player looks a file up
 once, at first sight. Fix in `foyer_lib/player.py`, with a test.
+
+## 7. castspot: give the face method its own repository
+
+The "Who's on screen" method was split out into its own package, **castspot** (Apache-2.0 code; InsightFace's models
+stay research-only and aren't included). It is finished and tested, but the session that wrote it couldn't create
+repositories on the author's account. Its files are here: `docs/handover/castspot.bundle` (git, with its first commit)
+and `docs/handover/castspot.zip` (the same files without git).
+
+1. Clone the bundle and push it to a new **public** repository:
+   ```
+   git clone docs/handover/castspot.bundle ~/src/castspot && cd ~/src/castspot
+   gh repo create praveenchandrahas/castspot --public --source . --push \
+     --description "Name the actors in a film frame by matching faces only against that film's own cast (TMDB), offline, with InsightFace."
+   ```
+2. Make it findable:
+   ```
+   gh repo edit praveenchandrahas/castspot --homepage "" \
+     --add-topic face-recognition --add-topic actor-recognition --add-topic celebrity-recognition \
+     --add-topic movies --add-topic tv-series --add-topic tmdb --add-topic insightface --add-topic arcface \
+     --add-topic computer-vision --add-topic home-theater --add-topic mpv --add-topic x-ray \
+     --add-topic media-server --add-topic offline --add-topic python --add-topic onnxruntime
+   ```
+3. Check CI goes green on its first push (GitHub Actions, Python 3.10 and 3.12). Run the real-model tests once on the
+   laptop: `pip install -e ".[insightface]"`, then `CASTSPOT_REAL=1 python -m unittest tests.test_real -v`.
+4. With a TMDB key, try it on a film the author knows: `castspot find "The Martian" --year 2015`, `castspot prepare
+   movie <id>`, `castspot eval movie <id>`, and `castspot who movie <id> <a paused frame>`. Put what happened in its
+   README's Status section (numbers, not impressions).
+5. Then remove `docs/handover/castspot.*` from Foyer in a PR, and add a line to Foyer's README under "Who's on screen"
+   linking to castspot.
+6. Later, not now: make Foyer's face helper use castspot instead of its own copy (`tools/faces/`), keeping Foyer's
+   behaviour and tests the same.
+
+## 8. Story shapes: wait for the author
+
+The plan "The shape of every film" is in the author's claude.ai docs, with open questions. Don't build it until they've
+answered them. One thing worth finding out now, since it decides the plan: how many of the 102 films have subtitles as
+text. Count the `.srt` files beside the films (same name, any language suffix), and the text subtitle tracks inside
+the files (`ffprobe -v error -select_streams s -show_entries stream=codec_name:stream_tags=language,title -of json
+FILE`: `subrip`, `ass` and `mov_text` are text; `hdmv_pgs_subtitle` and `dvd_subtitle` are pictures). Also count the
+films with an audio description track (Foyer's track reader already marks them `descriptive`). Report the three counts
+to the author.
