@@ -28,6 +28,10 @@ while True:
         with open(os.environ["FAKE_HITS"]) as f:
             hits = json.load(f)
         out = {"ok": True, "hits": hits, "best": hits[0][2] if hits else None, "weak": not hits or hits[0][2] < 0.02, "secs": 0.05}
+    elif req["op"] == "half":
+        with open(req["full"]) as f, open(req["out"], "w") as g:
+            g.write(f.read())
+        out = {"ok": True, "n": 1}
     elif req["op"] == "bench":
         out = {"ok": True, "model": sys.argv[3], "n": 200, "load_s": 1.0, "secs": 8.0, "per_s": 25.0, "text_ms": 40, "rss_mb": 900}
     else:

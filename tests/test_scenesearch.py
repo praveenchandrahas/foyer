@@ -4,6 +4,7 @@ and is skipped without them; and a pure-Python stand-in (tests/fake_scenesearch_
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -215,6 +216,104 @@ class Foyer(unittest.TestCase):
         self.assertFalse(off.installed())
         with self.assertRaisesRegex(scenesearch.SearchError, "isn't installed"):
             off.search("rain")
+
+
+class OffDisk(Foyer):
+    """The vectors' copy on backup_to: only while nothing plays, stopped when a film starts, and fetched back onto a new disk."""
+
+    def setUp(self):
+        super().setUp()
+        self.remote = os.path.join(self.tmp, "remote")
+        bindir = os.path.join(self.tmp, "bin")
+        os.makedirs(bindir)
+        os.symlink(os.path.join(HERE, "fake_rclone.py"), os.path.join(bindir, "rclone"))
+        self.rlog = os.path.join(self.tmp, "rclone.log")
+        env = mock.patch.dict(os.environ, {"PATH": bindir + os.pathsep + os.environ.get("PATH", ""), "FAKE_RCLONE_LOG": self.rlog})
+        env.start()
+        self.addCleanup(env.stop)
+        self.cat.renderer = mock.Mock(busy=lambda: False)
+        self.ss = self.new(backup_to=self.remote)
+
+    def calls(self):
+        try:
+            with open(self.rlog) as f:
+                return [json.loads(x) for x in f]
+        except OSError:
+            return []
+
+    def test_the_index_and_full_vectors_go_and_nothing_else(self):
+        self.ss.run()
+        self.assertTrue(self.ss.copy_off())
+        got = sorted(os.path.relpath(os.path.join(r, n), self.remote + "/scenesearch") for r, _, fs in os.walk(self.remote) for n in fs)
+        self.assertEqual(got, ["full/tmdb-movie-1.npy", "full/tmdb-movie-2.npy", "index.json"])
+        args = self.calls()[0]
+        self.assertIn("--drive-stop-on-upload-limit", args)
+        self.assertNotIn("--bwlimit", args)                                   # no ceiling unless asked
+        self.assertTrue(self.ss.copy_off())                                   # nothing changed: rclone isn't run again
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(self.ss.status()["copy"]["to"], self.remote + "/scenesearch")
+
+    def test_a_ceiling_when_asked(self):
+        self.ss = self.new(backup_to=self.remote, scenesearch_bwlimit="4M")
+        self.ss.run()
+        self.ss.copy_off()
+        a = self.calls()[0]
+        self.assertEqual(a[a.index("--bwlimit") + 1], "4M")
+
+    def test_not_while_a_film_plays_or_the_renderer_reads_one(self):
+        self.ss.run()
+        self.cat.player.now = {"playing": True}
+        self.assertFalse(self.ss.copy_off())
+        self.cat.player.now = {"playing": False}
+        self.cat.renderer = mock.Mock(busy=lambda: True)
+        self.assertFalse(self.ss.copy_off())
+        self.assertEqual(self.calls(), [])
+
+    def test_a_film_starting_stops_the_copy(self):
+        self.ss.run()
+        os.environ["FAKE_RCLONE_SLEEP"] = "30"
+        self.addCleanup(os.environ.pop, "FAKE_RCLONE_SLEEP", None)
+        threading.Timer(0.5, lambda: self.cat.player.now.update(playing=True)).start()
+        import time
+        t0 = time.time()
+        self.assertFalse(self.ss.copy_off())
+        self.assertLess(time.time() - t0, 10)
+        self.assertEqual(self.ss.copy["error"], "stopped: a film started")
+        self.cat.player.now = {"playing": False}
+        os.environ.pop("FAKE_RCLONE_SLEEP")
+        self.assertTrue(self.ss.copy_off())                                   # tried again, and done
+
+    def test_rclone_failing_is_said(self):
+        self.ss.run()
+        os.environ["FAKE_RCLONE_FAIL"] = "Fatal error: upload limit exceeded"
+        self.addCleanup(os.environ.pop, "FAKE_RCLONE_FAIL", None)
+        self.assertFalse(self.ss.copy_off())
+        self.assertIn("upload limit", self.ss.status()["copy"]["error"])
+
+    def test_a_new_disk_gets_its_vectors_back(self):
+        self.ss.run()
+        self.ss.copy_off()
+        shutil.rmtree(os.path.join(self.cat.cfg["data_dir"], "scenesearch"))
+        fresh = self.new(backup_to=self.remote)
+        self.assertEqual(fresh.index["films"], {})
+        self.assertEqual(fresh.restore(), 2)
+        self.assertEqual(fresh.status()["films"], 2)                          # searchable again, without embedding
+        self.assertEqual(fresh.run(), 0)
+        self.assertEqual(len(self.requests("half")), 2)
+        n = len(self.calls())
+        self.assertTrue(fresh.copy_off())                                     # what came back needn't go up again
+        self.assertEqual(len(self.calls()), n)
+        self.assertEqual(fresh.restore(), 0)                                  # only onto an empty disk
+
+    def test_nothing_there_yet_is_not_a_problem(self):
+        self.assertEqual(self.ss.restore(), 0)
+        self.assertIsNone(self.ss.copy["error"])
+
+    def test_without_backup_to_nothing_is_copied(self):
+        ss = self.new()
+        ss.run()
+        self.assertFalse(ss.copy_off())
+        self.assertEqual((ss.restore(), self.calls(), ss.status()["copy"]), (0, [], None))
 
 
 class Routes(unittest.TestCase):

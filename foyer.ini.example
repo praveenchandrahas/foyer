@@ -58,6 +58,8 @@ scenesearch = yes
 scenesearch_model = siglip2
 # The helper's python; empty = the one install.sh made, under the data folder.
 # scenesearch_python = ~/.local/share/foyer/scenesearch/venv/bin/python
+# With backup_to set, the vectors are copied to its scenesearch folder while nothing plays. No ceiling unless set (rclone --bwlimit).
+# scenesearch_bwlimit = 4M
 # The room view: the speakers come from Omniphony's measured layout (only read). The room's size and the seat's place in it
 # are yours to give, in feet; until they are, the values below are used and the page says they aren't measured.
 room_layout = ~/.config/omniphony/config.yaml

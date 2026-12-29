@@ -11,7 +11,9 @@ import json
 import os
 import re
 import select
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -27,6 +29,7 @@ LEAD_S = 12                         # a moment plays from this long before its t
 AFTER_S = 30                        # ... to this long after
 PER_FILM = 2
 TOP = 40
+COPY_INCLUDE = ["--include", "/index.json", "--include", "/full/*.npy"]
 
 
 class SearchError(Exception):
@@ -49,6 +52,10 @@ class SceneSearch:
         self.index = self._load()
         self.state = {"busy": None, "error": None, "last": None}
         self.wake = threading.Event()
+        to = (cfg.get("backup_to") or "").rstrip("/")
+        self.remote = to + "/scenesearch" if to else ""
+        self.bwlimit = cfg.get("scenesearch_bwlimit") or ""
+        self.copy = {"at": None, "error": None, "sent": None, "restored": None}
 
     def installed(self):
         return self.wanted and os.access(self.python, os.X_OK) and os.path.exists(self.helper)
@@ -193,14 +200,112 @@ class SceneSearch:
 
     def _loop(self):
         self.wake.wait(FIRST_S)
+        first = True
         while True:
             self.wake.clear()
-            if self.installed() and not self.cat.player.now.get("playing"):
+            if self.installed() and not self._busy():
                 try:
+                    if first:
+                        self.restore()
+                        first = False
                     self.run()
+                    self.copy_off()
                 except Exception as e:                  # the job must say why, never die
                     self.state["error"] = f"{type(e).__name__}: {e}"
             self.wake.wait(EVERY_S)
+
+    # ------------------------------------------------------------ the off-disk copy, on backup_to
+    def _busy(self):
+        """A film playing or the renderer reading one: the network is theirs."""
+        if self.cat.player.now.get("playing"):
+            return True
+        r = getattr(self.cat, "renderer", None)
+        try:
+            return bool(r and r.busy())
+        except Exception:
+            return False
+
+    def _rclone(self, args, watch):
+        """Run rclone; with watch, stop it as soon as a film starts. (ok, why)"""
+        exe = shutil.which("rclone")
+        if not exe:
+            return False, "rclone isn't installed"
+        with tempfile.TemporaryFile() as err:
+            p = subprocess.Popen([exe] + args + ["--contimeout", "20s", "--timeout", "60s", "--retries", "2"], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=err)
+            while True:
+                try:
+                    rc = p.wait(timeout=1)
+                    break
+                except subprocess.TimeoutExpired:
+                    if watch and self._busy():
+                        p.terminate()
+                        try:
+                            p.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            p.kill()
+                            p.wait()
+                        return False, "stopped: a film started"
+            if rc:
+                err.seek(0)
+                lines = err.read().decode(errors="replace").strip().splitlines()
+                return False, (lines or ["rclone failed"])[-1][-300:]
+        return True, None
+
+    def _sig(self):
+        full = os.path.join(self.dir, "full")
+        try:
+            return [os.path.getmtime(self._path()), max((e.stat().st_mtime for e in os.scandir(full)), default=0) if os.path.isdir(full) else 0]
+        except OSError:
+            return None
+
+    def copy_off(self):
+        """Copy the index and the full-precision vectors to backup_to, only while nothing plays and the renderer is idle,
+        and stop the moment a film starts. One file per film; nothing is deleted there. True when the copy is up to date."""
+        if not self.remote:
+            return False
+        sig = self._sig()
+        if sig is None:
+            return False
+        if sig == self.copy["sent"]:
+            return True
+        if self._busy():
+            return False
+        args = ["copy", self.dir, self.remote] + COPY_INCLUDE + ["--drive-stop-on-upload-limit"]
+        if self.bwlimit:
+            args += ["--bwlimit", str(self.bwlimit)]
+        ok, why = self._rclone(args, watch=True)
+        if ok:
+            self.copy.update(sent=sig, at=int(time.time()), error=None)
+        else:
+            self.copy["error"] = why
+        return ok
+
+    def restore(self):
+        """Fetch the vectors back from backup_to when this disk has none (a new disk, a reinstall), and remake the
+        half-precision files the searches read from the full ones. Number of films made searchable again."""
+        if not self.remote or self.index["films"] or self._busy():
+            return 0
+        ok, why = self._rclone(["copy", self.remote, self.dir] + COPY_INCLUDE, watch=True)
+        if not ok:
+            if "directory not found" not in (why or "").lower():
+                self.copy["error"] = f"restoring: {why}"
+            return 0
+        with self.index_lock:
+            self.index = self._load()
+        n = 0
+        for key in list(self.index["films"]):
+            full = self.full_path(key)
+            if os.path.exists(full) and not os.path.exists(self.vec_path(key)):
+                try:
+                    self.ask({"op": "half", "full": full, "out": self.vec_path(key)})
+                    n += 1
+                except SearchError as e:
+                    self.copy["error"] = f"restoring: {e}"
+                    break
+        self.copy["restored"] = n
+        self.copy["sent"] = self._sig()               # what came from there needn't go back
+        return n
 
     # ------------------------------------------------------------ searching
     def _files(self):
@@ -258,4 +363,5 @@ class SceneSearch:
     def status(self):
         with_thumbs = sum(1 for t in list(self.cat.titles.values()) if t["kind"] in KINDS and self.cat.lane.get(self.cat.score_key(t)))
         return {"installed": self.installed(), "model": self.model, "films": len(self._files()), "thumbs": with_thumbs,
-                "busy": self.state["busy"], "error": self.state["error"], "last": self.state["last"]}
+                "busy": self.state["busy"], "error": self.state["error"], "last": self.state["last"],
+                "copy": {"to": self.remote, "at": self.copy["at"], "error": self.copy["error"], "restored": self.copy["restored"]} if self.remote else None}

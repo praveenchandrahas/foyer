@@ -42,6 +42,7 @@ DEFAULTS = {
     "scenesearch": "yes",                # find a scene by description (needs tools/scenesearch/install.sh)
     "scenesearch_model": "siglip2",      # siglip2 (SigLIP 2 Base, Apache-2.0) or clip (CLIP ViT-B/32, MIT: faster, English only)
     "scenesearch_python": "",            # the helper's python; empty = ~/.local/share/foyer/scenesearch/venv/bin/python
+    "scenesearch_bwlimit": "",           # rclone --bwlimit for the vectors' copy to backup_to (such as 4M); empty = none
     "faces_python": "",                  # the face helper's python; empty = ~/.local/share/foyer/faces/venv/bin/python
     "faces_top": "100",                  # how many top films get their cast ready in the background
     "faces_on_pause": "yes",             # say who's on screen each time a film is paused (otherwise only when asked)
