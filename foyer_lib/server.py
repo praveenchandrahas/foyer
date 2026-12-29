@@ -17,7 +17,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import autoscene, insights, playback, sources, store, tmdb, webdav
+from . import autoscene, faces, insights, playback, sources, store, tmdb, webdav
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -187,6 +187,7 @@ def make_handler(cat):
                     return self.send_json({"version": cat.version, "meta": cat.meta_status, "probe": cat.prober.status(),
                                            "scan": cat.scan_status, "now": cat.player.now, "tmdb": cat.tmdb.ok(),
                                            "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status, "notice": cat.store.notice, "backup": cat.offsite.status(),
+                                           "faces": {"installed": cat.faces.installed(), **cat.faces.status, "top": cat.faces.top},
                                            "pictures": cat.pictures.status()})
                 if p in ("/api/rig", "/api/rig/levels"):
                     if not self.local():
@@ -207,7 +208,11 @@ def make_handler(cat):
                     if bad and (now.get("playing") or time.time() - bad["at"] < 3600):
                         about = cat.by_path.get(bad["path"]) or {}
                         now["trouble"] = {"at": bad["at"], "msg": bad["msg"], "id": about.get("id"), "title": about.get("title")}
+                    if now.get("playing"):
+                        now["faces"] = cat.faces.for_now(now)
                     return self.send_json(now)
+                if p == "/api/faces":
+                    return self.send_json({"installed": cat.faces.installed(), **cat.faces.status, "top": cat.faces.top})
                 m = re.fullmatch(r"/api/title/([0-9a-f]{12})", p)
                 if m:
                     d = cat.detail(m.group(1))
@@ -277,6 +282,16 @@ def make_handler(cat):
                                                    b.get("season"), b.get("episode"), b.get("intro", True), b.get("at"), b.get("job")))
                 if p == "/api/go-on":
                     return self.send_json(cat.playback.go_on(bool(b.get("same")), b.get("at"), b.get("job")))
+                if p == "/api/faces/build":
+                    try:
+                        return self.send_json({"ok": True, "state": cat.faces.build(b.get("id"))})
+                    except faces.FaceError as e:
+                        return self.send_json({"ok": False, "error": str(e)})
+                if p == "/api/faces/now":
+                    try:
+                        return self.send_json({"ok": True, **{k: v for k, v in cat.faces.identify().items() if k != "path"}})
+                    except faces.FaceError as e:
+                        return self.send_json({"ok": False, "error": str(e)})
                 if p == "/api/control":
                     ok = cat.player.control(b["action"], b.get("value"))
                     return self.send_json({"ok": ok, "say": cat.player.say(b["action"], b.get("value")) if ok else "Nothing is playing"})

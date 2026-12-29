@@ -111,6 +111,7 @@ def main(argv):
         cat.offsite.start()
         cat.pictures.start()
         cat.recorder.start()
+        cat.faces.start()
         server.serve(cat)
     elif cmd == "open":
         if not up(cfg):

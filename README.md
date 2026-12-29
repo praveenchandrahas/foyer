@@ -154,10 +154,28 @@ While a title from the library plays, Foyer writes down what the room was sent. 
 
 Each showing also gets a **receipt** in the play log, shown as **Last showing** on the film's page: when and how much was watched, how the file reached the player (the library folder, Foyer's relay for WebDAV or an addon's link, or a disc), the rig's profile, mode and room-correction switch at the start, the loudest peak sent to each speaker, CamillaDSP's clipped samples during the showing, mpv's dropped frames, and the stalls (the picture waiting 2 s or more for the file, other than just after a jump). Anything that wasn't read is shown as "not measured", with the reason, never as a zero.
 
+## Who's on screen (research only)
+
+> **Research use only, not for production.** This feature uses [InsightFace](https://github.com/deepinsight/insightface)'s `buffalo_l` models, whose licence allows non-commercial research use only. They are not part of Foyer and are not covered by its Apache-2.0 licence: `tools/faces/install.sh` fetches them onto your computer. Leave the helper uninstalled and the feature isn't there.
+
+Pause a film and Foyer names the cast members in the frame, in the player (on the picture, for a few seconds) and in the now-playing bar on the page, with their part. **Who's on screen** in the bar asks at any moment, and so does a key in mpv: add `I script-message foyer-faces` to the player's `input.conf`.
+
+It doesn't recognise people in general. The library says which film is on and TMDB says who is in it, so a face only has to be told apart from that film's billed cast, about fifteen people:
+
+- **Once per film**, Foyer fetches the billed cast from TMDB, leaving out voice-only parts (they're never on screen), and up to eight TMDB portraits of each actor. The helper turns the face in each portrait into a vector, once per actor, however many films they're in.
+- **On pause**, mpv saves the frame. The helper finds the faces in it and scores each against the cast, and a face that scores 0.35 or more is named. When two actors score within 0.05 of each other, both are given ("A or B"), which happens with twins.
+- **In the background**, while nothing is playing, the casts of the top films are made ready: first what you're in the middle of, then My List, then the films most voted on TMDB (`faces_top`, 100 by default). Any other film can be made ready from its page with **✦ Build in-scene**, or by asking on pause; it takes about half a minute. Settings shows how far the background job has got.
+- **Everything runs on this computer.** No frame leaves it; only the requests for the portraits go to TMDB. The helper uses about 700 MB with its models loaded. While a ready film plays it is kept loaded, so a pause is answered in about a fifth of a second rather than after the models load (about 3 s); it leaves five minutes after the film ends.
+
+**Install:** `bash tools/faces/install.sh` (Python 3.10 or newer; about 1 GB of packages and 330 MB of models under `~/.local/share/foyer/faces`), then `foyer restart`. `faces = no` in `foyer.ini` turns it off, and `faces_on_pause = no` keeps it to when you ask.
+
+**How well it works.** Measured on three films from the author's library (Dune: Part Two, Guardians of the Galaxy, Terminator 2; 2026-12-29). Held-out TMDB portraits were named correctly among their film's cast 253 times out of 255; the two misses were Linda Hamilton taken for her twin sister, who is also in Terminator 2's cast. Faces from 119 film frames were never given a name from another film's cast (none scored over 0.24 against it), and the voice-only actors of Guardians were never named. Of the 126 faces found in those frames, 54 were named; most of the rest were small faces in the background. Whether those 54 names are right has not been checked yet. On this computer a frame takes about 0.2 s.
+
 ## Your data
 
 - **Settings:** `~/.config/foyer/foyer.ini`.
 - **State:** `~/.local/share/foyer/` holds watch history (per file, and what was last seen of each film), My List, pins, match fixes, scenes (and which titles were already searched for them), your reel, and the TMDB and track caches.
+- **Faces (if installed):** `~/.local/share/foyer/faces/`: the helper, its models, the cast portraits and their vectors, and which films are ready. Not part of the off-disk backup; it can all be made again.
 - **Scores:** `~/.local/share/foyer/scores/`, one compressed file per film (a two-hour film is a few hundred KB). They go along with the off-disk backup, since they can only be made again by watching.
 - **The play log:** `~/.local/share/foyer/plays.jsonl` gets one line for each sitting with a film (what, when, how long, how far, and the showing's receipt; the file's name, not its path), from the moment you run a version that has it. Insights draws from it. Before it began, Foyer only kept where each film stood, so earlier days show as "watched, how long isn't known". A scene or a reel is logged as such and doesn't count as time watched. It goes along with the off-disk backup.
 - **Daily copies of the state:** `~/.local/share/foyer/backups/`, one a day, the last 30. If `state.json` is ever damaged, Foyer sets it aside, goes back to the newest good copy and says so. They are on the same disk; set `backup_to` to an [rclone](https://rclone.org/) folder (such as `gdrive:Foyer backup`) and Foyer also copies the state and those copies there every hour when something changed. `foyer.ini` and your scene book go along, so use a private folder if it holds keys. Nothing is ever deleted there.

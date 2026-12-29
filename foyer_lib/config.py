@@ -36,7 +36,11 @@ DEFAULTS = {
     "reel_scene": "180",                 # seconds a scene without an end of its own plays in a reel
     # The theatre's sound: Roomtone's theater-ctld, which Foyer's Sound page shows and drives. Empty turns the page off.
     "rig_url": "http://127.0.0.1:8765",
-    "scores": "yes",                     # while a film plays, write down what each speaker was sent, second by second (needs rig_url)
+    "scores": "yes",
+    "faces": "yes",                      # who's on screen when a film is paused (research only; needs tools/faces/install.sh)
+    "faces_python": "",                  # the face helper's python; empty = ~/.local/share/foyer/faces/venv/bin/python
+    "faces_top": "100",                  # how many top films get their cast ready in the background
+    "faces_on_pause": "yes",             # say who's on screen each time a film is paused (otherwise only when asked)                     # while a film plays, write down what each speaker was sent, second by second (needs rig_url)
     "rig_token_from": "~/.local/state/theater/ctl-token",
     "ffprobe": "",                       # default: ffprobe on PATH; an MVC-capable build reads 3D discs better
     "backup_to": "",                     # an rclone remote folder ("gdrive:Foyer backup") that also gets the state and its daily copies
@@ -101,7 +105,7 @@ def load():
     s = dict(DEFAULTS)
     if cp.has_section("foyer"):
         s.update({k: v.strip() for k, v in cp.items("foyer")})
-    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library", "gemini_key_from", "scenebook", "webdav_from"):
+    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library", "gemini_key_from", "scenebook", "webdav_from", "faces_python"):
         s[k] = os.path.expanduser(s[k])
     if s["ffprobe"]:
         from . import probe
@@ -124,10 +128,14 @@ def load():
     except ValueError:
         s["buffer"] = 5.0
     try:
+        s["faces_top"] = max(0, int(s["faces_top"] or 0))
+    except ValueError:
+        s["faces_top"] = 100
+    try:
         s["reel_scene"] = max(5.0, float(s["reel_scene"] or 180))
     except ValueError:
         s["reel_scene"] = 180.0
-    for k in ("prefer_original_audio", "prefer_imax", "probe", "auto_scenes", "scores"):
+    for k in ("prefer_original_audio", "prefer_imax", "probe", "auto_scenes", "scores", "faces", "faces_on_pause"):
         s[k] = str(s[k]).lower() in ("yes", "true", "1", "on")
     if not s["tmdb_key"]:
         s["tmdb_key"] = os.environ.get("TMDB_KEY") or _key_from_ini(s["tmdb_key_from"])
