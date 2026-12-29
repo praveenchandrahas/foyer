@@ -349,6 +349,9 @@ function vHome() {
   const recent = S.items.filter((s) => ["film", "show", "concert"].includes(s.k) && !s.dead).sort(byAdded).slice(0, 24);
   const f = films().filter((s) => !s.dead);          // Home only suggests what can play
   const reference = S.items.filter((s) => (s.cur || []).includes("Reference Scenes"));
+  // the demo shelf, kept apart from the films and at the bottom: saved scenes, then the hand-picked clips and demos
+  const showcase = [...S.scenes.slice().sort((a, b) => (S.byId.get(a.tid)?.t || "").localeCompare(S.byId.get(b.tid)?.t || "") || a.pos - b.pos).map((x) => ({ x })),
+    ...reference.map((s) => ({ s }))];
   const native = f.filter((s) => s.q?.obj && s.q?.res === "4K").sort(byRating).slice(0, 30);
   const imax = f.filter((s) => s.q?.imax).sort(byRating).slice(0, 30);
   const three = f.filter((s) => s.q?.d3).sort(byRating);
@@ -371,10 +374,6 @@ function vHome() {
     ${S.items.length ? `<section class="glance"><div class="vtiles">${glanceTiles()}</div><a class="more" href="#/insights">Your library and your watching, drawn ›</a></section>` : ""}
     ${row("My List", list, posterCard, { more: "#/list" })}
     ${row("Recently added", recent, posterCard, { more: "#/films?sort=added" })}
-    ${row("Your scenes", S.scenes.slice().sort((a, b) => (S.byId.get(a.tid)?.t || "").localeCompare(S.byId.get(b.tid)?.t || "") || a.pos - b.pos), (x) => sceneCard(x),
-          { why: "jump straight to the moment", more: "#/showcase?tab=reference" })}
-    ${row("Your reel", reelItems(), (a) => (a.x ? sceneCard(a.x) : wideCard(a.s)), { why: "scenes and clips that play one after another", more: "#/showcase?tab=reel" })}
-    ${row("Reference picks", reference, (s) => wideCard(s), { why: "your hand-picked showpieces", more: "#/showcase?tab=reference" })}
     ${row("Native Atmos & DTS:X in 4K", native, posterCard, { why: "the original mix is object-based", more: "#/s/native" })}
     ${shelfRows.slice(0, 2).map(([g, v]) => row(g, v.sort(byRating).slice(0, 30), posterCard, { more: `#/films?g=${encodeURIComponent(g)}` })).join("")}
     ${dirRows.slice(0, 1).map(([d, n]) => row(`Directed by ${d}`, f.filter((s) => hasDir(s, d)).sort((a, b) => (a.y || 0) - (b.y || 0)), posterCard, { why: `${n} films`, more: `#/p/${encodeURIComponent(d)}` })).join("")}
@@ -388,6 +387,7 @@ function vHome() {
     ${row("Under 100 minutes", short, posterCard)}
     ${collRows.slice(1).map(([c, v]) => row(c, v, posterCard, { more: `#/c/${encodeURIComponent(c)}` })).join("")}
     ${row("Series", shows().filter((s) => !s.dead).sort(byAdded), posterCard, { more: "#/series" })}
+    ${row("Showcase", showcase, (a) => (a.x ? sceneCard(a.x) : wideCard(a.s)), { why: "your scenes, then your reference picks · the reel is on the Showcase page", more: "#/showcase" })}
   </div>`;
   startHero();
 }
