@@ -795,6 +795,36 @@ function drawCopies(box, r, head) {
 }
 
 // ---- a title
+// The latest showing's receipt: only what was read from the chain; anything else says it wasn't measured, and why
+const fmtSecs = (n) => n < 90 ? `${Math.round(n)} s` : fmtLong(n);
+const NOT = (why) => `<span class="not-measured">not measured${why ? `: ${esc(why)}` : ""}</span>`;
+const VIA = { file: "Read from the library folder", relay: "Relayed by Foyer (over WebDAV or an addon's link)", disc: "From the disc" };
+function showingHtml(sh, runtimeMin) {
+  const x = sh.sitting; const rc = x?.receipt; const room = rc?.room;
+  const f = [];
+  if (x) {
+    const when = new Date(x.at * 1000).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+    f.push(["When", `${esc(when)} · ${fmtLong(x.secs)} watched${x.scene ? " (a scene or a reel)" : ""}, ${fmtTime(x.from || 0)} to ${fmtTime(x.to || 0)}`]);
+    f.push(["File", `${esc(x.file || "")}${rc?.via ? `<br><span class="why">${esc(VIA[rc.via] || rc.via)}</span>` : ""}`]);
+    if (!rc) f.push(["Receipt", NOT("this showing came before Foyer kept receipts")]);
+    else {
+      const r = room?.rig;
+      f.push(["The rig", r ? esc([r.profile && `profile ${r.profile}`, r.mode && `mode ${r.mode}`, r.eq && `room correction ${r.eq}`, r.source].filter(Boolean).join(" · "))
+        : NOT(room ? "theater-ctld's status couldn't be read" : "no recorder")]);
+      f.push(["Loudest sent to each speaker", room?.loudest ? Object.entries(room.loudest).map(([k, v]) => `${esc(k)} ${v.toFixed(1)}`).join(" · ") + ` dBFS<br><span class="why">peak after EQ and bass management, as it left for the amplifier; not what reached the seat</span>`
+        : NOT(room?.why || "no recorder")]);
+      f.push(["Clipped samples", room && typeof room.clipped === "number" ? num(room.clipped) : NOT(room ? "CamillaDSP's count couldn't be read at both ends" : "no recorder")]);
+      f.push(["Dropped frames", typeof rc.drops === "number" ? `${num(rc.drops)}${typeof rc.dec_drops === "number" ? ` · ${num(rc.dec_drops)} by the decoder` : ""}` : NOT("mpv didn't report it")]);
+      f.push(["Stalls", typeof rc.stalls === "number" ? `${num(rc.stalls)}${rc.stalled_s ? ` · ${fmtSecs(rc.stalled_s)} waiting` : ""}<br><span class="why">the picture waited for the file for 2 s or more, other than just after a jump</span>` : NOT("")]);
+    }
+  }
+  const total = (runtimeMin || 0) * 60;
+  const scored = sh.scored ? `${fmtSecs(sh.scored)}${total ? ` of ${fmtLong(total)}` : ""} written down` : "nothing yet";
+  f.push(["Score", sh.recording ? scored + `<br><span class="why">what each speaker was sent, second by second, from the showings so far</span>` : `${scored} · ${NOT("recording is off (scores or rig_url in foyer.ini)")}`]);
+  return `<div class="section" id="showing"><h2>Last showing<span class="why">what the room was sent, read from the chain</span></h2>
+    <div class="facts">${f.map(([k, v]) => `<div class="fact"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("")}</div></div>`;
+}
+
 async function vTitle(r) {
   const id = r.parts[1];
   const s = S.byId.get(id);
@@ -853,6 +883,7 @@ async function vTitle(r) {
   if (d.seasons) html += seasonsHtml(d, r.q.s);
   if (["film", "concert"].includes(d.kind) && rels.length) html += scenesHtml(d, best || rels[0]);
   if (d.clips?.length) html += `<div class="section"><h2>Reference clips<span class="why">from your Movie-Demos</span></h2><div class="rail-wrap"><div class="rail" style="padding-left:0">${d.clips.map((c) => wideCard(c, { sub: c.fmt })).join("")}</div></div></div>`;
+  if (d.showing) html += showingHtml(d.showing, sm.rt || m.runtime);
   if (rels.length) html += versionsHtml(d, flat, three);
   if (m.cast?.length) html += `<div class="section"><h2>Cast</h2><div class="cast">${m.cast.map((c) => `<a class="person" href="#/p/${encodeURIComponent(c.name)}">
       <div class="face">${c.photo ? `<img loading="lazy" src="${esc(img(c.photo, "w185"))}" alt="">` : ph({ t: c.name })}</div><div class="nm">${esc(c.name)}</div><div class="rl">${esc(c.role || "")}</div></a>`).join("")}</div></div>`;

@@ -539,3 +539,5 @@ a.vbar:hover .vb-l { color: var(--text); }
 .lnk { color: var(--gold2); }
 .lnk:hover { text-decoration: underline; }
 @media (max-width: 640px) { .ctl { grid-template-columns: 1fr; } }
+.not-measured { color: var(--dim); font-style: italic; }
+#showing .fact .why { color: var(--dim); font-size: 12.5px; }

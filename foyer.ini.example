@@ -30,6 +30,8 @@ ipc_socket =
 # leave rig_url empty to turn the page off.
 rig_url = http://127.0.0.1:8765
 # rig_token_from = ~/.local/state/theater/ctl-token
+# While a film plays, write down what each speaker was sent, second by second (the film's score), from theater-ctld's level stream.
+scores = yes
 # A reel plays scenes and clips one after another. A scene with no end of its own plays this many seconds in it.
 reel_scene = 180
 # Also copy your lists, history, scenes, scene book and this file off this disk: an rclone remote and folder, such as "gdrive:Foyer backup".

@@ -1,4 +1,4 @@
-"""Copy the saved state (lists, history, scenes), the play log and the state's daily copies off this disk with rclone: soon after a start, then every
+"""Copy the saved state (lists, history, scenes), the play log, the films' scores and the state's daily copies off this disk with rclone: soon after a start, then every
 hour if something changed; foyer.ini and the scene book go along, so the other end should be private if it holds keys. Nothing is ever deleted there."""
 import os
 import shutil
@@ -34,9 +34,11 @@ class Offsite:
         try:
             ini = config.CONFIG
             log = os.path.join(self.src, "plays.jsonl")
+            scores = os.path.join(self.src, "scores")
             mtime = (os.path.getmtime(os.path.join(self.src, "state.json")), os.path.getmtime(ini) if os.path.exists(ini) else 0,
                      os.path.getmtime(self.book) if self.book and os.path.exists(self.book) else 0,
-                     os.path.getmtime(log) if os.path.exists(log) else 0)
+                     os.path.getmtime(log) if os.path.exists(log) else 0,
+                     max((e.stat().st_mtime for e in os.scandir(scores)), default=0) if os.path.isdir(scores) else 0)
         except OSError:
             return False
         if mtime == self.sent:
@@ -46,7 +48,8 @@ class Offsite:
         try:
             if not exe:
                 raise OSError("rclone isn't installed")
-            jobs = [["copy", self.src, self.to, "--include", "/state.json", "--include", "/plays.jsonl", "--include", "/backups/state-*.json"]]
+            jobs = [["copy", self.src, self.to, "--include", "/state.json", "--include", "/plays.jsonl", "--include", "/backups/state-*.json",
+                     "--include", "/scores/*.json.gz"]]
             if mtime[1]:
                 jobs.append(["copyto", os.path.realpath(ini), self.to.rstrip("/") + "/foyer.ini"])
             if mtime[2]:
