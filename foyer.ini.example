@@ -62,11 +62,16 @@ room_layout = ~/.config/omniphony/config.yaml
 # ear_ft = 2
 # Rendered sound lanes: for films whose track is an object mix (Atmos, DTS:X), orender (Omniphony's renderer, as the player
 # uses it) renders the track to the layout above without playing it, and the film's Screen, Surrounds, Ceiling and Sub
-# lanes are drawn from that until a showing is recorded. Before EQ, bass management and volume; the whole file is read
-# once, while nothing plays. Needs: bash tools/render/install.sh. Off: render = no.
+# lanes are drawn from that until a showing is recorded. Before EQ, bass management and volume; rendered while nothing
+# plays. Needs: bash tools/render/install.sh. Off: render = no.
 render = yes
-# How many top films are rendered in the background (others when you ask on their page). Each reads its whole file once.
+# How many top films are rendered in the background (others when you ask on their page).
 render_top = 10
+# Sampled, as the background job does it: a 4-second stretch every render_every seconds (3 kept), reading only the parts of
+# the file that hold them, render_fetches at a time so the line stays full. 0 = read the whole file. A film's page can still
+# ask for the whole file. Files that aren't Matroska with an index are always read whole.
+render_every = 20
+render_fetches = 8
 # orender_dir = ~/.local/share/foyer/orender
 # render_bridges = ~/.local/opt/mpv-object-audio/lib
 # A reel plays scenes and clips one after another. A scene with no end of its own plays this many seconds in it.

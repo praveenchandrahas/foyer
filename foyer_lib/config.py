@@ -46,7 +46,9 @@ DEFAULTS = {
     "seat_from_back_ft": "",             # the seat's distance from the back wall; empty = 1 (not measured)
     "ear_ft": "",                        # ear height when seated; empty = 2
     "render": "yes",                     # render the top films' object tracks with orender for their sound lanes (needs tools/render/install.sh)
-    "render_top": "10",                  # how many top films are rendered in the background (each reads its whole file); others when asked
+    "render_top": "10",                  # how many top films are rendered in the background (sampled unless render_every = 0); others when asked
+    "render_every": "20",                # sample a few seconds every this many seconds, reading only those (0 = read the whole file)
+    "render_fetches": "8",               # stretches read at once while sampling, to keep the line full
     "orender_dir": "",                   # where install.sh put orender; empty = ~/.local/share/foyer/orender
     "render_bridges": "",                # the player's format bridges; empty = ~/.local/opt/mpv-object-audio/lib
     "rig_token_from": "~/.local/state/theater/ctl-token",
@@ -143,6 +145,13 @@ def load():
         s["render_top"] = max(0, int(s["render_top"] or 0))
     except ValueError:
         s["render_top"] = 10
+    for k, d, lo in (("render_every", 20, 0), ("render_fetches", 8, 1)):
+        try:
+            s[k] = max(lo, int(s[k]))
+        except ValueError:
+            s[k] = d
+    if 0 < s["render_every"] < 8:
+        s["render_every"] = 8                        # a stretch is 4 s: closer than this would read most of the file anyway
     try:
         s["reel_scene"] = max(5.0, float(s["reel_scene"] or 180))
     except ValueError:

@@ -10,10 +10,11 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from foyer_lib import catalog, config, render, score  # noqa: E402
+from foyer_lib import catalog, config, mkv, render, score  # noqa: E402
 
 # the same layout as test_ask_room: four speakers measured, one given as polar
 LAYOUT = """\
@@ -74,6 +75,44 @@ def astats(rows):
     return out
 
 
+def ebml(eid, payload, size_len=None):
+    """One EBML element: its ID's bytes, its size (in size_len bytes, or the fewest), its content."""
+    n = size_len or next(k for k in range(1, 9) if len(payload) < (1 << (7 * k)) - 1)
+    size = ((1 << (8 - n)) | 0) << (8 * (n - 1)) | len(payload)
+    return eid.to_bytes((eid.bit_length() + 7) // 8, "big") + size.to_bytes(n, "big") + payload
+
+
+def num(eid, v):
+    return ebml(eid, v.to_bytes(max(1, (v.bit_length() + 7) // 8), "big"))
+
+
+def tiny_mkv(secs=120, every=2, pad=0, cues=True, cluster=3000):
+    """A Matroska file the shape of a film's: a SeekHead pointing at the Cues, Info, a Void (attached fonts, say) of `pad`
+    bytes, a cluster of `cluster` bytes every `every` seconds, then the Cues. Returns (bytes, [(time, cluster start)])."""
+    I = mkv.IDS
+    info = ebml(I["Info"], num(I["TimecodeScale"], 1_000_000))
+    void = ebml(0xEC, bytes(pad)) if pad else b""
+    clusters, at = [], []
+
+    def seekhead(pos):
+        return ebml(I["SeekHead"], ebml(I["Seek"], num(I["SeekID"], I["Cues"]) + ebml(I["SeekPosition"], pos.to_bytes(8, "big"))))
+    pre = len(seekhead(0)) + len(info) + len(void)
+    off = pre
+    for k in range(0, secs, every):
+        c = ebml(I["Cluster"], num(0xE7, k * 1000) + bytes([k % 251]) * cluster)
+        at.append((k, off))
+        clusters.append(c)
+        off += len(c)
+    cue = b"".join(ebml(I["CuePoint"], num(I["CueTime"], t * 1000) + ebml(I["CueTrackPositions"], num(0xF7, 1) + num(I["CueClusterPosition"], p)))
+                   for t, p in at)
+    body = seekhead(off) if cues else ebml(I["SeekHead"], b"")
+    body += info + void + b"".join(clusters) + (ebml(I["Cues"], cue) if cues else b"")
+    head = ebml(I["EBML"], ebml(0x4282, b"matroska"))
+    seg = ebml(I["Segment"], body, size_len=8)
+    base = len(head) + len(seg) - len(body)
+    return head + seg, [(t, base + p) for t, p in at]
+
+
 class FakeOut:
     def __init__(self, proc, lines):
         self.proc, self.lines = proc, lines
@@ -94,9 +133,21 @@ class FakeOut:
         pass
 
 
+class FakeIn:
+    def __init__(self):
+        self.data, self.closed = bytearray(), False
+
+    def write(self, b):
+        self.data += b
+
+    def close(self):
+        self.closed = True
+
+
 class FakeProc:
     def __init__(self, lines=(), code=0, hold=False, on_hold=None):
         self.code, self.hold, self.on_hold = code, hold, on_hold
+        self.stdin = FakeIn()
         self.killed = False
         self.done = not lines and not hold
         self.stdout = FakeOut(self, list(lines))
@@ -365,6 +416,132 @@ class Pipe(unittest.TestCase):
         A = cat.asker.answers()
         self.assertEqual((A["have"]["sound"], A["have"]["rendered"]), (1, 0))        # half of it recorded: answered from that
         self.assertEqual([x["tid"] for x in {x["id"]: x for x in A["questions"]}["jump"]["films"]], [t["id"]])
+
+
+class Index(unittest.TestCase):
+    def test_the_header_once_and_the_clusters_that_hold_a_stretch(self):
+        b, at = tiny_mkv(pad=2_000_000)                 # the first cluster past the first megabyte: the header is read again, larger
+        reads = []
+
+        def read(a, e):
+            reads.append((a, e))
+            return b[a:e]
+        idx = mkv.Index(read, len(b))
+        self.assertEqual(len(idx.head), at[0][1])                                     # everything before the first cluster
+        seg = b.index(b"\x18\x53\x80\x67") + 4
+        self.assertEqual(idx.head, b[:seg] + b"\x01" + b"\xff" * 7 + b[seg + 8:at[0][1]])  # the Segment's size made unknown
+        self.assertEqual(idx.times[:3], [0.0, 2.0, 4.0])
+        self.assertLess(sum(e - a for a, e in reads), len(b) * 2)
+        self.assertLessEqual(len(reads), 5)
+        start, end, t1 = idx.span(11, 4)                                              # 11..15 s: the clusters at 10, 12 and 14
+        self.assertEqual((start, end, t1), (at[5][1], at[8][1], 10.0))
+        self.assertEqual(idx.span(10, 4)[:2], (at[5][1], at[7][1]))
+        self.assertIsNone(idx.span(117, 4))                                           # past the last cluster that can be bounded
+
+    def test_files_it_cannot_index_say_so(self):
+        for b in (bytes(5000), tiny_mkv(cues=False)[0], b"\x1aE\xdf\xa3\x80" + bytes(100)):
+            with self.assertRaises(mkv.NotIndexed):
+                mkv.Index(lambda a, e: b[a:e], len(b))
+
+
+class Sampled(unittest.TestCase):
+    setUp = Pipe.setUp
+
+    def write_film(self, secs=120):
+        self.mkv, self.at = tiny_mkv(secs)
+        with open(self.rel["path"], "wb") as f:
+            f.write(self.mkv)
+        self.rel["dur"] = secs
+        self.cfg["render_every"] = self.ren.every = 20
+        self.calls, self.fed, self.secs, lock = [], [], 4, threading.Lock()
+
+        def popen(cmd, **kw):
+            with lock:
+                self.calls.append(cmd)
+            if "-f" in cmd and cmd[cmd.index("-f") + 1] == "matroska":
+                p = FakeProc()
+                self.fed.append((cmd, p.stdin))
+                return p
+            if cmd[0].endswith("orender") or not isinstance(kw.get("stdin"), FakeOut):   # orender, or reading the whole file
+                return FakeProc()
+            return FakeProc(astats({s: [(-6.0, -20.0 - s)] * 5 for s in range(self.secs)}))   # a stretch's own seconds 0..3
+        self.ren.popen = popen
+
+    def test_a_few_seconds_every_twenty_reading_only_the_clusters_that_hold_them(self):
+        self.write_film(120)
+        self.assertEqual(self.ren.run(), 1)
+        extracts = [c for c, _ in self.fed]
+        self.assertEqual(len(extracts), 6)                                            # 10, 30, 50, 70, 90, 110
+        for cmd, fed in self.fed:
+            self.assertEqual(cmd[cmd.index("-i") + 1], "-")                          # fed on stdin: no path, no link
+            self.assertEqual(cmd[cmd.index("-map") + 1], "0:a:1")
+            self.assertEqual(cmd[cmd.index("-ss") + 1], "0.000")                     # every stretch starts on a cluster here
+            self.assertTrue(fed.closed)
+            self.assertLess(len(fed.data), len(self.mkv) / 4)
+        one = next(f for c, f in self.fed if bytes(f.data).endswith(self.mkv[self.at[5][1]:self.at[7][1]]))
+        self.assertEqual(len(one.data), self.at[0][1] + self.at[7][1] - self.at[5][1])  # the header, then clusters 10 s to 14 s
+        rec = render.load(self.cfg["data_dir"], self.cat.score_key(self.film))
+        self.assertEqual(sorted(int(k) for k in rec["rows"]), [at + s for at in (10, 30, 50, 70, 90, 110) for s in (1, 2, 3)])
+        self.assertEqual(rec["rows"]["11"]["r"], [-21.0] * 5)                       # the stretch's second 1 is the film's 11
+        self.assertEqual((rec["sampled"], rec["dur"]), ({"every": 20, "kept": 3, "stretches": 6}, 120))
+        full = render.filled(rec)
+        self.assertEqual(full["rows"]["14"], rec["rows"]["13"])
+        self.assertEqual(full["rows"]["20"], rec["rows"]["13"])                     # held until the next sample
+        self.assertEqual(full["rows"]["31"], rec["rows"]["31"])
+        self.assertNotIn("5", full["rows"])
+        self.assertEqual(sorted(int(k) for k in full["rows"]), list(range(11, 120)))  # nothing before the first, nor past the end
+        L = self.cat.lanes(self.film["id"])
+        self.assertEqual((L["sound"]["source"], L["sound"]["sampled"]["every"]), ("rendered", 20))
+        self.assertEqual(L["render"]["have"]["sampled"]["stretches"], 6)
+        self.assertEqual(self.cat.room_replay(self.film["id"], 0, 60)["sampled"]["every"], 20)
+
+    def test_render_it_all_reads_the_whole_file_and_so_do_files_without_an_index(self):
+        self.write_film(120)
+        self.ren.request(self.film["id"], full=True)
+        self.secs = 120
+        self.assertEqual(self.ren.run(), 1)
+        self.assertEqual(self.fed, [])
+        self.assertEqual(self.calls[0][self.calls[0].index("-i") + 1], self.rel["path"])
+        self.assertNotIn("sampled", render.load(self.cfg["data_dir"], self.cat.score_key(self.film)))
+        self.assertFalse(self.ren._full)
+        os.remove(render.path(self.cfg["data_dir"], self.cat.score_key(self.film)))
+        with open(self.rel["path"], "wb") as f:
+            f.truncate(400_000_000)                                                   # not Matroska that can be indexed
+        self.calls.clear()
+        self.assertEqual(self.ren.run(), 1)
+        self.assertEqual(self.calls[0][self.calls[0].index("-i") + 1], self.rel["path"])
+
+    def test_most_stretches_failing_is_an_error_not_a_lane(self):
+        self.write_film(120)
+        good = self.ren.popen
+
+        def popen(cmd, **kw):
+            if "-f" in cmd and cmd[cmd.index("-f") + 1] == "matroska" and cmd[cmd.index("-ss") + 1] == "0.000" and len(self.fed) % 2:
+                raise OSError("no ffmpeg")
+            return good(cmd, **kw)
+        self.ren.popen = popen
+        self.assertEqual(self.ren.run(), 0)
+        self.assertIn("sampled stretches could be rendered", self.ren.state["skipped"][self.film["id"]])
+        self.assertIsNone(render.load(self.cfg["data_dir"], self.cat.score_key(self.film)))
+
+    def test_ask_doesnt_find_jumps_between_samples(self):
+        names, plan = render.layout(self.layout)
+        rows = {str(s): {"p": [-3.0] * 5, "r": [-60.0 if s < 400 else -5.0] * 5} for s in range(1, 800, 20)}
+        render.save(self.cfg["data_dir"], self.cat.score_key(self.film),
+                    {"v": 1, "source": "rendered", "channels": names, "plan": plan, "release": self.rel["id"], "aid": 2,
+                     "track": "Atmos (TrueHD) 7.1", "name": "Film.One.mkv", "engine": "v0.8.0", "made": 1, "rows": rows,
+                     "sampled": {"every": 20, "kept": 3, "stretches": 40}, "dur": 800})
+        q = {x["id"]: x for x in self.cat.asker.answers()["questions"]}
+        self.assertEqual(q["jump"]["rendered"], [])
+        self.assertTrue(q["overhead"]["rendered"][0]["sampled"])
+
+    def test_the_interval_is_read_from_foyer_ini(self):
+        ini = os.path.join(self.tmp, "foyer.ini")
+        for given, every in (("render_every = 3", 8), ("render_every = 0", 0), ("render_every = x", 20), ("", 20)):
+            with open(ini, "w") as f:
+                f.write(f"[foyer]\nlibrary = {self.tmp}\n{given}\n")
+            with unittest.mock.patch.object(config, "CONFIG", ini):
+                self.assertEqual(config.load()["render_every"], every, given)
 
 
 class Installer(unittest.TestCase):

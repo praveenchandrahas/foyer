@@ -149,11 +149,12 @@ def sound_answers(s):
         every[sec] = _db_sum(r)
         sub[sec] = _db_sum([r[i] for i, g in enumerate(groups) if g == "sub" and i < len(r)])
     out = {}
+    sampled = bool(s.get("sampled"))            # held between samples: a jump would only be where one sample meets the next
     b = best_window(ceil, OVERHEAD_S)
     if b:
         out["overhead"] = (b[0], b[0] + OVERHEAD_S, round(b[1], 1), f"ceiling at {b[1]:.1f} dBFS RMS on average")
     best = None
-    for t in range(JUMP_QUIET_S, end - JUMP_LOUD_S + 1):
+    for t in range(JUMP_QUIET_S, end - JUMP_LOUD_S + 1) if not sampled else ():
         quiet, loud = every[t - JUMP_QUIET_S:t], every[t:t + JUMP_LOUD_S]
         if None in quiet or None in loud:
             continue
@@ -200,7 +201,7 @@ class Asker:
         """(answers, seconds held, copy) for a score or rendered levels file, or None when there's no such file."""
         if not os.path.exists(p):
             return None
-        return self._cached(p, lambda: (lambda s: (sound_answers(s), len(s["rows"]), s.get("release")) if s else ({}, 0, None))(load()))
+        return self._cached(p, lambda: (lambda s: (sound_answers(s), len(s["rows"]), s.get("release"), bool(s.get("sampled"))) if s else ({}, 0, None, False))(load()))
 
     def answers(self, top=TOP):
         cat = self.cat
@@ -219,12 +220,12 @@ class Asker:
                     got.update({q: (a, pic.get("release")) for q, a in
                                 (self._cached(cat.lane.path(key), lambda: picture_answers(pic)) or {}).items()})
                 rec = self._sound(score.path(data_dir, key), lambda: score.load(data_dir, key))
-                ren = self._sound(render.path(data_dir, key), lambda: render.load(data_dir, key)) if where == "films" else None
+                ren = self._sound(render.path(data_dir, key), lambda: render.filled(render.load(data_dir, key))) if where == "films" else None
                 if ren and ren[1] and not (rec and rec[1] and rec[1] * 2 >= ren[1]):     # as the film page chooses (render.levels_for)
                     if ren[0]:
                         have["rendered"] += 1
                     for qid, a in ren[0].items():
-                        per[qid]["rendered"].append(dict(self._item(t, a, ren[2]), source="rendered"))
+                        per[qid]["rendered"].append(dict(self._item(t, a, ren[2]), source="rendered", sampled=ren[3]))
                 elif rec and rec[0]:
                     have["sound" if where == "films" else "shelf_sound"] += 1
                     got.update({q: (a, None) for q, a in rec[0].items()})
