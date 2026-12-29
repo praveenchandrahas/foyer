@@ -1824,7 +1824,7 @@ async function vRoom(r) {
     <div class="room-bar" id="room-bar" hidden><button class="btn small" id="room-go">${PLAY}Replay</button>
       <input type="range" id="room-t" min="0" max="1" step="0.1" value="0" aria-label="Where in the stretch"><span class="room-time" id="room-time"></span>
       <button class="btn small ghost" id="room-play-film">Play it in the theatre</button></div>
-    <p class="lanes-note" id="room-note"></p><div id="room-pick"></div></div>`;
+    <p class="lanes-note" id="room-note"></p><div id="room-pick"></div><div id="room-lab"></div></div>`;
   let R; try { R = await api("/api/room"); } catch (e) { $("#room-sub").textContent = e.message; return; }
   if (!$("#room-cv")) return;
   const rm = R.room, unset = rm.unset || [];
@@ -1835,8 +1835,41 @@ async function vRoom(r) {
   $("#room-note").innerHTML = notes.join("<br>");
   const room = roomScene($("#room-cv"), R);
   S.leave = () => room.stop();
+  roomLab();
   if (r.q.id) roomReplay(room, r.q.id, +r.q.from || 0, r.q.to ? +r.q.to : null);
   else roomPick();
+}
+// Spatial-Lab, the test bench that moves a sound around these speakers: Foyer starts it, says how it is and links to its page.
+// What it plays is driven from that page alone, which holds its mute, its panic button and its watchdog.
+async function roomLab(said) {
+  let L; try { L = await api("/api/lab"); } catch { return; }      // another computer: not offered there
+  const el = $("#room-lab"); if (!el || !L.on) return;
+  let say, btn = "";
+  if (L.running) {
+    const facts = [L.backend === "null" ? "silent (its null backend)" : L.route ? `route: ${esc(L.route)}` : "", L.muted ? "muted" : "making sound",
+      L.ceiling_db != null ? `level ceiling ${esc(L.ceiling_db)} dBFS` : ""].filter(Boolean).join(" · ");
+    say = `Running${facts ? `: ${facts}` : ""}. It makes sound only from its own page, which holds its mute and its panic button.`;
+    btn = `<a class="btn small" href="${esc(L.page)}" target="_blank" rel="noopener">Open Spatial-Lab ↗</a>` +
+      (L.ours ? `<button class="btn small ghost" id="lab-stop">Stop it</button>` : `<span class="q">Started outside Foyer, so it's stopped there.</span>`);
+  } else if (L.starting) {
+    say = "Starting…"; btn = `<button class="btn small ghost" id="lab-stop">Stop it</button>`;
+  } else if (!L.installed) {
+    say = `Spatial-Lab isn't installed on this computer: the <code>${esc(L.command)}</code> command wasn't found. If it lives elsewhere, set <code>lab_cmd</code> in foyer.ini.`;
+  } else {
+    say = "A 3D test bench: drag a test sound around the room, or play a path, and hear it on the real speakers. It starts muted, and its level ceiling is set in its own config, not here.";
+    btn = L.playing ? `<span class="q">The player is open. Both play through the same speakers, so stop the film first.</span>` : `<button class="btn small" id="lab-start">Start Spatial-Lab</button>`;
+  }
+  const warn = (L.warnings || []).map((w) => `<br>Spatial-Lab says: ${esc(w)}`).join("");
+  el.innerHTML = `<div class="section"><h2>Spatial-Lab<span class="why">move a test sound around these speakers</span></h2>
+    <p class="lab-note">${said ? `${esc(said)}<br>` : ""}${say}${warn}</p><div class="room-pick">${btn}</div></div>`;
+  const act = (action, busy) => async (ev) => {
+    ev.target.disabled = true; ev.target.textContent = busy;
+    let err = ""; try { const j = await api("/api/lab", { action }); if (j.ok === false) err = j.error; } catch (e) { err = e.message; }
+    roomLab(err);
+  };
+  $("#lab-start")?.addEventListener("click", act("start", "Starting…"));
+  $("#lab-stop")?.addEventListener("click", act("stop", "Stopping…"));
+  if (L.starting) setTimeout(() => { if ($("#room-lab") === el) roomLab(); }, 1500);
 }
 // the room page with no film: offer the stretches Ask the library found
 async function roomPick() {

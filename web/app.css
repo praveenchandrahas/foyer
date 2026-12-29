@@ -603,6 +603,7 @@ a.vbar:hover .vb-l { color: var(--text); }
 .room-bar input[type=range] { flex: 1; min-width: 180px; accent-color: var(--gold); }
 .room-time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13.5px; min-width: 120px; }
 .room-pick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.lab-note { color: var(--muted); font-size: 13.5px; line-height: 1.5; margin: 0 0 4px; max-width: 86ch; }
 .room-pick .q { color: var(--muted); font-size: 13.5px; min-width: 210px; }
 .room-pick .chip { padding: 5px 11px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line2); color: var(--text); font-size: 13px; text-decoration: none; }
 .room-pick .chip:hover { border-color: var(--gold); }

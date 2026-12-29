@@ -237,6 +237,7 @@ The format bridges (harletty-bridge) are the player's, from `~/.local/opt/mpv-ob
 
 - Opened from an answer or from a film's Score (**See it in the room**), it replays a stretch: each speaker glows with what it was sent in a recorded showing, and the screen takes the colour of the preview at that moment. It is a replay of the score, not the live sound; a stretch no showing reached stays dark, and the page says how much of it was recorded. Where no showing reached but the film has been [rendered](#rendered-sound-lanes), the rendered levels are replayed, and the page says so.
 - The live sound field is the player's own: Omniphony's overlay draws it over the film (the `o` key, where your player's `input.conf` binds it). Foyer has no live view and sends Omniphony nothing.
+- **Spatial-Lab**, at the foot of the page, is the [3D test bench](https://github.com/praveenchandrahas/Spatial-Lab) that moves a test sound around the real speakers. Foyer starts it (`spatial-lab serve`, or what `lab_cmd` says), shows how it is (running, route, muted, its level ceiling, its own warnings), links to its page, and stops it. It stays its own program: what it plays is driven from its own page, which holds its mute, its panic button and its watchdog, and its level ceiling is in its own config, which Foyer never touches. Foyer doesn't start it while the player is open, since both play through the same speakers, and it stops only a Spatial-Lab it started; one started in a terminal is shown and left alone. Foyer doesn't stop it when a film starts: it is muted once its page is closed, and **Stop it** ends it. Leave `lab_url` empty to take it off the page.
 
 ## Who's on screen (research only)
 
@@ -281,7 +282,8 @@ If you set `bind` to a network address, anyone on that network can browse, edit 
 
 - the bytes of a film relayed for the player (over WebDAV or from an addon's link, which come through your logins);
 - the theatre's sound: the Sound page's status, levels and switches (`/api/rig`, `/api/rig/levels`, `/api/rig/action`);
-- blind tests (`/api/blind`), which switch the rig and keep the order of a test hidden until it is over.
+- blind tests (`/api/blind`), which switch the rig and keep the order of a test hidden until it is over;
+- Spatial-Lab's status, start and stop (`/api/lab`).
 
 theater-ctld's write token is read by Foyer's server and never reaches the page, on this computer or any other. Foyer's own address for the player and the `foyer` commands is always 127.0.0.1 (with `bind` set to one network address, Foyer listens there and on 127.0.0.1).
 
@@ -296,6 +298,7 @@ What was added on 2026-12-29, and where it has run. "Tested" means with stand-in
 - **The picture lane:** on the rig, the background job finished all 102 films that have seekthumbs thumbnails within three minutes of a restart.
 - **Ask the library:** tested with made-up lanes and scores. On the rig, the picture questions ran over those 102 films, and that is where the end-credits rule came from: before it, 61 of the 102 films' longest near-black stretches ended within 10 minutes of the film's end, mostly in the credits. The sound questions have only seen made-up scores, since no film has been recorded yet.
 - **The room:** tested with made-up layouts and scores. It reads Omniphony's measured layout; the author decided on 2026-12-29 that this layout is right and theater-ctld's is wrong (theater-ctld puts the ceiling pair behind the seat, at ±135°). The room's size is the author's rough figure, not measured. The replay has only seen made-up scores.
+- **Spatial-Lab from the room page:** tested with a stand-in Spatial-Lab, and run against the real program (0.1.1) on a machine with no audio: with its silent backend Foyer started it, showed its state, found it again after a restart of Foyer and stopped it, and with its PipeWire output it passed on the program's own reason for giving up. Not run on the rig, so starting it with real sound, and the installed `spatial-lab` command, are unchecked.
 - **Rendered sound lanes:** tested with stand-ins for ffmpeg and orender. On the rig (2026-12-29), `tools/render/install.sh` installed orender v0.8.0, and its digest matched GitHub's.
 - **Blind tests and the programme:** tested only with a stand-in theater-ctld (which, like the real one, asks before a switch while the player is open) and a stand-in player. mpv 0.37 was checked to stop paused on a second playlist entry, as the interval needs. Neither has been run on the rig: no blind test has switched the real rig, and no film has a score to put an interval in.
 
