@@ -53,6 +53,8 @@ check("the room view reads the made-up Omniphony layout", not room["error"] and 
 check("the made-up blind tests are listed", len(get("/api/blind")["history"]) == 2)
 tk = get("/api/tickets")
 check("the ticket wall reads the made-up showings, with records", tk["total"] >= 10 and any(r["value"] is not None for r in tk["records"]))
+tour = get("/api/tour")
+check("the guest tour picks a stop per question from the made-up measurements", len(tour["stops"]) == 5 and len({s["tid"] for s in tour["stops"]}) == 5)
 import demo
 demo.seed(base)
 lib = get("/api/library")

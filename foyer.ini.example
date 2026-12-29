@@ -81,6 +81,8 @@ render_fetches = 8
 # render_bridges = ~/.local/opt/mpv-object-audio/lib
 # A reel plays scenes and clips one after another. A scene with no end of its own plays this many seconds in it.
 reel_scene = 180
+# The guest tour (Ask › Guest tour): about this many seconds in all.
+# tour_s = 300
 # Also copy your lists, history, scenes, reel, the state's daily copies, the play log, scores, blind tests, scene book and this file
 # off this disk: an rclone remote and folder, such as "gdrive:Foyer backup". Use a private one if this file holds keys. Empty = off.
 backup_to =

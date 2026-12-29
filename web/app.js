@@ -330,7 +330,7 @@ async function render(keepScroll = false) {
   const y = window.scrollY;
   const pages = { home: vHome, films: vFilms, series: vSeries, showcase: vShowcase, "3d": v3D, intros: vIntros, list: vList, search: vSearch, discover: vDiscover,
                   t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes, insights: vInsights, sound: vSound,
-                  ask: vAsk, room: vRoom, blind: vBlind, tickets: vTickets };
+                  ask: vAsk, room: vRoom, blind: vBlind, tickets: vTickets, tour: vTour };
   if (S.leave) { S.leave(); S.leave = null; }          // the page being left stops what it had running
   const fn = pages[top] || vHome;
   await fn(r);
@@ -543,7 +543,7 @@ function vShowcase(r) {
   const reference = S.items.filter((s) => (s.cur || []).includes("Reference Scenes"));
   const tabs = [["show", "Show off the system", show.length], ["scenes", "Movie scenes", clips.length], ["reference", "Reference picks", reference.length + S.scenes.length],
                 ["reel", "Your reel", S.reel.length], ["tests", "Test & calibrate", tests.length], ["music", "Music & concerts", music.length]];
-  const head = `<div class="page"><div class="page-head"><h1>Showcase</h1><span class="sub">Demo reels, reference scenes and test signals</span></div>
+  const head = `<div class="page"><div class="page-head"><h1>Showcase</h1><span class="sub">Demo reels, reference scenes and test signals</span><span class="grow"></span><a class="btn small" href="#/tour">Guest tour ›</a></div>
     <div class="tabs">${tabs.map(([k, l, n]) => `<button data-q="tab" data-v="${k}" class="${tab === k ? "on" : ""}">${l}<span class="n">${n}</span></button>`).join("")}</div>`;
   const fmtChips = (base) => {
     const F = [["Atmos", (s) => s.q?.obj === "Atmos"], ["DTS:X", (s) => s.q?.obj === "DTS:X"], ["Auro-3D", (s) => s.q?.obj === "Auro-3D"],
@@ -1614,6 +1614,7 @@ document.addEventListener("click", async (e) => {
       toast(j.reel.some((i) => i.t === id && (i.s || null) === sid) ? "Added to your reel (Showcase › Your reel)" : "Taken out of your reel"); }); return; }
   if (t.dataset.programme) { const id = t.dataset.programme;
     follow("Programme", "Checking that the reel's files can be read", "programme", (job) => api("/api/programme", { id, job })); return; }
+  if (t.id === "tour-play") { follow("Guest tour", "Choosing the stops from what was measured", "tour", (job) => api("/api/tour", { job })); return; }
   if (t.id === "reel-play") { follow("Your reel", "Checking that its files can be read", "reel", (job) => api("/api/reel", { action: "play", job })); return; }
   if (t.id === "reel-clear") { refreshAfter(async () => { await api("/api/reel", { action: "clear" }); toast("The reel is empty"); }); return; }
   if (t.dataset.play) { e.preventDefault(); e.stopPropagation(); play(t.dataset.play, t.dataset.args ? JSON.parse(t.dataset.args) : {}); return; }
@@ -1777,7 +1778,7 @@ $("#settings-btn").addEventListener("click", settings);
 // ---------------------------------------------------------------- Ask the library: fixed questions, answered from what was measured
 async function vAsk() {
   view.innerHTML = `<div class="page ask"><div class="page-head"><h1>Ask the library</h1><span class="sub" id="ask-sub">Reading the films' measurements…</span>
-    <span class="grow"></span><a class="btn small ghost" href="#/room">The room ›</a></div><div id="ask-body"></div></div>`;
+    <span class="grow"></span><a class="btn small" href="#/tour">Guest tour ›</a><a class="btn small ghost" href="#/room">The room ›</a></div><div id="ask-body"></div></div>`;
   let A; try { A = await api("/api/ask"); } catch (e) { $("#ask-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (!$("#ask-body")) return;
   S.ask = A;
@@ -1971,6 +1972,33 @@ function roomScene(cv, R) {
   let rt; const onResize = () => { clearTimeout(rt); rt = setTimeout(draw, 120); }; window.addEventListener("resize", onResize);
   draw();
   return { set(l, s, recorded) { lv = l; scr = s; rec = recorded; draw(); }, stop() { alive = false; window.removeEventListener("resize", onResize); } };
+}
+
+// ---------------------------------------------------------------- the guest tour: the library's best moments here, one after another
+const TOUR_ICON = { overhead: "↑", jump: "⚡", bass: "◉", colour: "◐", bright: "☀" };
+async function vTour() {
+  view.innerHTML = `<div class="page tour"><div class="page-head"><h1>Guest tour</h1><span class="sub" id="tour-sub">Choosing the stops…</span>
+    <span class="grow"></span><a class="btn small ghost" href="#/ask">Ask the library ›</a></div><div id="tour-body"></div></div>`;
+  let T; try { T = await api("/api/tour"); } catch (e) { $("#tour-sub").textContent = e.message; return; }
+  if (!$("#tour-body")) return;
+  const n = T.stops.length;
+  $("#tour-sub").textContent = n ? `${n} stop${n === 1 ? "" : "s"} · about ${Math.max(1, Math.round(T.secs / 60))} minutes · one film each, from what was measured here` : "Nothing to tour yet";
+  if (!n) { $("#tour-body").innerHTML = `<div class="empty">The tour's stops come from Ask the library: recorded showings (or rendered sound) for the sound stops, picture lanes for the picture ones. As soon as there are some, the tour builds itself.</div>`; return; }
+  const stop = (x) => {
+    const s = S.byId.get(x.tid) || { id: x.tid, t: x.title };
+    const pic = `/thumb/${x.release}-${Math.floor(x.moment)}.jpg`;
+    const src = x.source === "rendered" ? "rendered from the file" : x.source === "picture" ? "from the previews" : "recorded here";
+    return `<li class="tour-stop"><div class="tour-n">${x.n}</div>
+      <div class="tour-art">${imgTag(pic, x.title, img(s.b, "w780"))}<span class="tour-icon" aria-hidden="true">${TOUR_ICON[x.q] || "•"}</span></div>
+      <div class="tour-txt"><div class="k">${esc(x.label)}</div><a class="t" href="#/t/${x.tid}">${esc(x.title)}${x.year ? ` <span class="y">${x.year}</span>` : ""}</a>
+        <div class="m">${esc(x.text || "")} · ${esc(src)}</div>
+        <div class="w">${fmtTime(x.start)} to ${fmtTime(x.end)} · ${fmtSecs(x.end - x.start)}${x.cue ? ` · “${esc(x.cue.text)}” on screen at ${fmtTime(x.cue.at)}` : ""}</div></div>
+      <a class="btn small ghost" href="#/room?id=${x.tid}&from=${x.start}&to=${x.end}" title="Replay it in the room view">Room</a></li>`;
+  };
+  $("#tour-body").innerHTML = `<div class="reel-head"><button class="btn primary" id="tour-play">${PLAY}Start the tour</button>
+      <span class="count">each stop opens with a card on screen; a caption comes up a moment before what it's there for</span></div>
+    <ol class="tour-list">${T.stops.map(stop).join("")}</ol>
+    <p class="lanes-note">The stops are Ask the library's top answers, one per question and never the same film twice: films first, recorded showings before rendered sound. The moment a stop is cut around (the ceiling's loudest second, the second the jump rises, where the deep bass starts) comes from the same levels the film page draws. The tour plays in one run of the player and doesn't move your place in any film. Its length is set by <code>tour_s</code> in foyer.ini.</p>`;
 }
 
 // ---------------------------------------------------------------- the ticket wall: a stub per showing, and the room's records

@@ -670,3 +670,21 @@ a.rec-tile:hover { border-color: rgba(232,182,90,.45); }
 .tk-recs { display: flex; flex-wrap: wrap; gap: 6px; }
 .tickets .lab-note { margin-top: 12px; }
 .tk-art .ph { display: grid; place-items: center; padding: 4px; text-align: center; font-size: 10px; font-weight: 700; background: linear-gradient(160deg, var(--ph1), var(--ph2)); }
+
+/* ---------------------------------------------------------------- the guest tour */
+.tour-list { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 12px; counter-reset: none; }
+.tour-stop { position: relative; display: flex; align-items: center; gap: 16px; padding: 12px 14px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--line); }
+.tour-stop:not(:last-child)::after { content: ""; position: absolute; left: 31px; top: 100%; width: 2px; height: 12px; background: rgba(232,182,90,.35); }
+.tour-n { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 750; color: #1a1205;
+  background: linear-gradient(135deg, var(--gold2), #d39a3c); font-variant-numeric: tabular-nums; }
+.tour-art { position: relative; flex: 0 0 176px; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: var(--card2); }
+.tour-art img { width: 100%; height: 100%; object-fit: cover; }
+.tour-icon { position: absolute; right: 8px; bottom: 6px; font-size: 18px; color: var(--gold2); text-shadow: 0 1px 6px rgba(0,0,0,.8); }
+.tour-txt { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.tour-txt .k { color: var(--gold); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+.tour-txt .t { font-weight: 700; font-size: 17px; }
+.tour-txt .t:hover { color: var(--gold2); }
+.tour-txt .y { color: var(--dim); font-weight: 500; }
+.tour-txt .m { color: var(--muted); font-size: 13.5px; }
+.tour-txt .w { color: var(--dim); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .tour-art { flex-basis: 110px; } .tour-stop { gap: 10px; } .tour-stop .btn { display: none; } }

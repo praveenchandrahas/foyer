@@ -133,6 +133,7 @@ class Player:
         self.on_go_on = None                # on_go_on(): GO_ON_KEY pressed in mpv while it is stuck
         self.on_saved = None                # on_saved(): a file was left, and where it stood is in the history
         self.reel = []                      # the files of the reel that is on: none of them is watched as a film
+        self.cues = {}                      # timed captions for what launch() started: {path: [{"at", "text", "ms"}]}, each shown once
         self.on_played = None               # on_played(sitting): a file was left after at least MIN_S of it had played
         self.log_from = 0
         self.failed = None                  # {"at", "msg", "path"}: the last start that ended without playing anything
@@ -231,8 +232,9 @@ class Player:
         return "starting", None
 
     # ------------------------------------------------------------ starting
-    def launch(self, args, path, info, reel=()):
-        """Start the player. `path` is the file it is expected to show first; `reel` names every file of a reel."""
+    def launch(self, args, path, info, reel=(), cues=None):
+        """Start the player. `path` is the file it is expected to show first; `reel` names every file of a reel; `cues`:
+        captions to show when a file reaches a time ({path: [{"at", "text", "ms"}]})."""
         if self.running():
             pid, stuck = (self.command(["get_property", "pid"]) or {}).get("data"), self.trouble
             self.command(["quit"])
@@ -255,6 +257,7 @@ class Player:
         for p in self.reel:                          # a reel that was on: whatever it left open is over
             self.store.end_sample(p)
         self.reel = list(reel)
+        self.cues = {p: [dict(c, done=False) for c in cs] for p, cs in (cues or {}).items()}
         for p in self.reel:
             self.store.begin_sample(p)
         if info.get("sample"):
@@ -377,6 +380,16 @@ class Player:
             return self.relayed(p) or p
         return p
 
+    def _cue(self, path, pos):
+        """A caption whose time has come (within the last few seconds: one jumped past long ago stays unsaid)."""
+        for c in self.cues.get(path) or ():
+            if not c["done"] and c["at"] <= pos < c["at"] + 4:
+                c["done"] = True
+                try:
+                    self.command(["show-text", c["text"], int(c.get("ms") or 3000)], timeout=1.0)
+                except Exception:                   # a caption must never stop the watcher
+                    pass
+
     def _mark(self):
         """The 'mark this scene' key in mpv: ask mpv where it is (the poll may be a second old) and hand it on."""
         c = self.cur
@@ -409,6 +422,7 @@ class Player:
                 for p in self.reel:
                     self.store.end_sample(p)
                 self.reel = []
+                self.cues = {}
             if self.now.get("playing"):
                 self.now = {"playing": False}
             time.sleep(1.5)
@@ -464,6 +478,7 @@ class Player:
                         self.cur["jumped"] = time.time()
                     self.cur.setdefault("first", pos)
                     self.cur["pos"] = pos
+                    self._cue(path, pos)
                 sample = self.store.sampling(path)
                 if sample and self.cur.get("seen", 0) >= SAMPLE_S and path not in self.reel:
                     self.store.end_sample(path, keep=True)

@@ -135,6 +135,15 @@ A reel is a set of scenes and demo clips that plays one after another, for showi
 - The film's own scenes are left out of the reel (they would give it away). The reel doesn't move your place in any film; the film itself counts as watching it.
 - 3D copies play flat in a programme; a disc can't be in one.
 
+### A guest tour
+
+**Guest tour** (on the Ask and Showcase pages) plays about five minutes of what your library does best in this room, one film per stop, in one run of the player:
+
+- **The stops** are Ask the library's top answers, one per question and never the same film twice: the most sound overhead, the biggest quiet-to-loud jump, the longest deep bass, then the most colourful and the brightest picture. Films come before the demo shelf, recorded showings before rendered sound.
+- **Each stop is cut around its moment**: the ceiling's loudest second, the second the jump rises, where the deep bass starts, the middle of a picture stretch. That second comes from the same levels the film page draws.
+- **On screen**, each stop opens with a card (its number, the film, the question), and a caption comes up a moment before what it's there for: "Listen above you", "Wait for it…", "Feel the sub". Foyer shows the captions from its watch on the player, which reads the position about once a second, so they can be up to a second late.
+- The tour doesn't move your place in any film. `tour_s` in `foyer.ini` sets its length (300 s); a stop that would run past it is left out.
+
 ## The theatre's sound
 
 The **Sound** page shows what the rig is doing with what is playing, and has its switches. It talks to `theater-ctld`, the status and control daemon from [Roomtone](https://github.com/praveenchandrahas/Roomtone) (`gui/install-ctld.sh`), at `rig_url` in `foyer.ini` (http://127.0.0.1:8765 by default; empty turns the page off). Without that daemon the page says how to get it.
@@ -306,6 +315,7 @@ What was added on 2026-12-29, and where it has run. "Tested" means with stand-in
 - **The room:** tested with made-up layouts and scores. It reads Omniphony's measured layout; the author decided on 2026-12-29 that this layout is right and theater-ctld's is wrong (theater-ctld puts the ceiling pair behind the seat, at ±135°). The room's size is the author's rough figure, not measured. The replay has only seen made-up scores.
 - **Spatial-Lab from the room page:** tested with a stand-in Spatial-Lab, and run against the real program (0.1.1) on a machine with no audio: with its silent backend Foyer started it, showed its state, found it again after a restart of Foyer and stopped it, and with its PipeWire output it passed on the program's own reason for giving up. Not run on the rig, so starting it with real sound, and the installed `spatial-lab` command, are unchecked.
 - **The ticket wall and the room's records:** tested with made-up play logs (records in order, the first holder, evenings across midnight, the clean-showing rule, the barcode); drawn in headless Chrome from the demo's made-up showings. Not looked at on the rig's real play log.
+- **The guest tour:** tested with made-up answers and levels (the choice of stops, the cuts, the captions' times, the player's command line and its captions shown once); built and started on the demo library, where the player can't open the made-up files. Not played on the rig, so the cards and captions haven't been seen on the screen.
 - **Rendered sound lanes:** tested with stand-ins for ffmpeg and orender. On the rig (2026-12-29), `tools/render/install.sh` installed orender v0.8.0, and its digest matched GitHub's.
 - **Blind tests and the programme:** tested only with a stand-in theater-ctld (which, like the real one, asks before a switch while the player is open) and a stand-in player. mpv 0.37 was checked to stop paused on a second playlist entry, as the interval needs. Neither has been run on the rig: no blind test has switched the real rig, and no film has a score to put an interval in.
 
