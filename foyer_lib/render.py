@@ -74,22 +74,36 @@ def played_track(r):
     return t or next((x for x in tracks if x.get("default")), None) or (tracks[0] if tracks else None)
 
 
+ADDED = "its original mix has no objects: the object tracks in your copies were added (a remix or upmix), not the film's own"
+PART = 0.8                          # a copy shorter than this share of the longest is one part of a split film (DISC1, CD1)
+
+
 def choose(t):
-    """(copy, track, (format, bridge)) to render for a title, or (None, None, why). Of the copies whose played track is an
-    object mix, the smallest file."""
-    cands, seen = [], False
-    for r in t.get("releases") or []:
-        if r.get("disc") or r.get("is3d") or not r.get("path"):
-            continue
+    """(copy, track, (format, bridge)) to render for a title, or (None, None, why). Only the film's original mix: a copy
+    whose played track the ranking marks as added (a remix, an upmix, an Atmos track only the hybrids carry) isn't used,
+    nor one part of a film split across files. Of the copies left whose played track is an object mix, the smallest."""
+    rels = [r for r in t.get("releases") or [] if not r.get("disc") and not r.get("is3d") and r.get("path")]
+    longest = max((r.get("dur") or 0 for r in rels), default=0)
+    marked = any(x.get("original") for r in rels for x in r.get("tracks") or [])
+    cands, seen, added, part = [], False, False, False
+    for r in rels:
         tr = played_track(r)
         if not tr:
             continue
         seen = True
         k = object_kind(tr.get("desc"))
-        if k:
-            cands.append((r.get("size") or 0, r, tr, k))
+        if not k:
+            continue
+        if marked and not tr.get("original"):
+            added = True
+            continue
+        if longest and r.get("dur") and r["dur"] < PART * longest:      # a copy whose length isn't known yet is kept
+            part = True
+            continue
+        cands.append((r.get("size") or 0, r, tr, k))
     if not cands:
-        return None, None, (UPMIXED if seen else "its copies' tracks haven't been read yet")
+        why = ADDED if added else "its only copies with an object track are parts of a film split across files" if part else UPMIXED
+        return None, None, (why if seen else "its copies' tracks haven't been read yet")
     cands.sort(key=lambda c: c[0])
     _, r, tr, k = cands[0]
     return r, tr, k
