@@ -187,7 +187,7 @@ def make_handler(cat):
                     return self.send_json({"version": cat.version, "meta": cat.meta_status, "probe": cat.prober.status(),
                                            "scan": cat.scan_status, "now": cat.player.now, "tmdb": cat.tmdb.ok(),
                                            "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status, "notice": cat.store.notice, "backup": cat.offsite.status(),
-                                           "faces": {"installed": cat.faces.installed(), **cat.faces.status, "top": cat.faces.top},
+                                           "faces": {"installed": cat.faces.installed(), **cat.faces.status, "top": cat.faces.top}, "scenesearch": cat.finder.status(),
                                            "pictures": cat.pictures.status(), "lane": cat.lane.status(),
                                            "render": cat.renderer.status()})
                 if p in ("/api/rig", "/api/rig/levels"):

@@ -152,6 +152,15 @@ def embed(req):
     return {"ok": True, "n": len(pics), "missing": len(pics) - len(good), "dim": int(dim), "secs": round(time.time() - t0, 2)}
 
 
+def half(req):
+    """Remake the half-precision file a search reads from the full-precision copy (after a restore)."""
+    a = np.load(req["full"]).astype(np.float16)
+    tmp = req["out"] + ".part.npy"
+    np.save(tmp, a)
+    os.replace(tmp, req["out"])
+    return {"ok": True, "n": int(a.shape[0])}
+
+
 def load(path):
     mt = os.path.getmtime(path)
     hit = _cache.get(path)
@@ -236,7 +245,7 @@ def bench(req):
 
 def main():
     ops = {"hello": lambda r: {"ok": True, "model": model().name, "dim": int(model().text("hello").shape[0])},
-           "embed": embed, "search": search, "like": like, "bench": bench}
+           "embed": embed, "half": half, "search": search, "like": like, "bench": bench}
     while True:
         ready, _, _ = select.select([sys.stdin], [], [], IDLE_S)
         if not ready:
