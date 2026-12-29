@@ -269,3 +269,20 @@ claiming and billing steps are theirs to click, in their browser.
    102 films cost, so the author knows what the credits cover.
 4. Offer the author a monthly reminder (a Claude Desktop scheduled task, or a reminder on their phone) to claim the
    new month's credits; set it up only if they say yes.
+
+## 10. Foyer's GitHub description and topics
+
+The README now opens with what Foyer has become, but the repository's one-line description still calls it "a light,
+local browser catalogue", and its topics start with `catalogue`. The session that rewrote the README couldn't change
+repository settings. Run:
+
+```
+gh repo edit praveenchandrahas/foyer \
+  --description "The front of house for a software-defined home theatre: a local film library that picks the right copy, plays it in mpv, finds scenes by description, names who's on screen, and records what every speaker was sent." \
+  --remove-topic catalogue \
+  --add-topic home-cinema --add-topic camilladsp --add-topic room-correction --add-topic spatial-audio \
+  --add-topic semantic-search --add-topic siglip --add-topic face-recognition --add-topic self-hosted
+```
+
+Keep it true as features land: when story shapes ship, add `story-arcs` (and mention it in the description if it
+fits in one line).
