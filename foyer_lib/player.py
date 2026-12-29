@@ -15,7 +15,7 @@ from .playlog import MIN_S
 from .store import WATCHED_PCT
 
 PROPS = ["core-idle", "demuxer-cache-duration", "path", "time-pos", "duration", "pause", "media-title", "current-tracks/audio", "volume", "mute", "chapter",
-         "chapters", "current-tracks/sub"]
+         "chapters", "current-tracks/sub", "frame-drop-count", "decoder-frame-drop-count"]
 
 
 DESKTOP_VARS = ("WAYLAND_DISPLAY", "DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "DBUS_SESSION_BUS_ADDRESS",
@@ -41,6 +41,7 @@ def session_env():
 
 SAMPLE_S = 600                      # a scene watched this long has become watching the film
 STALL_S = 20                        # the picture waits, and nothing more of the file has come for this long
+HICCUP_S = 2.0                      # the picture waited this long, not just after a jump: one stall on the showing's receipt
 SLOW_S = 60                         # it waits this long in one go, though something does come
 GO_ON_KEY = "F8"
 
@@ -83,6 +84,36 @@ def own_unit(env):
     # KillMode=process: what the player's wrapper leaves running behind it is left alone, as when started from a terminal
     return base + ["--pipe", "--expand-environment=no", "--property=KillMode=process", "--description=Foyer's player",
                    "--working-directory=" + os.path.expanduser("~")] + keep + ["--"]
+
+
+def count_stall(c, waiting, t):
+    """Count the times the picture waited for the file once the film was going, other than just after a jump (a seek
+    has to fetch from the new place; that's not a stall)."""
+    if not c.get("seen"):
+        return
+    w = c.get("waiting")
+    if waiting and w is None:
+        c["waiting"] = {"since": t, "jump": t - c.get("jumped", 0) < 3}
+    elif not waiting and w is not None:
+        c.pop("waiting")
+        if t - w["since"] >= HICCUP_S and not w["jump"]:
+            c["stalls"] = c.get("stalls", 0) + 1
+            c["stalled_s"] = c.get("stalled_s", 0) + t - w["since"]
+
+
+def receipt(c):
+    """What the player itself can say about a showing, for the play log: how the file reached the player, dropped
+    frames and stalls. Only what was read: a count mpv didn't give is left out, not set to 0."""
+    if "via" not in c:
+        return {}
+    count_stall(c, False, time.time())               # a wait still open when the film ended
+    out = {"via": c["via"], "stalls": c.get("stalls", 0)}
+    if c.get("stalled_s"):
+        out["stalled_s"] = round(c["stalled_s"])
+    for k in ("drops", "dec_drops"):
+        if isinstance(c.get(k), int):
+            out[k] = c[k]
+    return {"receipt": out}
 
 
 class Player:
@@ -328,7 +359,7 @@ class Player:
             try:                                     # `seen` counts what actually played: no pauses, no jumps
                 self.on_played({"at": int(c.get("began") or time.time()), "path": c["path"], "secs": round(c["seen"]),
                                 "from": round(c.get("first") or 0), "to": round(c.get("pos") or 0), "dur": round(c.get("dur") or 0),
-                                "scene": self.store.sampling(c["path"]), "audio": c.get("audio")})
+                                "scene": self.store.sampling(c["path"]), "audio": c.get("audio"), **receipt(c)})
             except Exception as e:                   # a log line must never be what stops the watcher
                 print("foyer: the play log wasn't written:", repr(e), flush=True)
         if self.store.sampling(c["path"]):
@@ -417,11 +448,15 @@ class Player:
                     if self.cur:
                         self._finish()
                     info = self.lookup(path) or {}
+                    raw = vals.get("path") or ""
                     self.cur = {"path": path, "pos": 0, "dur": 0, "saved": time.time(), "info": info,
-                                "intro": info.get("kind") == "intro", "began": time.time()}
+                                "intro": info.get("kind") == "intro", "began": time.time(),
+                                "via": "disc" if raw.startswith("fd://") else ("relay" if raw.startswith("http://") else "file")}
                 if pos is not None:
                     if 0 < pos - self.cur["pos"] < 5:
                         self.cur["seen"] = self.cur.get("seen", 0) + pos - self.cur["pos"]
+                    elif self.cur.get("first") is not None and abs(pos - self.cur["pos"]) >= 1:
+                        self.cur["jumped"] = time.time()
                     self.cur.setdefault("first", pos)
                     self.cur["pos"] = pos
                 sample = self.store.sampling(path)
@@ -437,8 +472,13 @@ class Player:
                 sub = vals.get("current-tracks/sub") or {}
                 if a:
                     self.cur["audio"] = " ".join(str(x) for x in (a.get("codec"), a.get("demux-channel-count") or a.get("audio-channels")) if x)
+                for k, prop in (("drops", "frame-drop-count"), ("dec_drops", "decoder-frame-drop-count")):
+                    if isinstance(vals.get(prop), int):
+                        self.cur[k] = vals[prop]
+                waiting = bool(vals.get("core-idle")) and not vals.get("pause")
+                count_stall(self.cur, waiting, time.time())
                 info = self.cur["info"]
-                self.now = {
+                self.now = {"at": time.time(),
                     "playing": True, "path": path, "pos": pos, "dur": dur, "paused": bool(vals.get("pause")),
                     "title": info.get("title") or vals.get("media-title"), "id": info.get("id"), "release": info.get("release"),
                     "poster": info.get("poster"), "backdrop": info.get("backdrop"), "kind": info.get("kind"),

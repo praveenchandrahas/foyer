@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import autoscene, browse, cachelimit, names, offsite, playlog, probe, rank, rig, scan, seekpack, sources, store, tmdb, webdav
+from . import autoscene, browse, cachelimit, names, offsite, playlog, probe, rank, rig, scan, score, seekpack, sources, store, tmdb, webdav
 from .playback import Playback
 from .player import Player, clock
 
@@ -81,6 +81,7 @@ class Catalog:
         self.offsite = offsite.Offsite(cfg, self.store)
         self.pictures = cachelimit.Limit(cfg)
         self.rig = rig.Rig(cfg)
+        self.recorder = score.Recorder(cfg, self.rig, self.player)
         self.player.relayed = self.playback.relayed_path
         self.dav = webdav.from_config(cfg)
         if self.dav:
@@ -411,6 +412,8 @@ class Catalog:
                             "title": (m.get("title") or t.get("title")), "poster": m.get("poster"), "backdrop": m.get("backdrop")}
                     if t["kind"] == "show":
                         info["episode"], info["season"] = r.get("_ep"), r.get("_s")
+                    if t["kind"] != "intro":
+                        info["score"] = self.score_key(t) + (f"-{r.get('_s')}-{r.get('_ep')}" if t["kind"] == "show" else "")
                     by_path[r["path"]] = info
                     by_release.setdefault(r["id"], (t, r))
                     for c in r.get("copies") or []:
@@ -576,6 +579,24 @@ class Catalog:
                 pos = round(pos * now / was, 1)
             r["hist"] = {"watched": bool(old.get("watched")), "pos": pos, "dur": now or was, "updated": old.get("updated"), "carried": True}
             r["_gone"] = {"path": old.get("path"), "pos": old.get("pos") or 0}
+
+    @staticmethod
+    def score_key(t):
+        """What a title's score is filed under: TMDB's id when it has one, so it follows the film to a copy with another
+        name; Foyer's own id otherwise."""
+        m = t.get("meta") or {}
+        return f"tmdb-{'tv' if tmdb.key(t)[0] else 'movie'}-{m['tmdb_id']}" if m.get("tmdb_id") else t["id"]
+
+    def last_showing(self, tid):
+        """The latest sitting with this title in the play log, with its receipt, and how much of the film has a score."""
+        t = self.titles.get(tid)
+        if not t or t["kind"] not in ("film", "concert", "demo", "clip", "music", "test"):
+            return None
+        last = next((r for r in reversed(playlog.read(self.cfg["data_dir"])) if r.get("id") == tid), None)
+        secs = len(score.seconds(self.cfg["data_dir"], self.score_key(t)))
+        if not last and not secs:
+            return None
+        return {"sitting": last, "scored": secs, "recording": self.recorder.on and self.rig.on()}
 
     def _show_siblings(self, t, r):
         folder = os.path.dirname(r["path"])
@@ -770,6 +791,7 @@ class Catalog:
         if t.get("clips"):
             out["clips"] = [self.summary(self.titles[c], None) for c in t["clips"] if c in self.titles]
         out["scenes"] = [x for x in self.scene_list() if x["tid"] == tid]
+        out["showing"] = self.last_showing(tid)
         return out
 
     def _log_play(self, sitting):
@@ -779,6 +801,12 @@ class Catalog:
         rec.update(file=os.path.basename(sitting["path"]), id=info.get("id"), title=info.get("title"), kind=info.get("kind"))
         if info.get("season") is not None:
             rec.update(s=info["season"], e=info.get("episode"))
+        try:
+            room = self.recorder.close(sitting["path"])
+        except Exception as e:                      # the receipt is extra: the line is written without it
+            room = {"why": f"the recorder failed ({type(e).__name__})"}
+        if room is not None:
+            rec["receipt"] = {**(rec.get("receipt") or {}), "room": room}
         playlog.append(self.cfg["data_dir"], {k: v for k, v in rec.items() if v is not None})
 
     def _go_on_from_player(self):
