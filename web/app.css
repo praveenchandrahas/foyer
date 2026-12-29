@@ -725,3 +725,20 @@ body.booth-on .top, body.booth-on .np, body.booth-on .who-panel { display: none 
 .bt-peaks p { color: var(--amberdim); font-size: 12px; margin: 6px 0 0; }
 .bt-score canvas { display: block; width: 100%; }
 @media (max-width: 900px) { .bt-grid { grid-template-columns: 1fr; } }
+
+/* ---------------------------------------------------------------- where was that: the listening game */
+.wh-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.wh-play { display: grid; gap: 12px; }
+.wh-play canvas { display: block; width: 100%; cursor: crosshair; touch-action: none; }
+.wh-say { min-height: 52px; font-size: 16px; line-height: 1.45; color: var(--muted); }
+.wh-say b { color: var(--text); font-size: 19px; margin-right: 6px; }
+.wh-listen { color: var(--gold2) !important; animation: whpulse 1.2s ease-in-out infinite; }
+@keyframes whpulse { 50% { opacity: .45; } }
+.wh-btns { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.wh-btns .q { color: var(--muted); font-size: 14px; }
+.wh-room { border-radius: var(--radius); background: radial-gradient(ellipse at 50% 30%, #15151c, #08080b 75%); border: 1px solid var(--line); overflow: hidden; }
+.wh-room canvas { display: block; width: 100%; cursor: grab; touch-action: none; }
+.wh-table { border-collapse: collapse; font-size: 14px; margin-top: 10px; }
+.wh-table th, .wh-table td { padding: 6px 14px 6px 0; text-align: left; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.wh-table th { color: var(--dim); font-weight: 600; font-size: 12.5px; }
+@media (max-width: 900px) { .wh-grid { grid-template-columns: 1fr; } }

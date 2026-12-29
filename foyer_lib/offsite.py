@@ -35,11 +35,13 @@ class Offsite:
             ini = config.CONFIG
             log = os.path.join(self.src, "plays.jsonl")
             tests = os.path.join(self.src, "blind.jsonl")
+            games = os.path.join(self.src, "where.jsonl")
             scores = os.path.join(self.src, "scores")
             mtime = (os.path.getmtime(os.path.join(self.src, "state.json")), os.path.getmtime(ini) if os.path.exists(ini) else 0,
                      os.path.getmtime(self.book) if self.book and os.path.exists(self.book) else 0,
                      os.path.getmtime(log) if os.path.exists(log) else 0,
                      os.path.getmtime(tests) if os.path.exists(tests) else 0,
+                     os.path.getmtime(games) if os.path.exists(games) else 0,
                      max((e.stat().st_mtime for e in os.scandir(scores)), default=0) if os.path.isdir(scores) else 0)
         except OSError:
             return False
@@ -50,7 +52,7 @@ class Offsite:
         try:
             if not exe:
                 raise OSError("rclone isn't installed")
-            jobs = [["copy", self.src, self.to, "--include", "/state.json", "--include", "/plays.jsonl", "--include", "/blind.jsonl", "--include", "/backups/state-*.json",
+            jobs = [["copy", self.src, self.to, "--include", "/state.json", "--include", "/plays.jsonl", "--include", "/blind.jsonl", "--include", "/where.jsonl", "--include", "/backups/state-*.json",
                      "--include", "/scores/*.json.gz"]]
             if mtime[1]:
                 jobs.append(["copyto", os.path.realpath(ini), self.to.rstrip("/") + "/foyer.ini"])
