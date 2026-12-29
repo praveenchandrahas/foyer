@@ -138,7 +138,8 @@ author has no Anthropic API key, so Foyer never calls Anthropic's API);
 **scope**: all five parts below, one PR each, merged when CI is green. **Music** (decided the same day): the score
 becomes a fourth arc; the score model is CLAP (`laion/clap-htsat-fused`, Apache-2.0) with Essentia's arousal and
 valence models as a second opinion (non-commercial licence, personal use; installed in the helper's own environment,
-never bundled); Find a sound, the theme map, the composer wall and where the music is; **no** song identification.
+never bundled); Find a sound, the theme map, the composer wall and where the music is; **no** song identification by
+fingerprint (AcoustID), but songs named in SDH subtitles, yes (section 12).
 
 Every arc is 100 points from the first frame to the start of the end credits (`ask.credits_at` on the picture lane),
 stored as one small JSON file per film under `shapes/` in the data folder. Nothing runs while a film plays, and
@@ -321,3 +322,39 @@ like scene search, then checked on the real library and written up honestly in t
   vectors sit nearest to the cluster's centre.
 - **For you:** unwatched films nearest to the films the author loved, taken from the play log (finished, watched
   again, or stars given if Foyer has them); each suggestion says which loved film it's near.
+
+## 12. SDH subtitles: use their sound cues everywhere
+
+Most of the author's library has SDH subtitles (for the deaf and hard of hearing), and OpenSubtitles has them for most
+of the rest. Besides dialogue they are a timed log of what is heard: `[thunder rumbles]`, `[tense music]`,
+`[♪ "Song" by Artist ♪]`, `JOHN: ...`. Section 8, Part 3 collects the subtitles; this section puts the cues to use.
+
+**First, a cue parser** (in Foyer, standard library only): for each film's subtitle file, split every line into
+dialogue, speaker label (`JOHN:`, `[Man on radio]`), sound cue (`[...]` or `(...)` that isn't a speaker), and music
+(`♪` lines, `[music playing]`, `[tense music]`), each with its start and end time. Store them with the film's shape
+data; keep the raw text. Cues are English; write the parser for the usual SDH conventions and count, on the 102 films,
+how many cues it recognised and how many it left as unknown, and say so in the README.
+
+Then, one PR each (merged when CI is green):
+
+1. **Songs in the film.** `♪` lines that name a song and artist, or quote lyrics under a named song, become the film's
+   song list with timestamps, on its page; click to jump. Only what the subtitles name: no guessing, no AcoustID.
+2. **An answer key for the sound models.** Use the cues as human-written labels to measure CLAP (section 8, Part 2):
+   how often it says "music" where the subtitles say music, "rain" where they say rain, and so on, on the 102 films.
+   Set CLAP's thresholds from those numbers and put them in the README. (The cues are incomplete: an unlabelled
+   moment isn't silence. Measure precision on labelled moments, not misses on unlabelled ones.)
+3. **Find a sound gets a text side.** A search also matches the cues ("thunder" finds `[thunder rumbles]`), merged
+   with CLAP's answers and marked by where each came from.
+4. **Story shapes:** the cues go to the reader with the dialogue (already the plan); keep them in the packets.
+5. **Tension and score arcs, cross-checked:** cues such as `[tense music]`, `[ominous music]`, `[screaming]`,
+   `[gunshots]` as a second opinion beside loudness and CLAP's mood. Report agreement; don't overwrite one with the
+   other.
+6. **A mood for tonight:** cue words count toward a film's match ("cosy and rainy" matches `[rain pattering]` and
+   `[fire crackling]`), alongside the thumbnails.
+7. **Who's talking:** speaker labels give character names for lines, including voices off screen. Match the names to
+   the film's TMDB cast (character to actor) and show, on the film's page, each character's share of the dialogue.
+   Later, together with castspot, this can become screen time that includes off-screen voices.
+8. **Booth mode's heads-up:** alongside what's coming in the soundtrack, the next cue with a countdown
+   (`[helicopter approaching]` in 8 s). Cues only, never dialogue, so it doesn't give lines away.
+
+Not wanted: using cues to find intros or the start of the end credits.
