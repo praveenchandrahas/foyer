@@ -187,6 +187,21 @@ class Tracks(unittest.TestCase):
         dtsx = {"id": "f", "path": "/f.mkv", "size": 1, "tracks": [{"aid": 1, "desc": "DTS:X 7.1", "default": True}]}
         self.assertEqual(render.choose({"releases": [dtsx, big]})[2], ("dts", "dts"))
 
+    def test_only_the_original_mix_of_the_whole_film(self):
+        orig = {"id": "o", "path": "/o.mkv", "size": 60e9, "dur": 10100, "tracks": [{"aid": 1, "desc": "DTS-HD MA 5.1", "default": True, "original": True}]}
+        remix = {"id": "r", "path": "/r.mkv", "size": 50e9, "dur": 10140,
+                 "tracks": [{"aid": 1, "desc": "Atmos (TrueHD) 7.1", "default": True}, {"aid": 4, "desc": "PCM 7.1"}]}
+        r, tr, why = render.choose({"releases": [orig, remix]})          # an Atmos remix of a 5.1 film: not the film's sound
+        self.assertIsNone(r)
+        self.assertIn("added", why)
+        full = {"id": "f", "path": "/f.mkv", "size": 90e9, "dur": 15800, "tracks": [{"aid": 1, "desc": "Atmos (TrueHD) 7.1", "default": True, "original": True}]}
+        disc1 = {"id": "d", "path": "/d1.mkv", "size": 40e9, "dur": 7660, "tracks": [{"aid": 1, "desc": "Atmos (TrueHD) 7.1", "default": True, "original": True}]}
+        self.assertEqual(render.choose({"releases": [disc1, full]})[0]["id"], "f")   # the smaller file is only its first half
+        self.assertIn("split", render.choose({"releases": [disc1, dict(disc1, id="e", dur=15800, tracks=orig["tracks"])]})[2])
+        self.assertEqual(render.choose({"releases": [dict(disc1, id="n", dur=None), full]})[0]["id"], "n")  # length unknown: kept
+        unmarked = dict(remix, id="u")                                       # no copy says which track is the original: as played
+        self.assertEqual(render.choose({"releases": [unmarked]})[0]["id"], "u")
+
 
 class Reading(unittest.TestCase):
     def test_channels_in_the_layouts_order_with_their_roles(self):
