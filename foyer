@@ -113,6 +113,7 @@ def main(argv):
         cat.recorder.start()
         cat.faces.start()
         cat.lane.start()
+        cat.renderer.start()
         server.serve(cat)
     elif cmd == "open":
         if not up(cfg):

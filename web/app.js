@@ -848,9 +848,25 @@ async function initLanes(id, d) {
   const notes = [];
   if (pic) notes.push(`Picture: relative brightness and colour of the preview thumbnails (one every ${pic.interval} s), not light measured on the screen; from ${esc(pic.name || "the best copy")}.`);
   else notes.push("Picture: no seekthumbs thumbnails for this film yet.");
-  notes.push(snd ? `Sound: the loudest speaker of each group, as sent to the amplifiers (after EQ, and after mpv's volume), from ${snd.showings} showing${snd.showings === 1 ? "" : "s"} covering ${fmtSecsLong(snd.secs)}. Gaps weren't recorded.`
+  const ren = L.render || {};
+  if (snd?.source === "rendered") notes.push(`Sound: rendered from the file, not recorded. Omniphony's renderer${snd.engine ? ` ${esc(snd.engine)}` : ""} worked the ${esc(snd.track || "object track")} of ${esc(snd.name || "a copy")} out for the measured layout, without playing it: the loudest speaker of each group, before room EQ, bass management (Sub is the LFE channel alone) and mpv's volume, so it reads louder than a showing. A recorded showing takes its place once it covers half the film.`);
+  else notes.push(snd ? `Sound: the loudest speaker of each group, as sent to the amplifiers (after EQ, and after mpv's volume), from ${snd.showings} showing${snd.showings === 1 ? "" : "s"} covering ${fmtSecsLong(snd.secs)}. Gaps weren't recorded.`
     : "Sound: no showing recorded yet. The lanes fill in as you watch, when the sound goes through CamillaDSP.");
+  const renLine = () => ren.state === "busy" ? `Rendering the ${esc(ren.track || "track")} now${ren.progress != null ? ` (${Math.round(ren.progress * 100)}%)` : ""}: the whole file is read once, while nothing plays.`
+    : ren.state === "queued" ? "Waiting to render: it starts when nothing is playing."
+    : ren.error ? `The last render failed: ${esc(ren.error)}` : "";
+  const renBtn = ren.can && !ren.state && !ren.have && snd?.source !== "recorded"
+    ? ` <button class="btn small ghost" id="lanes-render" title="Read the file once and render its ${esc(ren.track || "object track")} with orender, without playing it">Render the sound lanes</button>` : "";
+  if (!snd && ren.why && !ren.can) notes.push(`Rendering: ${esc(ren.why)}.`);
+  if (renLine() || renBtn) notes.push(renLine() + renBtn);
   $("#lanes-note").innerHTML = notes.join("<br>");
+  $("#lanes-render")?.addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    let r; try { r = await api("/api/render", { id }); } catch { toast("Foyer didn't answer"); e.target.disabled = false; return; }
+    if (!r.ok) { toast(r.error, 6000); e.target.disabled = false; return; }
+    toast("Queued: the sound lanes are rendered when nothing is playing. Come back to this page later.", 5000);
+    e.target.replaceWith(document.createTextNode("Waiting to render: it starts when nothing is playing."));
+  });
   const scenes = (d.scenes || []).filter((x) => x.season == null);
   const H = LANE.pic + 4 * (LANE.snd + LANE.gap) + LANE.gap + LANE.axis;
   let cur = null;
@@ -886,7 +902,7 @@ async function initLanes(id, d) {
     const r = pic && pic.rows[Math.min(pic.rows.length - 1, Math.floor(sec / pic.interval))];
     lines.push(pic ? (r ? `Picture: brightness ${Math.round(r[3] / 10)}% · colourful ${r[4]} · ${r[5]}% near black` : "Picture: no thumbnail here") : "Picture: no thumbnails");
     const b = snd ? Math.floor(sec / snd.step) : null;
-    groups.forEach((k, j) => { const v = snd?.rms[k][b], p = snd?.peak[k][b]; lines.push(`${names[j]}: ${v == null ? "not recorded" : `${v.toFixed(1)} dB (peak ${p.toFixed(1)})`}`); });
+    groups.forEach((k, j) => { const v = snd?.rms[k][b], p = snd?.peak[k][b]; lines.push(`${names[j]}: ${v == null ? (snd?.source === "rendered" ? "no speakers or no level" : "not recorded") : `${v.toFixed(1)} dB (peak ${p.toFixed(1)})`}`); });
     if (snd && snd.vol[b] != null) lines.push(snd.vol[b] === 0 ? "mpv was muted here" : `mpv's volume was ${snd.vol[b]}% here`);
     const sc = scenes.find((x) => Math.abs(x.pos - sec) <= Math.max(10, dur / 300)); if (sc) lines.push(`Scene: ${esc(sc.name)}`);
     lines.push(`<span class="why">click or Enter: play from here</span>`);
@@ -1498,6 +1514,7 @@ async function settings() {
       <span>Backup</span><b>${st.backup ? `${st.backup.at ? `copied to ${esc(st.backup.to)}, ${new Date(st.backup.at * 1000).toLocaleString()}` : `to ${esc(st.backup.to)}, not yet`}${st.backup.error ? ` · failed: ${esc(st.backup.error)}` : ""}` : "on this disk only"}</b>
       <span>Pictures kept</span><b>${st.pictures?.mb != null ? `${st.pictures.mb.toLocaleString()} MB${st.pictures.limit ? ` of ${st.pictures.limit.toLocaleString()} MB at most` : ", no limit"}` : "not measured yet"}</b>
       <span>Picture lane</span><b>${st.lane ? `${st.lane.done} film${st.lane.done === 1 ? "" : "s"}${st.lane.pending ? `, ${st.lane.pending} to go` : ""}${st.lane.busy ? ` (now: ${esc(st.lane.busy)})` : ""}${st.lane.error ? ` · ${esc(st.lane.error)}` : ""}` : "—"}</b>
+      <span>Rendered sound</span><b>${st.render?.installed ? `orender ${esc(st.render.engine || "")} · ${st.render.done} film${st.render.done === 1 ? "" : "s"}${st.render.on ? (st.render.pending ? `, ${st.render.pending} of the top ${st.render.top} to go` : "") : " · background job off (render = no)"}${st.render.busy ? ` (now: ${esc(st.render.busy)}${st.render.progress != null ? `, ${Math.round(st.render.progress * 100)}%` : ""})` : ""}${st.render.failed ? ` · ${st.render.failed} failed` : ""}${st.render.error ? ` · ${esc(st.render.error)}` : ""}` : "not installed (tools/render/install.sh)"}</b>
       <span>Who's on screen</span><b>${st.faces?.installed ? `research only · ${st.faces.done} film${st.faces.done === 1 ? "" : "s"} ready${st.faces.pending ? `, ${st.faces.pending} of the top ${st.faces.top} to go` : ""}${st.faces.busy ? ` (now: ${esc(st.faces.busy)})` : ""}${st.faces.error ? ` · ${esc(st.faces.error)}` : ""}` : "not installed (tools/faces/install.sh)"}</b>
       <span>Auto scenes</span><b>${st.scenes_auto ? `${st.scenes_auto.enabled ? "on" : "off"} · ${st.scenes_auto.gemini ? "scene book + Gemini" : "scene book only"}${st.scenes_auto.pending ? ` · ${st.scenes_auto.pending} queued` : ""}${st.scenes_auto.running ? ` (${esc(st.scenes_auto.running)})` : ""}${st.scenes_auto.error ? ` · ${esc(st.scenes_auto.error)}` : ""}` : "—"}</b>
     </div>
@@ -1695,19 +1712,20 @@ async function vAsk() {
   if (!$("#ask-body")) return;
   S.ask = A;
   const h = A.have;
-  $("#ask-sub").textContent = `${h.picture} of ${h.films} films have a picture lane · ${h.sound} have a recorded score`;
+  $("#ask-sub").textContent = `${h.picture} of ${h.films} films have a picture lane · ${h.sound} have a recorded score` + (h.rendered ? ` · ${h.rendered} more have rendered sound` : "");
   $("#ask-body").innerHTML = A.questions.map((q, n) => askSection(q, n, h)).join("") +
-    `<p class="lanes-note">Answers come only from what Foyer measured: the picture from the seekthumbs previews (their coded brightness and colour, not light on the screen), the sound from showings recorded through CamillaDSP, at the volume they were played. A film without either is left out, not guessed at. Each film is answered once per question, at its best stretch. The picture's times come from the copy that has previews, which can be a different cut from the one that plays.</p>`;
+    `<p class="lanes-note">Answers come only from what Foyer measured: the picture from the seekthumbs previews (their coded brightness and colour, not light on the screen), the sound from showings recorded through CamillaDSP, at the volume they were played. Films with no recorded showing but rendered sound (their Atmos or DTS:X track worked out by Omniphony's renderer from the file, before EQ, bass management and volume) are listed apart under each sound question, since those levels can't be ranked against recorded ones. A film without either is left out, not guessed at. Each film is answered once per question, at its best stretch. The picture's times come from the copy that has previews, which can be a different cut from the one that plays.</p>`;
   $$("[data-ask-reel]").forEach((b) => b.addEventListener("click", () => askReel(+b.dataset.askReel)));
 }
 function askSection(q, n, have) {
-  const none = q.needs === "sound" && !have.sound && !have.shelf_sound
+  const none = q.needs === "sound" && !have.sound && !have.shelf_sound && !have.rendered
     ? "No showing has been recorded yet. The answers come as you watch, with the sound going through CamillaDSP."
     : q.needs === "picture" && !have.picture ? "No picture lanes yet: they're made in the background from the seekthumbs previews." : "";
   const list = (xs, shelf) => `<div class="ask-list">${xs.map((x, i) => askItem(x, i, shelf)).join("")}</div>`;
   const reel = q.films.length ? `<button class="btn small ghost" data-ask-reel="${n}" title="Put these stretches at the end of your reel, five minutes of each at most. They don't become saved scenes">＋ Make these a reel</button>` : "";
   return `<div class="section ask-q"><h2>${esc(q.label)}<span class="why">${esc(q.how)}</span></h2>
-    ${none ? `<div class="empty small">${none}</div>` : q.films.length ? list(q.films, false) : `<div class="empty small">No film has a stretch like this in what was measured.</div>`}
+    ${none ? `<div class="empty small">${none}</div>` : q.films.length ? list(q.films, false) : q.rendered?.length ? "" : `<div class="empty small">No film has a stretch like this in what was measured.</div>`}
+    ${q.rendered?.length ? `<h3 class="ask-shelf">Rendered from the file, not recorded<span class="why"> · levels before EQ${q.id === "bass" ? ", bass management (the sub is the LFE channel alone)" : ""} and volume, so listed apart</span></h3>${list(q.rendered, false)}` : ""}
     ${q.shelf?.length ? `<h3 class="ask-shelf">On the demo shelf</h3>${list(q.shelf, true)}` : ""}
     <div class="btns">${reel}</div></div>`;
 }
@@ -1720,7 +1738,7 @@ function askItem(x, i, shelf) {
     <div class="ask-n">${i + 1}</div>
     <div class="ask-art" data-play="${x.tid}" data-args='${args}' title="Play from ${fmtTime(x.start)}">${imgTag(pic, x.title, img(s.b, "w780"))}<span class="play-orb">${PLAY}</span></div>
     <div class="ask-txt"><a class="t" href="#/t/${x.tid}">${esc(x.title)}${x.year ? ` <span class="y">${x.year}</span>` : ""}</a>
-      <div class="m">${esc(x.text)}</div><div class="w">${fmtTime(x.start)} to ${fmtTime(x.end)}${shelf ? " · demo shelf" : ""}</div></div>
+      <div class="m">${esc(x.text)}</div><div class="w">${fmtTime(x.start)} to ${fmtTime(x.end)}${shelf ? " · demo shelf" : ""}${x.source === "rendered" ? " · rendered" : ""}</div></div>
     <a class="btn small ghost" href="#/room?id=${x.tid}&from=${x.start}&to=${x.end}" title="Replay it in the room view">Room</a></div>`;
 }
 const REEL_MOMENT_S = 300;                  // a reel takes this much of a long stretch, from its start
@@ -1758,7 +1776,7 @@ async function vRoom(r) {
 async function roomPick() {
   let A = S.ask; if (!A) try { A = S.ask = await api("/api/ask"); } catch { return; }
   const el = $("#room-pick"); if (!el) return;
-  const picks = A.questions.filter((q) => q.films.length).map((q) => [q, q.films.slice(0, 3)]);
+  const picks = A.questions.filter((q) => q.films.length || q.rendered?.length).map((q) => [q, (q.films.length ? q.films : q.rendered).slice(0, 3)]);
   el.innerHTML = picks.length ? `<div class="section"><h2>Replay a stretch<span class="why">from Ask the library</span></h2>${picks.map(([q, xs]) =>
     `<div class="room-pick"><span class="q">${esc(q.label)}</span>${xs.map((x) => `<a class="chip" href="#/room?id=${x.tid}&from=${x.start}&to=${x.end}">${esc(x.title)} · ${fmtTime(x.start)}</a>`).join("")}</div>`).join("")}</div>` : "";
 }
@@ -1770,7 +1788,8 @@ async function roomReplay(room, tid, from, to) {
   const col = (P.channels || []).reduce((m, n, i) => (m[n] = i, m), {});
   const have = Object.keys(P.rows).length;
   $("#room-sub").textContent = `${P.title}, ${fmtTime(P.start)} to ${fmtTime(P.end)}`;
-  const line = have ? `Replaying what each speaker was sent in a recorded showing (RMS per second, after EQ and mpv's volume): ${have} of ${P.end - P.start} seconds here were recorded. This is a replay, not the live sound.`
+  const line = have && P.source === "rendered" ? `Replaying what Omniphony's renderer worked out for each speaker from the file (RMS per second, before room EQ, bass management and mpv's volume): no showing of this stretch was recorded. This is a replay, not the live sound.`
+    : have ? `Replaying what each speaker was sent in a recorded showing (RMS per second, after EQ and mpv's volume): ${have} of ${P.end - P.start} seconds here were recorded. This is a replay, not the live sound.`
     : "No showing of this stretch was recorded, so the speakers stay dark. The screen follows the preview thumbnails.";
   $("#room-note").innerHTML = line + "<br>" + $("#room-note").innerHTML;
   const level = (sec) => {                   // speaker name -> 0..1, from -60..0 dBFS; null where the second wasn't recorded

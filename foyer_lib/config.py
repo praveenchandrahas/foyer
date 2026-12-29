@@ -45,6 +45,10 @@ DEFAULTS = {
     "room_ft": "",                       # the room's width, depth and height in feet; empty = 10,10,9 (not measured)
     "seat_from_back_ft": "",             # the seat's distance from the back wall; empty = 1 (not measured)
     "ear_ft": "",                        # ear height when seated; empty = 2
+    "render": "yes",                     # render the top films' object tracks with orender for their sound lanes (needs tools/render/install.sh)
+    "render_top": "10",                  # how many top films are rendered in the background (each reads its whole file); others when asked
+    "orender_dir": "",                   # where install.sh put orender; empty = ~/.local/share/foyer/orender
+    "render_bridges": "",                # the player's format bridges; empty = ~/.local/opt/mpv-object-audio/lib
     "rig_token_from": "~/.local/state/theater/ctl-token",
     "ffprobe": "",                       # default: ffprobe on PATH; an MVC-capable build reads 3D discs better
     "backup_to": "",                     # an rclone remote folder ("gdrive:Foyer backup") that also gets the state and its daily copies
@@ -109,7 +113,7 @@ def load():
     s = dict(DEFAULTS)
     if cp.has_section("foyer"):
         s.update({k: v.strip() for k, v in cp.items("foyer")})
-    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library", "gemini_key_from", "scenebook", "webdav_from", "faces_python"):
+    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library", "gemini_key_from", "scenebook", "webdav_from", "faces_python", "orender_dir", "render_bridges"):
         s[k] = os.path.expanduser(s[k])
     if s["ffprobe"]:
         from . import probe
@@ -136,10 +140,14 @@ def load():
     except ValueError:
         s["faces_top"] = 100
     try:
+        s["render_top"] = max(0, int(s["render_top"] or 0))
+    except ValueError:
+        s["render_top"] = 10
+    try:
         s["reel_scene"] = max(5.0, float(s["reel_scene"] or 180))
     except ValueError:
         s["reel_scene"] = 180.0
-    for k in ("prefer_original_audio", "prefer_imax", "probe", "auto_scenes", "scores", "faces", "faces_on_pause"):
+    for k in ("prefer_original_audio", "prefer_imax", "probe", "auto_scenes", "scores", "faces", "faces_on_pause", "render"):
         s[k] = str(s[k]).lower() in ("yes", "true", "1", "on")
     if not s["tmdb_key"]:
         s["tmdb_key"] = os.environ.get("TMDB_KEY") or _key_from_ini(s["tmdb_key_from"])

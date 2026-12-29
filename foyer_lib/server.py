@@ -190,7 +190,8 @@ def make_handler(cat):
                                            "scan": cat.scan_status, "now": cat.player.now, "tmdb": cat.tmdb.ok(),
                                            "settings": cat.store.s["settings"], "scenes_auto": cat.autoscene_status, "notice": cat.store.notice, "backup": cat.offsite.status(),
                                            "faces": {"installed": cat.faces.installed(), **cat.faces.status, "top": cat.faces.top},
-                                           "pictures": cat.pictures.status(), "lane": cat.lane.status()})
+                                           "pictures": cat.pictures.status(), "lane": cat.lane.status(),
+                                           "render": cat.renderer.status()})
                 if p in ("/api/rig", "/api/rig/levels"):
                     if not self.local():
                         return self.send_json({"error": "the theatre's sound is shown and driven from this computer only"}, 403)
@@ -308,6 +309,13 @@ def make_handler(cat):
                     try:
                         return self.send_json({"ok": True, "state": cat.faces.build(b.get("id"))})
                     except faces.FaceError as e:
+                        return self.send_json({"ok": False, "error": str(e)})
+                if p == "/api/render":                 # render this film's object track for its sound lanes, next
+                    try:
+                        return self.send_json({"ok": True, "state": cat.renderer.request(b.get("id"))})
+                    except LookupError:
+                        return self.send_json({"error": "no such title"}, 404)
+                    except ValueError as e:
                         return self.send_json({"ok": False, "error": str(e)})
                 if p == "/api/faces/now":
                     try:

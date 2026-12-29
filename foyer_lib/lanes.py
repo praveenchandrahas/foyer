@@ -1,10 +1,11 @@
 """What the film page's Score section draws: the picture lane (from picture.py) and the four sound lanes (from the film's
 score), binned so a long film is at most MAX_BINS columns. A sound lane is the loudest of its speakers in each bin, as
 recorded (after mpv's volume, which isn't taken out: how the meters follow it hasn't been checked); a bin no showing
-reached is null, never zero."""
+reached is null, never zero. A film with no recorded showing covering half of it is drawn from its rendered levels
+instead, when it has them (render.py: before EQ, bass management and volume), and says so in "source"."""
 import math
 
-from . import score
+from . import render
 
 GROUPS = ("screen", "surrounds", "ceiling", "sub")
 MAX_BINS = 1500
@@ -73,12 +74,18 @@ def build(cat, t):
         dur = pic["interval"] * len(pic["rows"])
     elif m.get("runtime"):
         dur = m["runtime"] * 60
-    snd = sound(score.load(cat.cfg["data_dir"], key), dur)
-    if not pic and not snd:
+    s, source = render.levels_for(cat.cfg["data_dir"], key)
+    snd = sound(s, dur)
+    if snd:
+        snd["source"] = source
+        if source == "rendered":
+            snd.update(track=s.get("track"), name=s.get("name"), engine=s.get("engine"), made=s.get("made"))
+    ren = cat.renderer.for_title(t)
+    if not pic and not snd and not ren["can"] and not ren["have"]:
         return None
     if snd:
         dur = max(dur or 0, snd["step"] * snd["bins"])
-    out = {"dur": round(dur or 0), "sound": snd, "picture": None}
+    out = {"dur": round(dur or 0), "sound": snd, "picture": None, "render": ren}
     if pic:
         out["picture"] = {"release": pic["release"] if cat.release(pic["release"])[1] else None, "name": pic.get("name"),
                           "interval": pic["interval"], "rows": pic["rows"]}

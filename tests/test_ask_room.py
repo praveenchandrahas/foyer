@@ -181,7 +181,7 @@ class OnThePage(unittest.TestCase):
     def test_films_and_the_demo_shelf_are_answered_apart_and_counted(self):
         cat = self.cat
         A = cat.asker.answers()
-        self.assertEqual(A["have"], {"films": 1, "picture": 0, "sound": 0, "shelf_sound": 0})
+        self.assertEqual(A["have"], {"films": 1, "picture": 0, "sound": 0, "shelf_sound": 0, "rendered": 0})
         self.assertTrue(all(not q["films"] and not q["shelf"] for q in A["questions"]))
         self.lane(self.film, [[200, 200, 200, 700, 30, 0]] * 12)
         chans = ["TFL", "TFR", "LFE"]

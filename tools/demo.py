@@ -572,6 +572,8 @@ player = true
 # no sound rig, no face helper and a player socket of its own: the demo talks to nothing outside its folder
 rig_url =
 faces = no
+render = no
+orender_dir = {root}/orender
 ipc_socket = {root}/mpv.sock
 # the room view's speakers, from a made-up Omniphony layout, in a made-up room
 room_layout = {root}/omniphony.yaml

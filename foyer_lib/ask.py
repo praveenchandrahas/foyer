@@ -3,7 +3,9 @@
 The picture questions read the picture lane (picture.py: the seekthumbs previews, one every 20 s or so, brightness and
 colour of the preview's coded values, not light). The sound questions read the films' scores (score.py: what each
 speaker was sent, second by second, as recorded at whatever volume the film was played). A film neither measured is
-left out, and the page says how many films each question could look at.
+left out, and the page says how many films each question could look at. A film with no recorded showing but rendered
+levels (render.py: its object track rendered by orender, before EQ and volume) is answered in a list of its own, since
+those levels are not on the same footing as recorded ones and can't be ranked with them.
 
 Each answer is a stretch of one film: where it starts and ends, and what was measured there. A film appears once per
 question, at its best stretch. Films and concerts are answered apart from the demo shelf (demos, clips, test signals),
@@ -12,7 +14,7 @@ import math
 import os
 import time
 
-from . import lanes, score
+from . import lanes, render, score
 
 FILM_KINDS = ("film", "concert")
 SHELF_KINDS = ("demo", "clip", "music", "test", "intro")
@@ -194,13 +196,19 @@ class Asker:
         self._cache[p] = (mt, ans)
         return ans
 
+    def _sound(self, p, load):
+        """(answers, seconds held, copy) for a score or rendered levels file, or None when there's no such file."""
+        if not os.path.exists(p):
+            return None
+        return self._cached(p, lambda: (lambda s: (sound_answers(s), len(s["rows"]), s.get("release")) if s else ({}, 0, None))(load()))
+
     def answers(self, top=TOP):
         cat = self.cat
         data_dir = cat.cfg["data_dir"]
         films = [t for t in list(cat.titles.values()) if t["kind"] in FILM_KINDS]
         shelf = [t for t in list(cat.titles.values()) if t["kind"] in SHELF_KINDS]
-        per = {q["id"]: {"films": [], "shelf": []} for q in QUESTIONS}
-        have = {"films": len(films), "picture": 0, "sound": 0, "shelf_sound": 0}
+        per = {q["id"]: {"films": [], "shelf": [], "rendered": []} for q in QUESTIONS}
+        have = {"films": len(films), "picture": 0, "sound": 0, "shelf_sound": 0, "rendered": 0}
         for where, ts in (("films", films), ("shelf", shelf)):
             for t in ts:
                 key = cat.score_key(t)
@@ -210,12 +218,16 @@ class Asker:
                     have["picture"] += 1
                     got.update({q: (a, pic.get("release")) for q, a in
                                 (self._cached(cat.lane.path(key), lambda: picture_answers(pic)) or {}).items()})
-                sp = score.path(data_dir, key)
-                if os.path.exists(sp):
-                    snd = self._cached(sp, lambda: sound_answers(score.load(data_dir, key))) or {}
-                    if snd:
-                        have["sound" if where == "films" else "shelf_sound"] += 1
-                    got.update({q: (a, None) for q, a in snd.items()})
+                rec = self._sound(score.path(data_dir, key), lambda: score.load(data_dir, key))
+                ren = self._sound(render.path(data_dir, key), lambda: render.load(data_dir, key)) if where == "films" else None
+                if ren and ren[1] and not (rec and rec[1] and rec[1] * 2 >= ren[1]):     # as the film page chooses (render.levels_for)
+                    if ren[0]:
+                        have["rendered"] += 1
+                    for qid, a in ren[0].items():
+                        per[qid]["rendered"].append(dict(self._item(t, a, ren[2]), source="rendered"))
+                elif rec and rec[0]:
+                    have["sound" if where == "films" else "shelf_sound"] += 1
+                    got.update({q: (a, None) for q, a in rec[0].items()})
                 for qid, (a, rid) in got.items():
                     per[qid][where].append(self._item(t, a, rid))
         for qid, d in per.items():
