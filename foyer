@@ -114,6 +114,7 @@ def main(argv):
         cat.faces.start()
         cat.lane.start()
         cat.renderer.start()
+        cat.finder.start()
         server.serve(cat)
     elif cmd == "open":
         if not up(cfg):
@@ -147,6 +148,32 @@ def main(argv):
         st = res.get("status") or {}
         mode = "scene book + Gemini Vision" if st.get("gemini") else "scene book only (set gemini_key in foyer.ini for Vision)"
         print(f"Queued {res.get('queued', 0)} title(s) for auto-scenes [{mode}]")
+    elif cmd == "scenesearch":
+        if not up(cfg):
+            print("Foyer is not running. Start it with: foyer start", file=sys.stderr)
+            return 1
+        sub = argv[2] if len(argv) > 2 else "status"
+        try:
+            if sub == "bench":
+                print("Timing the model on 200 of your thumbnails (the first run also loads the model)…")
+                req = urllib.request.Request(url(cfg) + "api/scenesearch", data=json.dumps({"action": "bench"}).encode(),
+                                             headers={"Content-Type": "application/json", "X-Foyer": "1"}, method="POST")
+                with urllib.request.urlopen(req, timeout=3600) as r:
+                    b = json.load(r)
+                print(f"{b['model']} on {b['film']}: {b['n']} thumbnails in {b['secs']} s, {b['per_s']} a second; "
+                      f"a search's text {b['text_ms']} ms; model loaded in {b['load_s']} s; memory {b.get('rss_mb')} MB")
+            else:
+                with urllib.request.urlopen(url(cfg) + "api/scenesearch", timeout=15) as r:
+                    s = json.load(r)
+                print(f"{'installed' if s['installed'] else 'not installed (tools/scenesearch/install.sh)'}, model {s['model']}: "
+                      f"{s['films']} of {s['thumbs']} films with thumbnails searchable" + (f"; working on {s['busy']}" if s.get("busy") else "")
+                      + (f"; last error: {s['error']}" if s.get("error") else ""))
+        except urllib.error.HTTPError as e:
+            print(f"Foyer said: {json.load(e).get('error', e)}", file=sys.stderr)
+            return 1
+        except OSError as e:
+            print(f"Couldn't ask Foyer: {e}", file=sys.stderr)
+            return 1
     elif cmd in ("start", "restart", "stop"):
         if service_installed():
             systemctl(cmd, UNIT)

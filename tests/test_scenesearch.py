@@ -1,0 +1,253 @@
+"""Find a scene: thumbnails turned into vectors once per film, a description or a picture searched against them. Two
+helpers here: the real one (tools/scenesearch/foyer_scenesearch.py) with its stand-in model, which needs numpy and Pillow
+and is skipped without them; and a pure-Python stand-in (tests/fake_scenesearch_helper.py) for Foyer's side."""
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from foyer_lib import catalog, scenesearch, server  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REAL = os.path.join(os.path.dirname(HERE), "tools", "scenesearch", "foyer_scenesearch.py")
+try:
+    import numpy as np
+    from PIL import Image
+    HAVE = True
+except ImportError:
+    HAVE = False
+
+
+def jpeg(colour, bars=0):
+    im = Image.new("RGB", (400, 225), colour)
+    if bars:
+        for y in list(range(bars)) + list(range(225 - bars, 225)):
+            for x in range(0, 400, 1):
+                im.putpixel((x, y), (0, 0, 0))
+    b = io.BytesIO()
+    im.save(b, "JPEG", quality=90)
+    return b.getvalue()
+
+
+def pack(path, frames):
+    offs, lens = [], []
+    with open(path, "wb") as f:
+        for fr in frames:
+            offs.append(f.tell())
+            lens.append(len(fr) if fr else 0)
+            if fr:
+                f.write(fr)
+    return {"offsets": offs, "lengths": lens, "interval": 20.0, "count": len(frames), "made": 5}
+
+
+@unittest.skipUnless(HAVE, "needs numpy and Pillow")
+class RealHelper(unittest.TestCase):
+    """The helper's own logic, with its stand-in model (a picture's vector is its colour, a text's its colour words)."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        env = dict(os.environ, FOYER_SCENESEARCH_FAKE="1")
+        self.p = subprocess.Popen([sys.executable, "-I", REAL, self.dir, "30", "siglip2"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, env=env)
+        self.addCleanup(self._stop)
+
+    def _stop(self):
+        self.p.stdin.close()
+        self.p.wait(10)
+        self.p.stdout.close()
+
+    def ask(self, req):
+        self.p.stdin.write((json.dumps(req) + "\n").encode())
+        self.p.stdin.flush()
+        return json.loads(self.p.stdout.readline())
+
+    def film(self, name, colours, bars=0):
+        ix = pack(os.path.join(self.dir, name + ".pack"), [jpeg(c, bars) if c else None for c in colours])
+        out, full = os.path.join(self.dir, name + ".npy"), os.path.join(self.dir, name + ".f32.npy")
+        got = self.ask({"op": "embed", "pack": os.path.join(self.dir, name + ".pack"), "offsets": ix["offsets"], "lengths": ix["lengths"],
+                        "crop": [bars / 225, bars / 225], "out": out, "full": full})
+        return got, out, full
+
+    def test_vectors_are_written_half_and_full_precision(self):
+        got, out, full = self.film("a", [(200, 10, 10), None, (10, 10, 200)])
+        self.assertEqual((got["ok"], got["n"], got["missing"], got["dim"]), (True, 3, 1, 3))
+        a, f = np.load(out), np.load(full)
+        self.assertEqual((a.dtype, f.dtype, a.shape), (np.float16, np.float32, (3, 3)))
+        self.assertEqual(float(np.abs(a[1]).sum()), 0.0)                       # a thumbnail that couldn't be read
+
+    def test_a_search_finds_the_moments_best_first_a_few_per_film_and_not_the_credits(self):
+        red, blue, grey = (220, 20, 20), (20, 20, 220), (120, 120, 120)
+        _, a, _ = self.film("a", [red, red, grey, grey, grey, grey, red, grey, grey, red])
+        _, b, _ = self.film("b", [blue, blue, red, blue])
+        r = self.ask({"op": "search", "text": "something red", "files": [["A", a, 9], ["B", b, None]], "per_film": 2, "n": 10})
+        self.assertTrue(r["ok"])
+        keys = [(k, i) for k, i, _ in r["hits"]]
+        self.assertEqual(sorted(k for k, _ in keys), ["A", "A", "B"])          # two of A's (no more), one of B's
+        self.assertNotIn(("A", 9), keys)                                       # past `upto`: the end credits
+        self.assertEqual({i for k, i in keys if k == "A"}, {0, 6})             # 1 is the same moment as 0
+        self.assertTrue(all(0 <= s <= 1 for _, _, s in r["hits"]))
+        self.assertFalse(r["weak"])
+
+    def test_the_letterbox_is_cropped_off(self):
+        _, a, _ = self.film("a", [(220, 20, 20)], bars=60)
+        _, b, _ = self.film("b", [(220, 20, 20)], bars=0)
+        va, vb = np.load(a).astype(np.float32), np.load(b).astype(np.float32)
+        self.assertGreater(float(va[0] @ vb[0]), 0.99)
+
+    def test_more_like_this_leaves_out_the_same_moment(self):
+        red, blue = (220, 20, 20), (20, 20, 220)
+        _, a, _ = self.film("a", [red, red, blue, blue, blue, blue, blue])
+        _, b, _ = self.film("b", [blue, red])
+        r = self.ask({"op": "like", "path": a, "index": 0, "files": [["A", a, None], ["B", b, None]], "per_film": 2, "n": 5})
+        self.assertEqual(r["hits"][0][:2], ["B", 1])
+        self.assertNotIn(["A", 0], [h[:2] for h in r["hits"]])
+        self.assertNotIn(["A", 1], [h[:2] for h in r["hits"]])
+
+    def test_a_bad_request_is_answered(self):
+        self.assertEqual(self.ask({"op": "embed", "pack": "/nonexistent"})["ok"], False)
+        self.assertEqual(self.ask({"op": "hello"})["ok"], True)
+
+
+class Cat:
+    score_key = staticmethod(catalog.Catalog.score_key)
+
+    def __init__(self, tmp):
+        self.cfg = {"data_dir": os.path.join(tmp, "data"), "cache_dir": tmp, "port": 0, "bind": "127.0.0.1"}
+        os.makedirs(self.cfg["data_dir"])
+        self.player = mock.Mock(now={"playing": False})
+        self.titles = {f"f{i}": {"id": f"f{i}", "kind": "film", "title": f"Film {i}", "meta": {"tmdb_id": i, "title": f"Film {i}", "year": 2000 + i}}
+                       for i in range(1, 4)}
+        self.titles["d1"] = {"id": "d1", "kind": "demo", "title": "Demo", "meta": {"tmdb_id": 9}}
+        self.lanes, self.sources = {}, {}
+        self.lane = mock.Mock(get=lambda key: self.lanes.get(key), source=lambda t: self.sources.get(t["id"]))
+
+
+class Foyer(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        self.log, self.hits = os.path.join(self.tmp, "log"), os.path.join(self.tmp, "hits.json")
+        env = mock.patch.dict(os.environ, {"FAKE_SS_LOG": self.log, "FAKE_HITS": self.hits})
+        env.start()
+        self.addCleanup(env.stop)
+        self.cat = Cat(self.tmp)
+        for i, (tid, n) in enumerate((("f1", 300), ("f2", 200), ("d1", 50)), 1):
+            key = self.cat.score_key(self.cat.titles[tid])
+            self.cat.lanes[key] = {"bars": [3, 3], "rows": [[100, 100, 100, 400, 30, 0]] * (n - 10) + [[2, 2, 2, 5, 1, 99]] * 10}
+            self.cat.sources[tid] = ({"id": "r" + tid}, {"offsets": list(range(n)), "lengths": [1] * (n - 1) + [0], "interval": 20.0, "made": 7}, "/x.pack")
+        self.ss = self.new()
+
+    def new(self, **over):
+        cfg = dict(self.cat.cfg, scenesearch=True, scenesearch_python=sys.executable, scenesearch_helper=os.path.join(HERE, "fake_scenesearch_helper.py"))
+        cfg.update(over)
+        ss = scenesearch.SceneSearch(cfg, self.cat)
+        self.addCleanup(ss.stop)
+        return ss
+
+    def requests(self, op=None):
+        try:
+            with open(self.log) as f:
+                return [r for r in map(json.loads, f) if op is None or r["op"] == op]
+        except OSError:
+            return []
+
+    def test_each_film_with_thumbnails_once_with_its_letterbox_and_credits(self):
+        self.assertEqual(self.ss.run(), 2)                                     # the demo is left out
+        e = self.ss.index["films"]["tmdb-movie-1"]
+        self.assertEqual((e["tid"], e["release"], e["n"], e["missing"], e["upto"], e["model"]), ("f1", "rf1", 300, 1, 290, "siglip2"))
+        req = self.requests("embed")[0]
+        self.assertAlmostEqual(req["crop"][0], 3 / 27)
+        self.assertTrue(req["out"].endswith("tmdb-movie-1.npy") and "/full/" in req["full"])
+        self.assertEqual(self.ss.run(), 0)                                     # nothing to do again
+        self.cat.sources["f1"][1]["made"] = 8                                  # its thumbnails were rebuilt
+        self.assertEqual(self.ss.run(), 1)
+        self.assertEqual(self.new(scenesearch_model="clip").run(), 2)          # another model: every film again
+        self.assertEqual(self.requests("embed")[-1]["model"], "clip")
+
+    def test_a_film_playing_stops_the_round(self):
+        self.cat.player.now = {"playing": True}
+        self.assertEqual(self.ss.run(), 0)
+        self.assertEqual(self.requests("embed"), [])
+
+    def test_a_film_without_its_picture_lane_waits_for_it(self):
+        del self.cat.lanes["tmdb-movie-2"]
+        self.assertEqual(self.ss.run(), 1)
+
+    def test_a_search_answers_with_moments(self):
+        self.ss.run()
+        with open(self.hits, "w") as f:
+            json.dump([["tmdb-movie-2", 30, 0.41], ["tmdb-movie-1", 0, 0.2], ["gone-film", 3, 0.1]], f)
+        r = self.ss.search("rocket launch at night")
+        self.assertEqual([(m["tid"], m["at"], m["start"], m["end"], m["score"]) for m in r["moments"]],
+                         [("f2", 610, 598, 640, 0.41), ("f1", 10, 0, 40, 0.2)])
+        self.assertEqual((r["films"], r["weak"]), (2, False))
+        req = self.requests("search")[0]
+        self.assertEqual(sorted((k, u) for k, _, u in req["files"]), [("tmdb-movie-1", 290), ("tmdb-movie-2", 190)])
+        with self.assertRaises(ValueError):
+            self.ss.search("   ")
+
+    def test_more_like_this_asks_for_the_thumbnail_at_that_second(self):
+        self.ss.run()
+        with open(self.hits, "w") as f:
+            json.dump([["tmdb-movie-2", 5, 0.9]], f)
+        r = self.ss.like("f1", 1234)
+        self.assertEqual((r["of"]["title"], r["moments"][0]["tid"]), ("Film 1", "f2"))
+        self.assertEqual(self.requests("like")[0]["index"], 61)
+        with self.assertRaisesRegex(ValueError, "no vectors"):
+            self.ss.like("f3", 10)
+
+    def test_status_bench_and_not_installed(self):
+        self.ss.run()
+        st = self.ss.status()
+        self.assertEqual((st["installed"], st["films"], st["thumbs"]), (True, 2, 2))
+        self.assertEqual(self.ss.bench()["per_s"], 25.0)
+        off = self.new(scenesearch_python="/nonexistent/python")
+        self.assertFalse(off.installed())
+        with self.assertRaisesRegex(scenesearch.SearchError, "isn't installed"):
+            off.search("rain")
+
+
+class Routes(unittest.TestCase):
+    def test_search_like_status_and_bench(self):
+        cat = mock.Mock(cfg={"port": 0, "bind": "0.0.0.0"})
+        cat.finder.search.return_value = {"moments": []}
+        cat.finder.like.return_value = {"moments": []}
+        cat.finder.status.return_value = {"installed": True}
+        cat.finder.bench.side_effect = scenesearch.SearchError("scene search isn't installed")
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(cat))
+        cat.cfg["port"] = srv.server_port
+        handler = srv.RequestHandlerClass = server.make_handler(cat)
+        th = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)
+        th.start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close(), th.join()))
+        import http.client
+
+        def ask(method, path, body=None, **h):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=10)
+            c.request(method, path, body=None if body is None else json.dumps(body).encode(), headers=h)
+            r = c.getresponse()
+            out = (r.status, json.loads(r.read() or b"{}"))
+            c.close()
+            return out
+        self.assertEqual(ask("GET", "/api/scenesearch?q=rain%20on%20a%20window")[0], 200)
+        cat.finder.search.assert_called_with("rain on a window")
+        self.assertEqual(ask("GET", "/api/scenesearch?like=abc&at=61")[0], 200)
+        cat.finder.like.assert_called_with("abc", 61.0)
+        self.assertEqual(ask("GET", "/api/scenesearch")[1], {"installed": True})
+        self.assertEqual(ask("POST", "/api/scenesearch", {"action": "bench"}, **{"X-Foyer": "1"})[0], 503)
+        with mock.patch.object(handler, "local", lambda h: False):
+            self.assertEqual(ask("POST", "/api/scenesearch", {"action": "bench"}, **{"X-Foyer": "1"})[0], 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

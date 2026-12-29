@@ -17,7 +17,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import autoscene, faces, insights, lab, playback, room, sources, store, tmdb, tour, webdav
+from . import autoscene, faces, insights, lab, playback, room, scenesearch, sources, store, tmdb, tour, webdav
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -196,6 +196,15 @@ def make_handler(cat):
                     return self.send_json(cat.rig.status()) if p == "/api/rig" else self.levels()
                 if p == "/api/tour":
                     return self.send_json(tour.build(cat))
+                if p == "/api/scenesearch":
+                    try:
+                        if q.get("q"):
+                            return self.send_json(cat.finder.search(q["q"]))
+                        if q.get("like"):
+                            return self.send_json(cat.finder.like(q["like"], float(q.get("at") or 0)))
+                    except scenesearch.SearchError as e:
+                        return self.send_json({"error": str(e)}, 503)
+                    return self.send_json(cat.finder.status())
                 if p == "/api/follow":
                     if q.get("pid"):
                         return self.send_json(dict(cat.follow.result(int(q["pid"])), installed=cat.faces.installed()))
@@ -431,6 +440,15 @@ def make_handler(cat):
                     return self.send_json({"ok": True, "test": v})
                 if p == "/api/tour":
                     return self.send_json(cat.playback.tour(b.get("job")))
+                if p == "/api/scenesearch":
+                    if not self.local():
+                        return self.send_json({"error": "the model is timed on this computer only"}, 403)
+                    if b.get("action") != "bench":
+                        return self.send_json({"error": "unknown action"}, 400)
+                    try:
+                        return self.send_json(cat.finder.bench(int(b.get("n") or 200)))
+                    except scenesearch.SearchError as e:
+                        return self.send_json({"error": str(e)}, 503)
                 if p == "/api/follow":
                     a = b.get("action")
                     try:

@@ -574,7 +574,7 @@ a.vbar:hover .vb-l { color: var(--text); }
 
 /* ---- Ask the library */
 .ask .ask-q { margin-bottom: 30px; }
-.ask-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 10px 18px; }
+.ask-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 10px 18px; }
 .ask-item { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--line); }
 .ask-n { width: 22px; text-align: center; color: var(--gold); font-weight: 700; font-variant-numeric: tabular-nums; }
 .ask-art { position: relative; flex: 0 0 128px; height: 72px; border-radius: 8px; overflow: hidden; background: var(--card2); cursor: pointer; }
@@ -587,6 +587,7 @@ a.vbar:hover .vb-l { color: var(--text); }
 .ask-txt .y { color: var(--dim); font-weight: 500; }
 .ask-txt .m { color: var(--muted); font-size: 13.5px; margin-top: 2px; }
 .ask-txt .w { color: var(--dim); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) { .ask-item { flex-wrap: wrap; } .ask-art { flex-basis: 96px; height: 54px; } .ask-txt { flex: 1 0 calc(100% - 160px); } }
 .ask-shelf { font-size: 14px; color: var(--muted); font-weight: 600; margin: 16px 0 8px; }
 .ask-shelf .why { color: var(--dim); font-weight: 500; }
 .empty.small { padding: 14px 16px; font-size: 14px; text-align: left; }
@@ -755,3 +756,13 @@ body.booth-on .top, body.booth-on .np, body.booth-on .who-panel { display: none 
 .fo-bar i { display: block; height: 100%; background: var(--gold); border-radius: 0 3px 3px 0; transition: width .4s; }
 .fo-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px; margin: 16px 0; }
 .fo-item { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--line); }
+
+/* ---------------------------------------------------------------- find a scene */
+.find { display: flex; gap: 10px; align-items: center; margin: 0 0 6px; max-width: 900px; }
+.find input { flex: 1; min-width: 0; height: 46px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line2); background: rgba(255,255,255,.06);
+  color: var(--text); font: inherit; font-size: 16px; outline: 0; }
+.find input:focus { border-color: rgba(232,182,90,.6); background: rgba(0,0,0,.45); }
+.find .btn { height: 46px; }
+#find-out { margin-bottom: 18px; }
+#find-out .ask-list { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.find-off { margin-bottom: 14px; }

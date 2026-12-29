@@ -1781,7 +1781,9 @@ $("#settings-btn").addEventListener("click", settings);
 // ---------------------------------------------------------------- Ask the library: fixed questions, answered from what was measured
 async function vAsk() {
   view.innerHTML = `<div class="page ask"><div class="page-head"><h1>Ask the library</h1><span class="sub" id="ask-sub">Reading the films' measurements…</span>
-    <span class="grow"></span><a class="btn small" href="#/tour">Guest tour ›</a><a class="btn small ghost" href="#/room">The room ›</a></div><div id="ask-body"></div></div>`;
+    <span class="grow"></span><a class="btn small" href="#/tour">Guest tour ›</a><a class="btn small ghost" href="#/room">The room ›</a></div>
+    ${findBox()}<div id="ask-body"></div></div>`;
+  wireFind();
   let A; try { A = await api("/api/ask"); } catch (e) { $("#ask-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (!$("#ask-body")) return;
   S.ask = A;
@@ -1790,6 +1792,49 @@ async function vAsk() {
   $("#ask-body").innerHTML = A.questions.map((q, n) => askSection(q, n, h)).join("") +
     `<p class="lanes-note">Answers come only from what Foyer measured: the picture from the seekthumbs previews (their coded brightness and colour, not light on the screen), the sound from showings recorded through CamillaDSP, at the volume they were played. Films with no recorded showing but rendered sound (their own mix worked out from the file: an Atmos or DTS:X track by Omniphony's renderer, a 5.1 or 7.1 one decoded as it is, with no ceiling; before EQ, bass management and volume) are listed apart under each sound question, since those levels can't be ranked against recorded ones. A film without either is left out, not guessed at. Each film is answered once per question, at its best stretch. The picture's times come from the copy that has previews, which can be a different cut from the one that plays.</p>`;
   $$("[data-ask-reel]").forEach((b) => b.addEventListener("click", () => askReel(+b.dataset.askReel)));
+}
+// ---- find a scene: the thumbnails searched by description, or by a picture ("more like this")
+function findBox() {
+  if (!S.labels.scenesearch) return `<p class="lanes-note find-off">Find a scene by description ("a rocket launch at night") once scene search is installed: <code>bash tools/scenesearch/install.sh</code>, then <code>foyer restart</code>.</p>`;
+  return `<form class="find" id="find" role="search"><input id="find-q" type="search" placeholder="Find a scene: a rocket launch at night, rain on a window, a desert at sunrise…" autocomplete="off" aria-label="Describe a scene">
+    <button class="btn small" type="submit">Find</button></form><p class="lanes-note" id="find-sub"></p><div id="find-out"></div>`;
+}
+function findItem(x, i) {
+  const s = S.byId.get(x.tid) || { id: x.tid, t: x.title };
+  const args = esc(JSON.stringify({ release: x.release, at: x.start, label: `${x.title}: ${fmtTime(x.at)}` }));
+  const reel = esc(JSON.stringify([{ id: x.tid, start: x.start, end: x.end, release: x.release, name: `${x.title}: ${fmtTime(x.at)}` }]));
+  return `<div class="ask-item"><div class="ask-n">${i + 1}</div>
+    <div class="ask-art" data-play="${x.tid}" data-args='${args}' title="Play from ${fmtTime(x.start)}">${imgTag(`/thumb/${x.release}-${x.at}.jpg`, x.title, img(s.b, "w780"))}<span class="play-orb">${PLAY}</span></div>
+    <div class="ask-txt"><a class="t" href="#/t/${x.tid}">${esc(x.title)}${x.year ? ` <span class="y">${x.year}</span>` : ""}</a>
+      <div class="w">at ${fmtTime(x.at)} · match ${x.score.toFixed(x.score < 1 ? 3 : 2)}</div></div>
+    <button class="btn small ghost" data-find-like="${x.tid}" data-at="${x.at}" title="Moments in the library that look like this one">More like this</button>
+    <button class="btn small ghost" data-find-reel='${reel}' title="Put this moment in your reel">＋ Reel</button>
+    <a class="btn small ghost" href="#/room?id=${x.tid}&from=${x.start}&to=${x.end}">Room</a></div>`;
+}
+function showFind(R, what) {
+  const out = $("#find-out"); if (!out) return;
+  const ms = R.moments || [];
+  $("#find-sub").textContent = `${what} · searched ${R.films} film${R.films === 1 ? "" : "s"} with thumbnails${R.secs != null ? ` in ${R.secs < 1 ? Math.round(R.secs * 1000) + " ms" : R.secs.toFixed(1) + " s"}` : ""}`;
+  out.innerHTML = !ms.length ? `<div class="empty small">${R.films ? "Nothing found." : "No film has been looked at yet: the thumbnails are turned into vectors in the background, while nothing plays."}</div>`
+    : `${R.weak ? `<p class="lanes-note">No scene matched well; these are the closest.</p>` : ""}<div class="ask-list">${ms.map(findItem).join("")}</div>`;
+}
+function wireFind() {
+  const f = $("#find"); if (!f) return;
+  api("/api/scenesearch").then((st) => { if ($("#find-sub") && !$("#find-out").innerHTML) $("#find-sub").textContent =
+    `${st.films} of ${st.thumbs} films with thumbnails can be searched${st.busy ? ` · now looking at ${st.busy}` : ""}${st.error ? ` · last problem: ${st.error}` : ""}`; }).catch(() => {});
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault(); const q = $("#find-q").value.trim(); if (!q) return;
+    $("#find-sub").textContent = "Looking…";
+    try { showFind(await api(`/api/scenesearch?q=${encodeURIComponent(q)}`), `“${q}”`); } catch (err) { $("#find-sub").textContent = err.message; }
+  });
+  $(".ask").addEventListener("click", async (e) => {
+    const lk = e.target.closest("[data-find-like]"), rl = e.target.closest("[data-find-reel]");
+    if (lk) { $("#find-sub").textContent = "Looking…";
+      try { const R = await api(`/api/scenesearch?like=${lk.dataset.findLike}&at=${lk.dataset.at}`); showFind(R, `Like ${R.of.title} at ${fmtTime(R.of.at)}`); $("#find").scrollIntoView({ block: "start" }); }
+      catch (err) { $("#find-sub").textContent = err.message; } }
+    if (rl) { const items = JSON.parse(rl.dataset.findReel);
+      await refreshAfter(async () => { await api("/api/reel", { action: "moments", items }); toast("Added to your reel (Showcase › Your reel)", 3500); }); }
+  });
 }
 function askSection(q, n, have) {
   const none = q.needs === "sound" && !have.sound && !have.shelf_sound && !have.rendered
