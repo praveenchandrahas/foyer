@@ -838,16 +838,25 @@ function inSceneHtml(d) {
 }
 
 // ---------------------------------------------------------------- the score: picture and sound lanes across the film
-const LANE = { mix: 150, sub: 18, dark: 10, gap: 6, axis: 18 };
-const MIXC = { screen: "#e8a33d", surrounds: "#3fb8af", ceiling: "#a08cff", sub: "#f0605a", dark: "#6e84ff" };
+const LANE = { mix: 150, sub: 18, pic: 96, colour: 14, gap: 6, axis: 18 };
+const MIXC = { screen: "#e8a33d", surrounds: "#3fb8af", ceiling: "#a08cff", sub: "#f0605a", dark: "#1a2147", line: "#fff6e5" };
+// a picture's colour made legible on the page: its hue, more saturated, and as light as `v` (0..1) at the least
+function vividRGB(r, g, b, v, sat) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0; if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  const s2 = Math.min(1, (mx ? d / mx : 0) * sat), v2 = Math.max(v, Math.min(1, mx * 1.6));
+  const f = (n) => { const k = (n + h) % 6; return v2 - v2 * s2 * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return `rgb(${Math.round(f(5) * 255)},${Math.round(f(3) * 255)},${Math.round(f(1) * 255)})`;
+}
 async function initLanes(id, d) {
   let L; try { L = await api(`/api/lanes/${id}`); } catch { $("#score")?.remove(); return; }
   const cv = $("#lanes-cv"); if (!cv) return;
   const pic = L.picture, snd = L.sound, dur = L.dur || 1;
   const notes = [];
   notes.push("The coloured bands are where the sound sat: in each stretch, how the sound sent to the screen, surround and ceiling speakers was split between them. Below, the sub's level against the rest of this film.");
-  if (pic) notes.push(`Near black: how much of the preview thumbnails (one every ${pic.interval} s) is near black, the stretches a projector shows worst; from the thumbnails' coded values, not light measured on the screen, from ${esc(pic.name || "the best copy")}.`);
-  else notes.push("Near black: no seekthumbs thumbnails for this film yet.");
+  if (pic) notes.push(`Picture: in each stretch, how much of the preview thumbnails (one every ${pic.interval} s) is near black (navy, from the bottom: the stretches a projector shows worst) and how much is lit, in its colour; the line is how bright it is, and the row below how colourful, each against the rest of this film. From the thumbnails' coded values, not light measured on the screen, from ${esc(pic.name || "the best copy")}.`);
+  else notes.push("Picture: no seekthumbs thumbnails for this film yet.");
   const ren = L.render || {};
   if (snd?.source === "rendered" && snd.sampled) notes.push(`Sound: rendered from the file, not recorded, and sampled: ${snd.sampled.kept} s of every ${snd.sampled.every} s were rendered, and each is held until the next, so short moments between them are missed. Omniphony's renderer${snd.engine ? ` ${esc(snd.engine)}` : ""} worked the ${esc(snd.track || "object track")} of ${esc(snd.name || "a copy")} out for the measured layout, without playing it: before room EQ, bass management (Sub is the LFE channel alone) and mpv's volume. A recorded showing takes its place once it covers half the film.`);
   else if (snd?.source === "rendered") notes.push(`Sound: rendered from the file, not recorded. Omniphony's renderer${snd.engine ? ` ${esc(snd.engine)}` : ""} worked the ${esc(snd.track || "object track")} of ${esc(snd.name || "a copy")} out for the measured layout, without playing it: before room EQ, bass management (Sub is the LFE channel alone) and mpv's volume, so it reads louder than a showing. A recorded showing takes its place once it covers half the film.`);
@@ -870,21 +879,26 @@ async function initLanes(id, d) {
     e.target.replaceWith(document.createTextNode("Waiting to render: it starts when nothing is playing."));
   });
   const scenes = (d.scenes || []).filter((x) => x.season == null);
-  const H = LANE.mix + LANE.gap + LANE.sub + LANE.gap + LANE.dark + LANE.gap + LANE.axis;
-  const ySub = LANE.mix + LANE.gap, yDark = ySub + LANE.sub + LANE.gap;
+  const H = LANE.mix + LANE.gap + LANE.sub + LANE.gap + LANE.pic + LANE.gap + LANE.colour + LANE.gap + LANE.axis;
+  const ySub = LANE.mix + LANE.gap, yPic = ySub + LANE.sub + LANE.gap, yCol = yPic + LANE.pic + LANE.gap;
   const mx = snd?.mix || null;
   // the sub against its own range in this film: its quietest twentieth up to its loudest
   const subs = mx ? mx.sub.filter((v) => v != null && v > -119).sort((a, b) => a - b) : [];
   const subLo = subs.length ? subs[Math.floor(subs.length * 0.05)] : 0, subHi = subs.length ? subs[subs.length - 1] : 1;
   const subRel = (v) => (v == null || v <= -119 || subHi <= subLo) ? 0 : Math.max(0, Math.min(1, (v - subLo) / (subHi - subLo)));
-  // near black per column, from the thumbnails in it
-  const darkAt = (s0, s1) => {
+  // the picture per column, from the thumbnails in it: mean colour, brightness, colourfulness, near-black share
+  const picAt = (s0, s1) => {
     if (!pic) return null;
-    const rs = []; for (let i = Math.floor(s0 / pic.interval); i < Math.min(pic.rows.length, Math.ceil(s1 / pic.interval)); i++) if (pic.rows[i]) rs.push(pic.rows[i][5]);
-    return rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length / 100 : null;
+    const rs = []; for (let i = Math.floor(s0 / pic.interval); i < Math.min(pic.rows.length, Math.ceil(s1 / pic.interval)); i++) if (pic.rows[i]) rs.push(pic.rows[i]);
+    if (!rs.length) return null;
+    const m = (j) => rs.reduce((a, r) => a + r[j], 0) / rs.length;
+    return { rgb: [m(0), m(1), m(2)], bright: m(3), colour: m(4), black: m(5) / 100 };
   };
   const dstep = mx ? mx.step : pic ? Math.max(pic.interval, Math.ceil(dur / 240)) : 60;
-  const dark = []; for (let s0 = 0; s0 < dur; s0 += dstep) dark.push(darkAt(s0, s0 + dstep));
+  const cols = []; for (let s0 = 0; s0 < dur; s0 += dstep) cols.push(picAt(s0, s0 + dstep));
+  const range = (k, lo, hi) => { const v = cols.filter(Boolean).map((c) => c[k]).sort((a, b) => a - b); return v.length ? [v[Math.floor(v.length * lo)], v[Math.min(v.length - 1, Math.floor(v.length * hi))]] : [0, 1]; };
+  const [bLo, bHi] = range("bright", 0, 0.99), [cLo, cHi] = range("colour", 0.05, 0.99);
+  const rel = (v, lo, hi) => hi > lo ? Math.max(0, Math.min(1, (v - lo) / (hi - lo))) : 0;
   let cur = null;
   const secAt = (x, w) => Math.max(0, Math.min(dur - 1, Math.round((x / w) * dur)));
   function draw() {
@@ -892,7 +906,7 @@ async function initLanes(id, d) {
     cv.width = Math.round(w * dpr); cv.height = Math.round(H * dpr); cv.style.height = H + "px";
     const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, H);
     const X = (s) => (s / dur) * w;
-    g.fillStyle = "rgba(255,255,255,.045)"; g.fillRect(0, 0, w, LANE.mix); g.fillRect(0, ySub, w, LANE.sub); g.fillRect(0, yDark, w, LANE.dark);
+    g.fillStyle = "rgba(255,255,255,.045)"; g.fillRect(0, 0, w, LANE.mix); g.fillRect(0, ySub, w, LANE.sub);
     if (mx) {
       // the mix: screen from the bottom, then surrounds, then ceiling, each a stretch's share; gaps stay empty
       const runs = []; let run = [];
@@ -920,12 +934,22 @@ async function initLanes(id, d) {
     } else if (!snd) {
       g.fillStyle = "#77736c"; g.font = "12px system-ui, sans-serif"; g.fillText("No sound measured yet", 10, LANE.mix / 2 + 4);
     }
-    // near black: deeper blue where more of the picture is near black
-    g.fillStyle = MIXC.dark;
-    dark.forEach((v, i) => { if (v == null || v < 0.15) return; g.globalAlpha = Math.min(1, Math.pow(v, 1.2)); g.fillRect(X(i * dstep), yDark, Math.max(1, X(dstep) + 0.4), LANE.dark); });
-    g.globalAlpha = 1;
+    // the picture: lit from the top in its colour, near black from the bottom in navy, and its brightness as a line
+    g.fillStyle = "rgba(255,255,255,.045)"; g.fillRect(0, yPic, w, LANE.pic); g.fillRect(0, yCol, w, LANE.colour);
+    const line = [];
+    cols.forEach((c, i) => {
+      if (!c) return;
+      const x0 = X(i * dstep), bw = Math.max(1, X(dstep) + 0.4), yb = yPic + LANE.pic * (1 - c.black);
+      const fb = rel(c.bright, bLo, bHi);
+      g.fillStyle = vividRGB(...c.rgb, 0.2 + 0.7 * fb, 1.2); g.fillRect(x0, yPic, bw, yb - yPic);
+      g.fillStyle = MIXC.dark; g.fillRect(x0, yb, bw, yPic + LANE.pic - yb);
+      line.push([X((i + 0.5) * dstep), yPic + LANE.pic * (1 - fb)]);
+      const fc = rel(c.colour, cLo, cHi);
+      g.globalAlpha = Math.max(0.05, Math.pow(fc, 1.4)); g.fillStyle = vividRGB(...c.rgb, 0.7, 1.8); g.fillRect(x0, yCol, bw, LANE.colour); g.globalAlpha = 1;
+    });
+    if (line.length) { g.beginPath(); line.forEach(([a, b], j) => (j ? g.lineTo(a, b) : g.moveTo(a, b))); g.strokeStyle = MIXC.line; g.globalAlpha = 0.85; g.lineWidth = 1.2; g.stroke(); g.globalAlpha = 1; }
     // scenes, and the time axis
-    scenes.forEach((x) => { const sx = X(x.pos); g.fillStyle = "rgba(244,241,234,.35)"; g.fillRect(Math.round(sx), 0, 1, LANE.mix); g.fillStyle = "#f6d690"; g.beginPath(); g.moveTo(sx - 4, 0); g.lineTo(sx + 4, 0); g.lineTo(sx, 6); g.fill(); });
+    scenes.forEach((x) => { const sx = X(x.pos); g.fillStyle = "rgba(244,241,234,.35)"; g.fillRect(Math.round(sx), 0, 1, yCol + LANE.colour); g.fillStyle = "#f6d690"; g.beginPath(); g.moveTo(sx - 4, 0); g.lineTo(sx + 4, 0); g.lineTo(sx, 6); g.fill(); });
     const yA = H - LANE.axis + 12; g.fillStyle = "#77736c"; g.font = "11px system-ui, sans-serif";
     const every = dur > 7200 ? 1800 : dur > 2400 ? 900 : 300;
     for (let s = 0; s < dur; s += every) { const sx = X(s); g.fillRect(sx, H - LANE.axis, 1, 4); if (sx < w - 40) g.fillText(fmtTime(s), sx + 3, yA); }
@@ -941,7 +965,7 @@ async function initLanes(id, d) {
       lines.push(`<span style="color:${MIXC.sub}">Sub</span> ${mx.sub[m] <= -119 ? "silent" : `${mx.sub[m].toFixed(1)} dB`} · all ${mx.total[m] <= -119 ? "silent" : `${mx.total[m].toFixed(1)} dB`}`);
     } else lines.push(snd ? (snd.source === "rendered" ? "Sound: nothing rendered here" : "Sound: not recorded here") : "Sound: not measured yet");
     const r = pic && pic.rows[Math.min(pic.rows.length - 1, Math.floor(sec / pic.interval))];
-    lines.push(pic ? (r ? `Picture: ${r[5]}% near black` : "Picture: no thumbnail here") : "Picture: no thumbnails");
+    lines.push(pic ? (r ? `Picture: brightness ${Math.round(r[3] / 10)}% · colourful ${r[4]} · ${r[5]}% near black` : "Picture: no thumbnail here") : "Picture: no thumbnails");
     const b = snd ? Math.floor(sec / snd.step) : null;
     if (snd && snd.vol[b] != null) lines.push(snd.vol[b] === 0 ? "mpv was muted here" : `mpv's volume was ${snd.vol[b]}% here`);
     const sc = scenes.find((x) => Math.abs(x.pos - sec) <= Math.max(10, dur / 300)); if (sc) lines.push(`Scene: ${esc(sc.name)}`);
@@ -1016,9 +1040,9 @@ async function vTitle(r) {
       <div style="margin-top:14px">${fix}</div></div>`;
   let html = `<div class="detail-hero"><div class="bg" style="background-image:url('${esc(bg)}')"></div>
     <div class="detail-body">${poster ? `<div class="detail-poster"><img src="${esc(poster)}" alt=""></div>` : ""}${info}</div></div>`;
-  if (d.lanes) html += `<div class="section" id="score"><h2>Score<span class="why" id="lanes-why">where the sound sat across the film, and where the picture goes dark</span><a class="h2-link" href="#/room?id=${id}">See it in the room ›</a></h2>
-    <div class="lanes" id="lanes"><div class="lanes-names" aria-hidden="true"><div class="ln-mix"><span style="color:#a08cff">Ceiling</span><span style="color:#3fb8af">Surrounds</span><span style="color:#e8a33d">Screen</span></div><span class="ln-sub" style="color:#f0605a">Sub</span><span class="ln-dark" style="color:#8ea0ff">Near black</span></div>
-    <div class="lanes-plot"><canvas id="lanes-cv" tabindex="0" role="img" aria-label="The film's score: where the sound sat, between screen, surrounds and ceiling, the sub, and how much of the picture is near black. Arrow keys move along it, Enter plays from there."></canvas><div class="lanes-tip" id="lanes-tip" hidden></div></div></div>
+  if (d.lanes) html += `<div class="section" id="score"><h2>Score<span class="why" id="lanes-why">where the sound sat across the film, and what the picture did</span><a class="h2-link" href="#/room?id=${id}">See it in the room ›</a></h2>
+    <div class="lanes" id="lanes"><div class="lanes-names" aria-hidden="true"><div class="ln-mix"><span style="color:#a08cff">Ceiling</span><span style="color:#3fb8af">Surrounds</span><span style="color:#e8a33d">Screen</span></div><span class="ln-sub" style="color:#f0605a">Sub</span><div class="ln-pic"><span style="color:#f3c77e">Lit</span><span style="color:#fff6e5">Brightness</span><span style="color:#8ea0ff">Near black</span></div><span class="ln-colour" style="color:#e9b8ff">Colourful</span></div>
+    <div class="lanes-plot"><canvas id="lanes-cv" tabindex="0" role="img" aria-label="The film's score: where the sound sat, between screen, surrounds and ceiling, the sub, and the picture: how much is near black, its colour, brightness and colourfulness. Arrow keys move along it, Enter plays from there."></canvas><div class="lanes-tip" id="lanes-tip" hidden></div></div></div>
     <p class="lanes-note" id="lanes-note"></p></div>`;
   if (d.seasons && d.scenes?.length) html += `<div class="section" id="scenes"><h2>Scenes<span class="why">the episodes' showpiece moments — play starts right there</span></h2>
     <div class="rail-wrap"><div class="rail" style="padding-left:0">${d.scenes.map((x) => sceneCard(x, { edit: true, film: false })).join("")}</div></div>
