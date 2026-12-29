@@ -1818,8 +1818,7 @@ async function askReel(n) {
 
 // ---------------------------------------------------------------- the room: the measured layout, and a film's score replayed in it
 async function vRoom(r) {
-  view.innerHTML = `<div class="page room"><div class="page-head"><h1>The room</h1><span class="sub" id="room-sub">Reading Omniphony's layout…</span>
-    <span class="grow"></span><button class="btn small ghost" id="room-studio" title="Omniphony Studio shows the live sound field">Live view: Omniphony Studio ↗</button></div>
+  view.innerHTML = `<div class="page room"><div class="page-head"><h1>The room</h1><span class="sub" id="room-sub">Reading Omniphony's layout…</span></div>
     <div class="room-stage"><canvas id="room-cv" role="img" aria-label="The room drawn in 3D: the screen, the seat and each speaker. Drag to turn it."></canvas>
       <div class="room-hint">drag to turn · double-click to reset</div></div>
     <div class="room-bar" id="room-bar" hidden><button class="btn small" id="room-go">${PLAY}Replay</button>
@@ -1834,7 +1833,6 @@ async function vRoom(r) {
     unset.length ? `The room's size (${esc(rm.ft)} ft) and the seat's place in it ${unset.includes("room_ft") ? "are" : "partly are"} not measured: set ${unset.map((k) => `<code>${k}</code>`).join(", ")} in foyer.ini.` : `Room ${esc(rm.ft)} ft, from foyer.ini.`];
   R.speakers.filter((s) => s.why || s.placed).forEach((s) => notes.push(`${esc(s.name)}: ${esc(s.why || s.placed)}.`));
   $("#room-note").innerHTML = notes.join("<br>");
-  $("#room-studio").addEventListener("click", async () => { try { await api("/api/room/studio", {}); toast("Opening Omniphony Studio"); } catch (e) { toast(e.message, 5000); } });
   const room = roomScene($("#room-cv"), R);
   S.leave = () => room.stop();
   if (r.q.id) roomReplay(room, r.q.id, +r.q.from || 0, r.q.to ? +r.q.to : null);

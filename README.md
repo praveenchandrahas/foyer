@@ -236,7 +236,7 @@ The format bridges (harletty-bridge) are the player's, from `~/.local/opt/mpv-ob
 **The room** draws the theatre in 3D (drag to turn it): the screen, the seat, and each speaker. Where the speakers are comes from Omniphony's measured layout (`render.current_layout.speakers` in `~/.config/omniphony/config.yaml`, set by `room_layout`): each speaker's direction from the seat is Omniphony's, and it's drawn where that direction meets a wall or the ceiling. Foyer only reads that file. The room's size and the seat's place in it are settings (`room_ft`, `seat_from_back_ft`, `ear_ft`); until they are set the page says they aren't measured. The sub isn't spatialised and has no direction, so it's drawn on the floor by the screen.
 
 - Opened from an answer or from a film's Score (**See it in the room**), it replays a stretch: each speaker glows with what it was sent in a recorded showing, and the screen takes the colour of the preview at that moment. It is a replay of the score, not the live sound; a stretch no showing reached stays dark, and the page says how much of it was recorded. Where no showing reached but the film has been [rendered](#rendered-sound-lanes), the rendered levels are replayed, and the page says so.
-- **Live view** opens Omniphony Studio on this computer, which shows the live sound field. Foyer sends Omniphony nothing.
+- The live sound field is the player's own: Omniphony's overlay draws it over the film (the `o` key, where your player's `input.conf` binds it). Foyer has no live view and sends Omniphony nothing.
 
 ## Who's on screen (research only)
 
@@ -281,8 +281,7 @@ If you set `bind` to a network address, anyone on that network can browse, edit 
 
 - the bytes of a film relayed for the player (over WebDAV or from an addon's link, which come through your logins);
 - the theatre's sound: the Sound page's status, levels and switches (`/api/rig`, `/api/rig/levels`, `/api/rig/action`);
-- blind tests (`/api/blind`), which switch the rig and keep the order of a test hidden until it is over;
-- opening Omniphony Studio from the room view (`/api/room/studio`).
+- blind tests (`/api/blind`), which switch the rig and keep the order of a test hidden until it is over.
 
 theater-ctld's write token is read by Foyer's server and never reaches the page, on this computer or any other. Foyer's own address for the player and the `foyer` commands is always 127.0.0.1 (with `bind` set to one network address, Foyer listens there and on 127.0.0.1).
 
