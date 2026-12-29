@@ -12,8 +12,6 @@ import json
 import mimetypes
 import os
 import re
-import shutil
-import subprocess
 import threading
 import time
 import urllib.parse
@@ -404,14 +402,6 @@ def make_handler(cat):
                     return self.send_json({"ok": True, "test": v})
                 if p == "/api/programme":
                     return self.send_json(cat.playback.programme(b["id"], b.get("job")))
-                if p == "/api/room/studio":            # the live view is Omniphony Studio's: Foyer only opens it
-                    if not self.local():
-                        return self.send_json({"error": "Omniphony Studio opens on this computer only"}, 403)
-                    exe = shutil.which("omniphony-studio")
-                    if not exe:
-                        return self.send_json({"error": "Omniphony Studio isn't installed here"}, 404)
-                    subprocess.Popen([exe], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-                    return self.send_json({"ok": True})
                 if p == "/api/rig/action":
                     if not self.local():
                         return self.send_json({"error": "the theatre's sound is driven from this computer only"}, 403)
