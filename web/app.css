@@ -636,3 +636,37 @@ a.vbar:hover .vb-l { color: var(--text); }
 .blind-past details { border-bottom: 1px solid var(--line); padding: 10px 0; }
 .blind-past summary { cursor: pointer; }
 .blind-past summary .why { color: var(--dim); font-size: 13px; margin-left: 8px; }
+
+/* ---------------------------------------------------------------- the ticket wall and the room's records */
+.rec-board { padding-left: 0; padding-right: 0; }
+.rec-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(172px, 1fr)); gap: 12px; }
+.rec-tile { display: grid; gap: 3px; padding: 14px 16px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--line); }
+a.rec-tile:hover { border-color: rgba(232,182,90,.45); }
+.rec-tile .k { color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+.rec-tile .v { font-size: 24px; font-weight: 750; color: var(--gold2); font-variant-numeric: tabular-nums; }
+.rec-tile.none .v { color: var(--dim); }
+.rec-tile .s { color: var(--muted); font-size: 12.5px; }
+.rec-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--goldbg); color: var(--gold2); border: 1px solid rgba(232,182,90,.35);
+  font-size: 11.5px; font-weight: 650; letter-spacing: .02em; }
+.tk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 430px), 1fr)); gap: 16px; margin-bottom: 26px; }
+.ticket { display: flex; min-height: 156px; border-radius: 10px; background: linear-gradient(180deg, #1d1a14, #15130f); border: 1px solid rgba(232,182,90,.16);
+  overflow: hidden; transition: transform .2s var(--ease), border-color .2s; }
+.ticket:hover { transform: translateY(-2px); border-color: rgba(232,182,90,.45); }
+.ticket.rec { border-color: rgba(232,182,90,.5); box-shadow: 0 0 0 1px rgba(232,182,90,.12), 0 10px 30px rgba(232,182,90,.08); }
+.tk-stub { flex: none; width: 44px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 12px 0;
+  gap: 14px; border-right: 2px dashed rgba(232,182,90,.28); background: rgba(232,182,90,.06); }
+.tk-stub span, .tk-stub b { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); white-space: nowrap; }
+.tk-stub b { font-weight: 700; color: var(--gold2); font-variant-numeric: tabular-nums; letter-spacing: .1em; }
+.tk-main { flex: 1; min-width: 0; display: flex; gap: 14px; padding: 12px 14px; }
+.tk-art { position: relative; flex: none; width: 66px; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: var(--card2); }
+.tk-art img, .tk-art .ph { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tk-body { flex: 1; min-width: 0; display: grid; gap: 6px; align-content: start; }
+.tk-when { color: var(--gold); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
+.tk-t { font-weight: 700; font-size: 16.5px; line-height: 1.25; overflow-wrap: anywhere; }
+.tk-t span { color: var(--dim); font-weight: 500; }
+.tk-bar { height: 22px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+.tk-bar.none { background: repeating-linear-gradient(90deg, rgba(255,255,255,.06) 0 2px, transparent 2px 6px); }
+.tk-s { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.tk-recs { display: flex; flex-wrap: wrap; gap: 6px; }
+.tickets .lab-note { margin-top: 12px; }
+.tk-art .ph { display: grid; place-items: center; padding: 4px; text-align: center; font-size: 10px; font-weight: 700; background: linear-gradient(160deg, var(--ph1), var(--ph2)); }

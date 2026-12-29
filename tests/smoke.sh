@@ -51,6 +51,8 @@ check("Ask the library answers from them", all(ask[q]["films"] for q in ("overhe
 room = get("/api/room")
 check("the room view reads the made-up Omniphony layout", not room["error"] and len(room["speakers"]) == 12)
 check("the made-up blind tests are listed", len(get("/api/blind")["history"]) == 2)
+tk = get("/api/tickets")
+check("the ticket wall reads the made-up showings, with records", tk["total"] >= 10 and any(r["value"] is not None for r in tk["records"]))
 import demo
 demo.seed(base)
 lib = get("/api/library")

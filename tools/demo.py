@@ -449,6 +449,36 @@ def measurements(root, data, cache, paths, probes, now):
     with open(os.path.join(root, "omniphony.yaml"), "w") as fh:
         fh.write("\n".join(lines) + "\n")
 
+    # showings for the ticket wall: a play log as the player and the recorder write it, every value made up
+    log, rnd2 = [], random.Random(29)
+    plan_days = [(41, 21, "Saltwind", 1.0), (37, 20, "Fathom", .9), (33, 22, "Wildlight", 1.0), (30, 19, "Paper Lanterns", 1.0),
+                 (26, 21, "Tidewater", 1.0), (22, 20, "Monsoon Kings", 1.0), (22, 23, "Cinder & Ash", .55), (18, 21, "The Long Orbit", 1.0),
+                 (14, 20, "Ember Protocol", 1.0), (9, 19, "The Glass Meridian", 1.0), (9, 22, "Monsoon Kings", .4), (5, 25, "The Long Orbit", .42),
+                 (2, 21, "Tidewater", .18), (1, 20, "Fathom", .3)]
+    for days, hour, title, frac in plan_days:
+        i, f = films[title]
+        p = paths[title][0]
+        dur = probes[p]["dur"]
+        start = (now - days * 86400) // 86400 * 86400 + hour * 3600 - 19800 + rnd2.randint(0, 1500)     # local evening in India
+        secs = int(dur * frac)
+        ceiling, bass = (MEASURED.get(title) or (0, 0, 0, 0, 0, 0))[3:5]
+        room = {"secs": secs if MEASURED.get(title, (False,))[0] else 0, "rig": {"profile": "film", "mode": "auto", "eq": "on"}}
+        if MEASURED.get(title, (False,))[0]:
+            room["loudest"] = {n: round(-14 + rnd2.uniform(-4, 6), 1) for n in chans}
+            room["loudest"]["LFE"] = round(-11 + 8 * bass + rnd2.uniform(-1.5, 1.5), 1)
+            for n in ("TFL", "TFR", "TBL", "TBR"):
+                room["loudest"][n] = round(-30 + 18 * ceiling + rnd2.uniform(-2, 2), 1)
+            room["clipped"] = 0
+        else:
+            room["why"] = "theater-ctld wasn't running"
+        stalls = rnd2.choice([0, 0, 0, 1, 2])
+        log.append({"at": int(start), "secs": secs, "from": 0, "to": secs, "dur": dur, "audio": "truehd 8", "file": os.path.basename(p),
+                    "id": scan.hid("film", names.normalise_key(title), f[1]), "title": title, "kind": "film",
+                    "receipt": {"via": "file", "stalls": stalls, "drops": 0 if not stalls else rnd2.randint(0, 40), "room": room}})
+    with open(os.path.join(data, "plays.jsonl"), "w") as fh:
+        for rec in sorted(log, key=lambda r: r["at"]):
+            fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
+
     # two finished blind tests, written as Foyer writes them
     with open(os.path.join(data, "blind.jsonl"), "w") as fh:
         for title, scene_name, start, spec, picks, diff, days in (
