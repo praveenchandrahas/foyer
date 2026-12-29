@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import ask, autoscene, blind, browse, cachelimit, faces, lanes, names, offsite, picture, playlog, probe, rank, rig, scan, score, seekpack, sources, store, tmdb, webdav
+from . import ask, autoscene, blind, browse, cachelimit, faces, lanes, names, offsite, picture, playlog, probe, rank, render, rig, scan, score, seekpack, sources, store, tmdb, webdav
 from .playback import Playback
 from .store import is_moment
 from .player import Player, clock
@@ -85,6 +85,7 @@ class Catalog:
         self.recorder = score.Recorder(cfg, self.rig, self.player)
         self.faces = faces.Faces(cfg, self)
         self.lane = picture.Lane(cfg, self)
+        self.renderer = render.Renderer(cfg, self)
         self.asker = ask.Asker(self)
         self.blind = blind.BlindTests(self)
         self.recorder.hold = self.blind.holds
@@ -800,7 +801,9 @@ class Catalog:
         out["scenes"] = [x for x in self.scene_list() if x["tid"] == tid]
         out["showing"] = self.last_showing(tid)
         out["faces"] = self.faces.state(t)
-        out["lanes"] = t["kind"] in picture.KINDS and bool(self.lane.get(self.score_key(t)) or score.seconds(self.cfg["data_dir"], self.score_key(t)))
+        key = self.score_key(t)
+        out["lanes"] = t["kind"] in picture.KINDS and bool(self.lane.get(key) or score.seconds(self.cfg["data_dir"], key)
+                                                           or render.load(self.cfg["data_dir"], key) or render.choose(t)[0])
         return out
 
     def lanes(self, tid):
@@ -818,6 +821,11 @@ class Catalog:
         end = int(end) if end is not None else start + 600
         end = max(start + 1, min(end, start + 3600))
         s = score.load(self.cfg["data_dir"], key)
+        source = "recorded"
+        if not s or not any(start <= int(k) < end for k in s["rows"]):
+            s2 = render.load(self.cfg["data_dir"], key)          # nothing recorded here: what orender made of the file, if anything
+            if s2:
+                s, source = s2, "rendered"
         rows = {}
         if s:
             for k, row in s["rows"].items():
@@ -831,7 +839,7 @@ class Catalog:
                       "rows": [(r[:4] if r else None) for r in pic["rows"][int(start // iv):int(end // iv) + 1]]}
         return {"tid": tid, "title": m.get("title") or t.get("title"), "start": start, "end": end,
                 "channels": (s or {}).get("channels") or [], "rows": rows, "secs": len((s or {}).get("rows") or {}),
-                "picture": colour}
+                "picture": colour, "source": source if s else None}
 
     def _log_play(self, sitting):
         """One line in the play log for a sitting the player reports, named as the catalogue knows the file."""
