@@ -128,7 +128,10 @@ decisions: **dialogue** from their own copies first (subtitle files beside the f
 OpenSubtitles only where there are none; **fuller story** from Wikipedia plot summaries and screenplays (no audio
 description, no thumbnail captions for now); the **reader** is a small Claude model with the author's API key;
 **spoilers**: shapes and turning points are shown on every film, watched or not (but never in the Guest tour);
-**scope**: all four parts below, one PR each, merged when CI is green.
+**scope**: all five parts below, one PR each, merged when CI is green. **Music** (decided the same day): the score
+becomes a fourth arc; the score model is CLAP (`laion/clap-htsat-fused`, Apache-2.0) with Essentia's arousal and
+valence models as a second opinion (non-commercial licence, personal use; installed in the helper's own environment,
+never bundled); Find a sound, the theme map, the composer wall and where the music is; **no** song identification.
 
 Every arc is 100 points from the first frame to the start of the end credits (`ask.credits_at` on the picture lane),
 stored as one small JSON file per film under `shapes/` in the data folder. Nothing runs while a film plays, and
@@ -148,6 +151,16 @@ in the README as numbers: does brightness dip through the middle half and rise i
 in about 180 films (Cognitive Research 2016, doi:10.1186/s41235-016-0029-0)?
 
 ### Part 2: picture-and-sound shapes
+- **The audio pass.** The overnight render (`foyer_lib/render.py`) already decodes each film's audio. In the same
+  pass, write a temporary 48 kHz mono mix of the non-centre channels (where 5.1 and Atmos mixes keep music and
+  effects; for stereo, the whole mix) and hand it to a new music helper (own venv under `tools/music/`, JSON lines,
+  idle exit, like the scene-search helper). Delete the temporary file afterwards: the film is never read twice over
+  the network for this. Per 10 s window the helper stores: CLAP's audio vector (kept, for Find a sound), music /
+  speech / effects / silence from CLAP phrases, and, where music plays, the score's mood from CLAP phrases ("tense,
+  ominous music" / "warm, uplifting music") and from Essentia's arousal and valence models. The score arc is CLAP's
+  mood, with Essentia's beside it; report in the README how often the two agree.
+- **Where the music is:** the share of the film with music, the silences, and which speakers carry it (from the
+  rendered lanes per speaker during music windows), on the film's page.
 - **Pace:** cosine distance between neighbouring scene-search vectors. **Picture feeling:** each thumbnail's vector
   scored against a few phrases at each end (joyful, warm / grim, frightening), a new op in the scene-search helper.
   **Tension:** z(loudness) + z(darkness) + z(pace).
@@ -174,7 +187,9 @@ in about 180 films (Cognitive Research 2016, doi:10.1186/s41235-016-0029-0)?
    per slice from -1 to +1 for how things stand for the main character, and the five turning points of Papalampidi
    et al. 2019 (opportunity, change of plans, point of no return, major setback, climax) as slice numbers with a
    line each. Cached per film; re-read only when its inputs change. Log tokens used, and show the total on Settings.
-   This becomes the Feeling arc where it exists, and the turning points show as markers on the film's arcs.
+   The score arc goes to the reader too, slice by slice, so a quiet scene over a creeping score reads as tense.
+   This becomes the Feeling arc where it exists, and the turning points show as markers on the film's arcs. Where
+   the score arc and the dialogue's feeling disagree strongly, mark it on the film's page.
 5. Measure and write in the README: how often the story shape and the picture-only shape agree, and a few films the
    author knows well, checked by them.
 
@@ -183,3 +198,14 @@ in about 180 films (Cognitive Research 2016, doi:10.1186/s41235-016-0029-0)?
 - In mpv, a key (`script-message foyer-shape`, bound in the author's input.conf) that draws the film's arc as an OSD
   overlay on the picture, with a marker for now and the turning points, for about 8 seconds. It must show on the
   projector, in mpv's own picture.
+
+### Part 5: the music
+- **Find a sound:** a box beside Find a scene that searches the stored CLAP vectors by description ("a choir", "a
+  lone trumpet", "heavy rain"); answers are moments, played and added to the reel like Find a scene's. Offer a few
+  ready-made searches, as Find a scene has.
+- **Theme map:** chroma features (librosa, ISC licence) of each film's music windows, compared with themselves to
+  find stretches that recur; the most repeated one is "the main theme". Draw where it returns on the film's page and
+  let a click jump there. Call it "the theme returns here", never a named leitmotif. Check it on films the author
+  knows well and say in the README how often it found the theme they'd name.
+- **Composer wall:** films grouped by TMDB's crew job "Original Music Composer", each with how much of the film is
+  scored and its score arc; a composer's page lists their films in the library.
