@@ -286,3 +286,38 @@ gh repo edit praveenchandrahas/foyer \
 
 Keep it true as features land: when story shapes ship, add `story-arcs` (and mention it in the description if it
 fits in one line).
+
+## 11. Three more uses of the scene vectors (the author wants all three)
+
+All three use the scene-search vectors (section 1–2), so build them after scene search works on the real films; the
+taste map also uses story shapes (section 8). One PR each, merged when CI is green, tested with the stand-in helper
+like scene search, then checked on the real library and written up honestly in the README's Status.
+
+### Shelves by place
+- A set of places, each a short description searched across every film's thumbnails: desert, snow and ice, the open
+  sea, underwater, space, jungle, forest, mountains, a big city at night, a small town, rain, a palace or castle, a
+  battlefield, a spaceship's interior, a courtroom, a moving train. The author can add their own on Settings.
+- A film is on a place's shelf when enough of it is there: at least 3 thumbnails (about a minute) above a threshold
+  set from real scores, as with Find a scene's `WEAK`. Each film on the shelf shows its best matching moment; the
+  shelf plays as a reel of those moments, and can be a Guest tour theme.
+- Rows on Showcase (and a few on Home, rotating), each with how many films and minutes it holds. Worked out in the
+  background after each round of vectors, never while a film plays.
+
+### A mood for tonight
+- A box on Home: "something cosy and rainy", "big, loud and colourful", "quiet and sad". The description is turned
+  into a vector like a Find a scene search, and each **film** is scored by how much of it is near that description
+  (the mean of its best 5% of thumbnails, so one matching scene doesn't decide it).
+- Where the film has them, the score arc ("tense", "warm") and the picture lane (bright, colourful, dark) are folded
+  in for the words that ask about them, and the runtime can be limited ("under 2 hours").
+- Answers are films, with three thumbnails each that show why. Unwatched films first, with a switch to include
+  watched ones. Play, add to My List, or start a programme from an answer.
+
+### A map of your taste
+- One vector per film: the mean of its thumbnail vectors, minus the library's mean (so what every film shares
+  doesn't dominate), joined with its story shape and score arc when they exist. Laid out in 2D in the helper (UMAP if
+  it installs cleanly in the helper's venv, else t-SNE from scikit-learn), cached and redone when films change.
+- On Insights: every film a dot, coloured watched / unwatched, sized by how often it's been watched; hover for the
+  poster; click to open. Clusters labelled by the words from a fixed vocabulary (genres, places, moods) whose text
+  vectors sit nearest to the cluster's centre.
+- **For you:** unwatched films nearest to the films the author loved, taken from the play log (finished, watched
+  again, or stars given if Foyer has them); each suggestion says which loved film it's near.
