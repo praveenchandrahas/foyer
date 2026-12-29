@@ -317,7 +317,7 @@ class OffDisk(Foyer):
 
 
 class Routes(unittest.TestCase):
-    def test_search_like_status_and_bench(self):
+    def test_search_like_status_bench_and_now(self):
         cat = mock.Mock(cfg={"port": 0, "bind": "0.0.0.0"})
         cat.finder.search.return_value = {"moments": []}
         cat.finder.like.return_value = {"moments": []}
@@ -344,6 +344,10 @@ class Routes(unittest.TestCase):
         cat.finder.like.assert_called_with("abc", 61.0)
         self.assertEqual(ask("GET", "/api/scenesearch")[1], {"installed": True})
         self.assertEqual(ask("POST", "/api/scenesearch", {"action": "bench"}, **{"X-Foyer": "1"})[0], 503)
+        cat.finder.installed.return_value, cat.player.now = True, {"playing": False}
+        self.assertEqual(ask("POST", "/api/scenesearch", {"action": "now"}, **{"X-Foyer": "1"})[1], {"ok": True, "installed": True, "playing": False})
+        cat.finder.wake.set.assert_called_once()
+        self.assertEqual(ask("POST", "/api/scenesearch", {"action": "nope"}, **{"X-Foyer": "1"})[0], 400)
         with mock.patch.object(handler, "local", lambda h: False):
             self.assertEqual(ask("POST", "/api/scenesearch", {"action": "bench"}, **{"X-Foyer": "1"})[0], 403)
 

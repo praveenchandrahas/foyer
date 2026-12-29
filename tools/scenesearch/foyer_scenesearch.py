@@ -60,14 +60,16 @@ class Model:
     def images(self, pics):
         with self.torch.no_grad():
             x = self.proc(images=pics, return_tensors="pt")
-            v = self.model.get_image_features(**x).float().numpy()
+            v = self.model.get_image_features(**x)
+            v = getattr(v, "pooler_output", v).float().numpy()     # some transformers versions wrap the vectors
         return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
 
     def text(self, s):
         kw = {"padding": "max_length", "max_length": 64} if self.name == "siglip2" else {"padding": True}
         with self.torch.no_grad():
-            x = self.proc(text=[s], return_tensors="pt", truncation=True, **kw)
-            v = self.model.get_text_features(**x).float().numpy()[0]
+            x = self.proc(text=[s.lower() if self.name == "siglip2" else s], return_tensors="pt", truncation=True, **kw)
+            v = self.model.get_text_features(**x)
+            v = getattr(v, "pooler_output", v).float().numpy()[0]
         return v / max(float(np.linalg.norm(v)), 1e-9)
 
     def score(self, cos):

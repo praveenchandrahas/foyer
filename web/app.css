@@ -763,6 +763,10 @@ body.booth-on .top, body.booth-on .np, body.booth-on .who-panel { display: none 
   color: var(--text); font: inherit; font-size: 16px; outline: 0; }
 .find input:focus { border-color: rgba(232,182,90,.6); background: rgba(0,0,0,.45); }
 .find .btn { height: 46px; }
+.find-try { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; max-width: 1100px; }
+.find-try .chip { height: 30px; padding: 0 12px; font-size: 13px; background: transparent; cursor: pointer; }
+.find-try .chip.on { background: var(--gold2); color: #1a1205; }
+#find-sub, #find-out .lanes-note { margin-left: 0; }
 #find-out { margin-bottom: 18px; }
 #find-out .ask-list { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .find-off { margin-bottom: 14px; }
