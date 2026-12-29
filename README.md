@@ -3,9 +3,41 @@
 [![ci](https://github.com/praveenchandrahas/foyer/actions/workflows/ci.yml/badge.svg)](https://github.com/praveenchandrahas/foyer/actions/workflows/ci.yml)
 *The badge means: the unit tests pass on Python 3.10 and 3.12, and the catalogue scans, serves and saves on a made-up demo library on a clean Ubuntu. It does not cover a real library, TMDB or playback.*
 
-A light, local catalogue for a home theatre's film library, in the browser. Large posters, film details, search, Continue Watching, My List, series with seasons and episodes, demo reels, and one-click playback in mpv. It's built for a library where one film often comes in several releases, and it picks the right one to play.
+**The front of house for a software-defined home theatre.** Foyer runs the film library, puts on the show, and knows
+the room it plays in. It started as a catalogue and grew into the theatre's control centre, and into a library that
+understands its own films: what is in each scene, who is on screen, where the sound goes, and how each showing
+sounded in the room.
 
-It's one Python process using only the standard library (about 50 MB of memory), plus one HTML page, one stylesheet and one script, with no framework, build step, CDN or web fonts. It doesn't touch your files: it only reads them.
+- **A library that picks the right copy.** A film often comes in several releases; Foyer reads their tracks, ranks
+  them (lossless object audio, the original mix, the full cut) and plays the best in one click, in mpv. If the mount
+  fails midway, it offers to carry on from another copy at the same moment.
+- **A library that understands its films.** [Find a scene](#find-a-scene) by describing it ("a storm at sea"),
+  [ask the library](#ask-the-library-and-the-room) where the most sound overhead or the darkest stretch is,
+  [see who's on screen](#whos-on-screen-research-only) when you pause, and [follow one actor](#follow-this-actor-research-only)
+  through every film you own. All of it is worked out on this computer from the files and thumbnails already there:
+  no frame leaves it.
+- **A theatre that knows its room.** The speakers drawn in 3D where they really are, [the rig's sound](#the-theatres-sound)
+  and its switches, a [score](#what-the-room-did-scores-and-receipts) of what every speaker was sent during each
+  showing (or [rendered from the file](#rendered-sound-lanes) without playing it), [blind tests](#blind-tests) of the
+  room's settings, and [Spatial-Lab](#ask-the-library-and-the-room) and [a listening game](#where-was-that) that
+  moves sound around the real speakers.
+- **Something to show guests.** A [guest tour](#a-guest-tour) of the library's best moments with captions on the
+  projector, [booth mode](#booth-mode) for the dark, an [evening's programme](#a-programme-for-the-evening) of reel,
+  film and interval, demo reels, and a [ticket wall](#the-ticket-wall-and-the-rooms-records) of every showing and the
+  room's records.
+- **Your watching, kept.** Continue Watching shared with the player's own shelf, a play log, and
+  [Insights](#whats-in-it): a year of evenings, the room's busiest hours, the library by decade, format and language.
+
+Underneath it is still light. The server is one Python process using only the standard library (about 50 MB of
+memory), and the page is one HTML file, one stylesheet and one script, with no framework, build step, CDN or web
+fonts. The heavier parts (the face models, the scene-search model, the renderer) are optional helpers, each in its own
+environment, started when needed and gone when idle. Foyer only reads your films; it never changes them. It's part of
+the [software-defined home theatre](https://github.com/praveenchandrahas/Software-Defined-Home-Theatre), alongside
+[Roomtone](https://github.com/praveenchandrahas/Roomtone), [mpv-object-audio](https://github.com/praveenchandrahas/mpv-object-audio),
+[Spatial-Lab](https://github.com/praveenchandrahas/Spatial-Lab) and [seekthumbs](https://github.com/praveenchandrahas/seekthumbs).
+
+Much of this is new, and much of it has so far been tested only with stand-ins for the rig and the models: the
+[Status](#status) section says, feature by feature, what has run in the real theatre and what hasn't.
 
 ![Home: a rotating hero, then Continue Watching](docs/screenshots/home.jpg)
 
@@ -67,8 +99,9 @@ These work without the service too. For `foyer` to work outside the folder, link
 | **3D** | Films with a 3D version (one card, with a "Play in 3D" button) and 3D demos |
 | **Intros** | Your own short films, which can play before a feature: none, a chosen one, or a different one each time |
 | **My List** | Your watchlist |
-| **Sound** | What the rig is doing with the sound, its switches, and [blind tests](#blind-tests); shown when [theater-ctld](#the-theatres-sound) is set (it is by default) |
+| **Sound** | What the rig is doing with the sound, its switches, and [blind tests](#blind-tests); shown when [theater-ctld](#the-theatres-sound) is set (it is by default). **Booth** (in the now-playing bar) is the same room, dimmed for the dark, with the film's score and what's coming up |
 | **Ask** | Find a scene by describing it, fixed questions about the library answered from what Foyer measured, and the room drawn in 3D (see [below](#ask-the-library-and-the-room)) |
+| **Tickets** | A ticket for every showing (film, date, how long, the barcode of its picture) and the room's records: the longest sitting, the hardest sub hit, the busiest ceiling, the latest start (see [below](#the-ticket-wall-and-the-rooms-records)) |
 | **Insights** | Your library and your watching, drawn: a year of days coloured by how long you watched, the hours of the week the room is in use, the library growing, films by decade with how much of each you have seen, by running time, picture, sound, shelf and language, where the room on the disk goes, the largest titles, and what the copies ranked below the best one cost. Every bar leads to the films it counts |
 
 **Search** works across everything as you type. Spaces and punctuation don't matter ("spiderman"), initials work ("lotr"), and when nothing matches, near spellings are shown ("interstelar"). Words match titles, cast, directors, genres, collections and scene names, and you can narrow with `year:2010-2019`, `rating:8`, `dir:nolan`, `actor:"tom hardy"`, `genre:sci`, `lang:te`, `runtime:<100`, `in:"Reference Scenes"`, `is:scene`, or flags such as `atmos dtsx dv imax 4k 3d remux unwatched`.
