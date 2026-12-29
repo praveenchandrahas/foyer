@@ -59,7 +59,7 @@ These work without the service too. For `foyer` to work outside the folder, link
 
 | Section | What it holds |
 |---|---|
-| **Home** | A rotating hero, Continue Watching, Next Up for series, a strip of figures that leads to Insights, My List, Recently Added, your scenes, your reel, reference picks, and shelves such as genre groups, director spotlights, IMAX expanded, native Atmos and DTS:X, 3D, unwatched and highly rated, and under 100 minutes |
+| **Home** | A rotating hero, Continue Watching, Next Up for series, a strip of figures that leads to Insights, My List, Recently Added, and shelves such as genre groups, director spotlights, IMAX expanded, native Atmos and DTS:X, 3D, unwatched and highly rated, and under 100 minutes. At the bottom, after Series, one Showcase row holds your scenes and then your reference picks, apart from the films |
 | **Films** | A grid with filters for shelf, decade, picture (4K, Dolby Vision, HDR, IMAX, 3D, remux), sound (native Atmos, DTS:X, DTS-HD MA, TrueHD), language, rating and watched; sorting; three poster sizes; collections and directors |
 | **Series** | Seasons and episodes with stills, Next Up, mark an episode or a season watched |
 | **Discover** | Trending, new, popular and top-rated films and series from TMDB, with genres; shown when addons are set (see [below](#films-and-series-you-dont-have)) |
