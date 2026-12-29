@@ -137,6 +137,20 @@ class Sound(unittest.TestCase):
         self.assertEqual((out["vol"][0], out["vol"][4]), (80, 0))
         self.assertIsNone(lanes.sound({"rows": {}}))
 
+    def test_where_the_sound_sat_each_groups_share_and_the_sub(self):
+        s = {"channels": ["FL", "SL", "TFL", "LFE"], "rows": {
+            **{str(t): {"p": [0.0] * 4, "r": [-10.0, -10.0, -120.0, -20.0]} for t in range(0, 10)},     # front and sides alike
+            **{str(t): {"p": [0.0] * 4, "r": [-20.0, -120.0, -10.0, -120.0]} for t in range(20, 30)}}}  # mostly overhead, no sub
+        m = lanes.sound(s, dur=30)["mix"]
+        self.assertEqual(m["step"], 10)
+        self.assertEqual((m["share"]["screen"][0], m["share"]["surrounds"][0], m["share"]["ceiling"][0]), (0.5, 0.5, 0.0))
+        self.assertEqual((m["share"]["screen"][2], m["share"]["ceiling"][2]), (0.091, 0.909))
+        self.assertEqual((m["sub"][0], m["sub"][2]), (-20.0, -120.0))
+        self.assertEqual(m["total"][0], round(10 * __import__("math").log10(0.1 + 0.1 + 0.01), 1))
+        self.assertEqual((m["share"]["screen"][1], m["sub"][1]), (None, None))          # nothing measured there: a gap
+        with mock.patch.object(lanes, "MIX_BINS", 2):
+            self.assertEqual(lanes.sound(s, dur=30)["mix"]["step"], 20)
+
 
 class Plan(unittest.TestCase):
     def test_the_recorder_keeps_each_channels_role_and_direction(self):
