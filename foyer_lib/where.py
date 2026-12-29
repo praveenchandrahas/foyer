@@ -291,8 +291,10 @@ class Game:
                 raise ValueError(f"each sound plays again {REPLAYS} times at most")
             r["replays"] += 1
             gen = self.gen
+            self.state = "playing"                  # at once, so a second press can't land before the sound has started
+            out = self.view()
         threading.Thread(target=self._sound, args=(gen,), daemon=True).start()
-        return self.view()
+        return out
 
     def answer(self, az, el):
         az, el = float(az), float(el)
@@ -315,8 +317,10 @@ class Game:
                 return self.view()
             self.n += 1
             gen = self.gen
+            self.state = "playing"
+            out = self.view()
         threading.Thread(target=self._sound, args=(gen,), daemon=True).start()
-        return self.view()
+        return out
 
     def stop(self):
         with self.lock:
