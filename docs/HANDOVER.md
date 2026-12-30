@@ -94,13 +94,13 @@ Each has a line in the README's Status section saying what was and wasn't checke
 A film already playing when Foyer started wasn't named in the now-playing bar. Fixed: a file the catalogue can't name
 yet is asked about again every few seconds (`Player._named` in `foyer_lib/player.py`).
 
-## 7. castspot (done, 30 Dec, but for one thing)
+## 7. CastSpot (done, 30 Dec, but for one thing)
 
-[castspot](https://github.com/praveenchandrahas/castspot) is public, with its topics set and CI green. The real-model
+[CastSpot](https://github.com/praveenchandrahas/CastSpot) is public, with its topics set and CI green. The real-model
 tests passed on the laptop, and it was run on The Martian with the live TMDB API (its README's Status has the
 numbers; TMDB reset a connection twice, so it now retries). The bundle is gone from Foyer and the README links to it.
 
-Left: make Foyer's face helper use castspot instead of its own copy (`tools/faces/`), keeping Foyer's behaviour and
+Left: make Foyer's face helper use CastSpot instead of its own copy (`tools/faces/`), keeping Foyer's behaviour and
 tests the same. Later, not now.
 
 ## 8. Story shapes: build it (decided 29 Dec)
@@ -320,7 +320,7 @@ Then, one PR each (merged when CI is green):
    `[fire crackling]`), alongside the thumbnails.
 7. **Who's talking:** speaker labels give character names for lines, including voices off screen. Match the names to
    the film's TMDB cast (character to actor) and show, on the film's page, each character's share of the dialogue.
-   Later, together with castspot, this can become screen time that includes off-screen voices.
+   Later, together with CastSpot, this can become screen time that includes off-screen voices.
 8. **Booth mode's heads-up:** alongside what's coming in the soundtrack, the next cue with a countdown
    (`[helicopter approaching]` in 8 s). Cues only, never dialogue, so it doesn't give lines away.
 

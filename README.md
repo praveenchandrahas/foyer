@@ -332,7 +332,7 @@ The game needs Spatial-Lab running (start it on the room page) and the player cl
 
 > **Research use only, not for production.** This feature uses [InsightFace](https://github.com/deepinsight/insightface)'s `buffalo_l` models, whose licence allows non-commercial research use only. They are not part of Foyer and are not covered by its Apache-2.0 licence: `tools/faces/install.sh` fetches them onto your computer. Leave the helper uninstalled and the feature isn't there.
 
-The method has its own package, [castspot](https://github.com/praveenchandrahas/castspot) (Apache-2.0; the models keep their own licence), for use outside Foyer: from the command line, from Python, or as a JSON-lines service. Foyer still runs its own copy of it (`tools/faces/`).
+The method has its own package, [CastSpot](https://github.com/praveenchandrahas/CastSpot) (Apache-2.0; the models keep their own licence), for use outside Foyer: from the command line, from Python, or as a JSON-lines service. Foyer still runs its own copy of it (`tools/faces/`).
 
 Pause a film and Foyer names the cast members in the frame: in the player, on the picture for a few seconds, and on the page, in a panel above the now-playing bar with each actor's portrait, name and part (a card leads to the actor's page; the panel goes when the film goes on). **Who's on screen** in the bar asks at any moment, and so does a key in mpv: add `I script-message foyer-faces` to the player's `input.conf`.
 
