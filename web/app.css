@@ -770,3 +770,6 @@ body.booth-on .top, body.booth-on .np, body.booth-on .who-panel { display: none 
 #find-out { margin-bottom: 18px; }
 #find-out .ask-list { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .find-off { margin-bottom: 14px; }
+.find-btns { margin: 4px 0 12px; }
+.row.theme .row-head .grow { flex: 1; }
+.row.theme .row-head .btn { margin-left: 8px; }

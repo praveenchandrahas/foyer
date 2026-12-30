@@ -67,8 +67,6 @@ working and the Status line says so.
 
 From the plan ("Scene search by description: plan", in the author's claude.ai docs):
 
-- **Themed reels:** a search's moments into the reel in one click (`＋ Reel` exists per moment; add "these as a reel",
-  like Ask's questions have), and saved searches as Showcase rows.
 - **Credits for Ask's picture questions:** Find a scene now finds the end credits by the picture (`SceneSearch._credits`),
   which was right where the darkness rule (`ask.credits_at`) was 15–26 minutes early on dark films. Ask's picture
   questions and the story arcs still use the darkness rule; give them the picture's answer where a film has one
