@@ -57,6 +57,57 @@ def zscores(vals):
     return [0.0 if sd < 1e-9 else (v - mean) / sd for v in vals]
 
 
+def smooth(vals, w):
+    """A moving average over w points each side (fewer at the ends)."""
+    n = len(vals)
+    return [sum(vals[max(0, i - w):i + w + 1]) / (min(n, i + w + 1) - max(0, i - w)) for i in range(n)]
+
+
+def _template(fn):
+    return zscores([fn((i + 0.5) / POINTS) for i in range(POINTS)])
+
+
+# The six shapes of Reagan et al., "The emotional arcs of stories are dominated by six basic shapes" (EPJ Data Science
+# 2016, doi:10.1140/epjds/s13688-016-0093-1), as curves over the film: one rise or fall, two, or three.
+SHAPES = {
+    "rags": ("Rags to riches", "a rise", _template(lambda x: -math.cos(math.pi * x))),
+    "tragedy": ("Riches to rags", "a fall", _template(lambda x: math.cos(math.pi * x))),
+    "hole": ("Man in a hole", "a fall, then a rise", _template(lambda x: math.cos(2 * math.pi * x))),
+    "icarus": ("Icarus", "a rise, then a fall", _template(lambda x: -math.cos(2 * math.pi * x))),
+    "cinderella": ("Cinderella", "a rise, a fall, a rise", _template(lambda x: -math.cos(3 * math.pi * x))),
+    "oedipus": ("Oedipus", "a fall, a rise, a fall", _template(lambda x: math.cos(3 * math.pi * x))),
+}
+BAND = 8                            # dynamic time warping may shift a point this far (of POINTS)
+CLEAR = 0.9                         # a shape is named when it is this much nearer than the next one (ratio of distances)
+SMOOTH = 5                          # the feeling arc is smoothed over this many points each side before it is named
+
+
+def dtw(a, b, band=BAND):
+    """The dynamic-time-warping distance of two arcs of equal length: the root of the mean squared difference along the
+    best path that never strays more than `band` points from the diagonal."""
+    n, inf = len(a), float("inf")
+    prev = [inf] * (n + 1)
+    prev[0] = 0.0
+    for i in range(1, n + 1):
+        cur = [inf] * (n + 1)
+        for j in range(max(1, i - band), min(n, i + band) + 1):
+            d = (a[i - 1] - b[j - 1]) ** 2
+            cur[j] = d + min(prev[j], prev[j - 1], cur[j - 1])
+        prev = cur
+    return math.sqrt(prev[n] / n)
+
+
+def name_shape(arc):
+    """{"id", "name", "how", "clear", "near": [[id, distance] best first]} for an arc of POINTS values: the nearest of
+    the six shapes, and whether it is clearly nearer than the next (else the film has "no clear shape")."""
+    z = zscores(smooth(arc, SMOOTH))
+    near = sorted(([k, round(dtw(z, t[2]), 4)] for k, t in SHAPES.items()), key=lambda x: x[1])
+    best, second = near[0], near[1]
+    clear = second[1] > 0 and best[1] / second[1] <= CLEAR
+    return {"id": best[0] if clear else None, "name": SHAPES[best[0]][0] if clear else "No clear shape",
+            "how": SHAPES[best[0]][1] if clear else None, "clear": clear, "near": near}
+
+
 def loudness(s, end):
     """A score's (or rendered levels') loudness per second up to `end` seconds: dB of the power summed over the
     speakers, None for a second nothing was measured in."""
@@ -134,20 +185,21 @@ class Shapes:
                 smt.append(os.path.getmtime(sp))
             except OSError:
                 smt.append(None)
-        sig = [pic.get("made"), len(rows), upto, smt]
+        fa = cat.finder.arcs(key) if getattr(cat, "finder", None) and hasattr(cat.finder, "arcs") else None
+        sig = [pic.get("made"), len(rows), upto, smt, bool(fa)]
         hit = self._mem.get(key)
         if hit and hit[0] == sig:
             return hit[1]
         try:
             with open(self.path(key)) as f:
                 j = json.load(f)
-            if j.get("from") == sig and j.get("points") == POINTS:
+            if j.get("from") == sig and j.get("points") == POINTS and j.get("v") == 2:
                 self._mem[key] = (sig, j)
                 return j
         except (OSError, ValueError):
             pass
         body = rows[:upto]
-        out = {"v": 1, "from": sig, "points": POINTS, "upto": upto, "secs": round(upto * iv),
+        out = {"v": 2, "from": sig, "points": POINTS, "upto": upto, "secs": round(upto * iv),
                "bright": [round(v, 1) for v in resample([r[3] if r else None for r in body])],
                "colour": [round(v, 1) for v in resample([r[4] if r else None for r in body])], "loud": None, "sound": None}
         if not out["bright"]:
@@ -157,6 +209,17 @@ class Shapes:
             loud = loudness(s, upto * iv) if s else []
             if loud and sum(1 for v in loud if v is not None) >= 0.5 * len(loud):      # a film half heard has no arc
                 out["loud"], out["sound"] = [round(v, 1) for v in resample(loud)], source
+        out.update(pace=None, feeling=None, shape=None)
+        if fa and abs(len(fa.get("feeling") or []) - len(rows)) <= 2:        # the same thumbnails, give or take the last one
+            out["pace"] = [round(v, 4) for v in resample(fa["pace"][:upto])] or None
+            out["feeling"] = [round(v, 4) for v in resample(fa["feeling"][:upto])] or None
+            if out["feeling"]:
+                out["shape"] = name_shape(out["feeling"])
+        # tension: louder, darker and faster-cutting than the film's own average, of whichever of the three it has
+        parts = [("loud", out["loud"], 1), ("dark", out["bright"], -1), ("pace", out["pace"], 1)]
+        have = [(k, zscores(v), sign) for k, v, sign in parts if v]
+        out["tension"] = [round(sum(sign * z[i] for _, z, sign in have) / len(have), 3) for i in range(POINTS)]
+        out["tension_of"] = [k for k, _, _ in have]
         try:
             os.makedirs(self.dir, exist_ok=True)
             with open(self.path(key) + ".tmp", "w") as f:
@@ -166,6 +229,58 @@ class Shapes:
             pass                                    # it is worked out again next time
         self._mem[key] = (sig, out)
         return out
+
+    # ------------------------------------------------------------ the library by shape
+    def for_title(self, tid):
+        """What the film's page draws: its arcs, its shape, and the five films shaped most like it; None without arcs."""
+        t = self.cat.titles.get(tid)
+        a = self.arcs(t) if t and t.get("kind") == "film" else None
+        if not a:
+            return None
+        out = {k: a.get(k) for k in ("points", "secs", "bright", "colour", "loud", "sound", "pace", "feeling", "tension", "tension_of", "shape")}
+        out["like"] = self.like(t) if a.get("feeling") else []
+        return out
+
+    def _feelings(self):
+        """{title id: (title, smoothed z-scored feeling arc, shape)} for every film that has one."""
+        out = {}
+        for t, _ in self.films():
+            a = self.arcs(t)
+            if a and a.get("feeling"):
+                out[t["id"]] = (t, zscores(smooth(a["feeling"], SMOOTH)), a.get("shape") or {})
+        return out
+
+    def like(self, t, n=5):
+        """The n films whose feeling arcs are nearest this one's: [{"tid", "title", "year", "distance", "shape"}]."""
+        fs = self._feelings()
+        me = fs.get(t["id"])
+        if not me:
+            return []
+        near = sorted(((dtw(me[1], z), o) for tid, (o, z, _) in fs.items() if tid != t["id"]), key=lambda x: x[0])[:n]
+        return [{"tid": o["id"], "title": (o.get("meta") or {}).get("title") or o.get("title"), "year": (o.get("meta") or {}).get("year"),
+                 "distance": round(d, 3), "shape": (fs[o["id"]][2] or {}).get("name")} for d, o in near]
+
+    def by_shape(self):
+        """The library grouped by shape: [{"id", "name", "how", "films": [{"tid", "title", "year", "distance", "arc"}]}],
+        the six shapes in Reagan's order, then the films with no clear shape; within a group the best fit first."""
+        groups = {k: [] for k in list(SHAPES) + [None]}
+        waiting = 0
+        for t, _ in self.films():
+            a = self.arcs(t)
+            if not a:
+                continue
+            if not a.get("shape"):
+                waiting += 1
+                continue
+            sh, m = a["shape"], t.get("meta") or {}
+            groups[sh["id"]].append({"tid": t["id"], "title": m.get("title") or t.get("title"), "year": m.get("year"), "distance": sh["near"][0][1],
+                                     "nearest": SHAPES[sh["near"][0][0]][0], "arc": [round(v, 2) for v in zscores(smooth(a["feeling"], SMOOTH))]})
+        out = []
+        for k, films in groups.items():
+            films.sort(key=lambda f: f["distance"])
+            out.append({"id": k, "name": SHAPES[k][0] if k else "No clear shape", "how": SHAPES[k][1] if k else "two shapes fit about as well",
+                        "template": [round(v, 2) for v in SHAPES[k][2]] if k else None, "films": films})
+        return {"points": POINTS, "shapes": out, "waiting": waiting}
 
     # ------------------------------------------------------------ the library's average film
     def average(self):

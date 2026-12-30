@@ -780,3 +780,19 @@ body.booth-on .top, body.booth-on .np, body.booth-on .who-panel { display: none 
 .find-btns { margin: 4px 0 12px; }
 .row.theme .row-head .grow { flex: 1; }
 .row.theme .row-head .btn { margin-left: 8px; }
+
+/* story shapes */
+svg.glyph { display: block; flex: none; }
+svg.glyph path { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+svg.glyph .g-t { stroke: var(--line2); stroke-width: 2; }
+svg.glyph .g-a { stroke: var(--gold); stroke-width: 1.8; }
+.shape-name { display: flex; align-items: center; gap: 14px; margin: 0 0 10px; }
+.shape-name b { display: block; font-size: 17px; }
+.shape-name span { color: var(--muted); font-size: 13.5px; }
+.shape-name .h2-link { margin-left: auto; }
+svg.shape-arcs { cursor: pointer; }
+.shape-like { margin: 2px 0 8px; font-size: 14px; color: var(--muted); }
+.shape-like a { color: var(--text); }
+.shape-group .group-title { display: flex; align-items: center; gap: 12px; }
+.shape-group .group-title .why { color: var(--dim); font-size: 13px; font-weight: 500; }
+.shape-film { flex: none; display: grid; gap: 6px; justify-items: center; }

@@ -329,7 +329,7 @@ async function render(keepScroll = false) {
   clearInterval(S.heroTimer);
   const y = window.scrollY;
   const pages = { home: vHome, films: vFilms, series: vSeries, showcase: vShowcase, "3d": v3D, intros: vIntros, list: vList, search: vSearch, discover: vDiscover,
-                  t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes, insights: vInsights, sound: vSound,
+                  t: vTitle, p: vPerson, c: vCollection, s: vShelf, scenes: vScenes, insights: vInsights, shapes: vShapes, sound: vSound,
                   ask: vAsk, room: vRoom, blind: vBlind, tickets: vTickets, tour: vTour, booth: vBooth, where: vWhere, follow: vFollow };
   if (S.leave) { S.leave(); S.leave = null; }          // the page being left stops what it had running
   const fn = pages[top] || vHome;
@@ -1062,6 +1062,7 @@ async function vTitle(r) {
     <div class="lanes" id="lanes"><div class="lanes-names" aria-hidden="true"><div class="ln-mix"><span style="color:#a08cff">Ceiling</span><span style="color:#3fb8af">Surrounds</span><span style="color:#e8a33d">Screen</span></div><span class="ln-sub" style="color:#f0605a">Sub</span><div class="ln-pic"><span style="color:#f3c77e">Lit</span><span style="color:#fff6e5">Brightness</span><span style="color:#8ea0ff">Near black</span></div><span class="ln-colour" style="color:#e9b8ff">Colourful</span></div>
     <div class="lanes-plot"><canvas id="lanes-cv" tabindex="0" role="img" aria-label="The film's score: where the sound sat, between screen, surrounds and ceiling, the sub, and the picture: how much is near black, its colour, brightness and colourfulness. Arrow keys move along it, Enter plays from there."></canvas><div class="lanes-tip" id="lanes-tip" hidden></div></div></div>
     <p class="lanes-note" id="lanes-note"></p></div>`;
+  if (d.lanes && !d.seasons) html += `<div class="section" id="shape" hidden></div>`;
   if (d.seasons && d.scenes?.length) html += `<div class="section" id="scenes"><h2>Scenes<span class="why">the episodes' showpiece moments — play starts right there</span></h2>
     <div class="rail-wrap"><div class="rail" style="padding-left:0">${d.scenes.map((x) => sceneCard(x, { edit: true, film: false })).join("")}</div></div>
     <div class="btns" style="margin-top:12px"><button class="btn small ghost" data-scene-auto="${d.summary.id}">✦ Auto-find scenes</button></div></div>`;
@@ -1080,6 +1081,7 @@ async function vTitle(r) {
   if (sim.length) html += `<div class="section"><h2>More like this</h2><div class="grid">${sim.map(posterCard).join("")}</div></div>`;
   view.innerHTML = html;
   if (d.lanes) initLanes(id, d);
+  if (d.lanes && !d.seasons) initShape(id);
   if (r.q.at) requestAnimationFrame(() => document.getElementById(r.q.at)?.scrollIntoView({ block: "start" }));   // #/t/<id>?at=versions
 }
 function scenesHtml(d, base) {
@@ -1385,7 +1387,7 @@ async function vInsights() {
     <h2 class="group-title">The library</h2><div class="vgrid">${library}</div>
     <h2 class="group-title">The disk</h2><div class="vgrid">${disk}</div></div>`;
   S.growth = points; drawGrowth();
-  api("/api/shapes/average").then((a) => { const box = $("#avg-film"); if (box && a.films) box.innerHTML = `<h2 class="group-title">The shape of your films</h2><div class="vgrid">${averageFilm(a)}</div>`; }).catch(() => {});
+  api("/api/shapes/average").then((a) => { const box = $("#avg-film"); if (box && a.films) box.innerHTML = `<h2 class="group-title">The shape of your films</h2><div class="vgrid">${averageFilm(a)}</div><a class="more" href="#/shapes">Your films by the shape of their story ›</a>`; }).catch(() => {});
 }
 // ---- the library's average film: each film's arc against its own average, averaged over the library, on Cutting's four acts
 const ARCS = [["bright", "Brightness", "var(--gold)"], ["colour", "Colourfulness", "var(--blue)"], ["loud", "Loudness", "var(--green)"]];
@@ -1409,6 +1411,53 @@ function averageFilm(a) {
   return vizCard("Your library's average film", "each film against its own average, then all of them together, from the first frame to the end credits",
     `${key}<svg class="avg" viewBox="0 0 ${W} ${H}" role="img" aria-label="The average film's brightness, colourfulness and loudness over its running time, in four acts">${acts}${ticks}${lines}${xl}</svg>${say}
      <p class="viz-none">A line above zero means films are, at that point, brighter (or more colourful, or louder) than they are on average; the scale is each film's own standard deviations. The four acts are equal quarters, as in Cutting's study of about 180 films (2016), which found brightness dipping through the middle and rising towards the end. Loudness is only of films with a recorded or rendered sound lane.</p>${table}`, { wide: true });
+}
+// ---- story shapes: a film's arcs and its shape (on its page), and the library grouped by shape
+const STORY = [["tension", "Tension", "var(--red, #f0605a)"], ["feeling", "Feeling", "var(--gold)"], ["pace", "Pace", "var(--blue)"]];
+const zs = (a) => { const m = a.reduce((x, y) => x + y, 0) / a.length, sd = Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / a.length) || 1; return a.map((v) => (v - m) / sd); };
+const smoothed = (a, w) => a.map((_, i) => { const p = a.slice(Math.max(0, i - w), i + w + 1); return p.reduce((x, y) => x + y, 0) / p.length; });
+// a small drawing of one arc: the shape's own curve faint behind it when given
+function shapeGlyph(arc, template, w = 120, h = 40) {
+  const lim = 2.4, x = (i, n) => 2 + i / (n - 1) * (w - 4), y = (v) => 3 + (1 - (Math.max(-lim, Math.min(lim, v)) + lim) / (2 * lim)) * (h - 6);
+  const path = (a) => a.map((v, i) => `${i ? "L" : "M"}${x(i, a.length).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  return `<svg class="glyph" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">${template ? `<path d="${path(template)}" class="g-t"/>` : ""}${arc ? `<path d="${path(arc)}" class="g-a"/>` : ""}</svg>`;
+}
+async function initShape(id) {
+  let a; try { a = await api(`/api/shapes/film/${id}`); } catch { return; }
+  const box = $("#shape"); if (!box || a.error) return;
+  const have = STORY.filter(([k]) => a[k]);
+  if (!have.length) return;
+  const arcs = Object.fromEntries(have.map(([k]) => [k, k === "tension" ? smoothed(a[k], 2) : smoothed(zs(a[k]), k === "feeling" ? 5 : 2)]));
+  const W = 960, H = 240, L = 44, R = 12, T = 12, B = 30, n = a.points, lim = 2.6;
+  const x = (i) => L + (i + 0.5) / n * (W - L - R), y = (v) => T + (1 - (Math.max(-lim, Math.min(lim, v)) + lim) / (2 * lim)) * (H - T - B);
+  const grid = [-2, 0, 2].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="${v ? "avg-grid" : "avg-zero"}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" class="avg-tick">${v > 0 ? "+" : ""}${v}</text>`).join("");
+  const lines = have.map(([k, name, col]) => `<path d="${arcs[k].map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("")}" fill="none" stroke="${col}" stroke-width="${k === "pace" ? 1.4 : 2.2}" stroke-linejoin="round" opacity="${k === "pace" ? .7 : 1}"><title>${name}</title></path>`).join("");
+  const xl = [0, 25, 50, 75, 100].map((p) => `<text x="${L + p / 100 * (W - L - R)}" y="${H - 9}" text-anchor="middle" class="avg-tick">${fmtTime(a.secs * p / 100)}</text>`).join("");
+  const sh = a.shape, of = { loud: "loudness", dark: "darkness", pace: "pace" };
+  const name = sh ? `<div class="shape-name">${shapeGlyph(arcs.feeling, null)}<div><b>${esc(sh.name)}</b><span>${sh.clear ? `${esc(sh.how)}, by the feeling of its pictures` : `nearest: ${esc(SHAPE_NAMES[sh.near[0][0]] || "")} and ${esc(SHAPE_NAMES[sh.near[1][0]] || "")}, about equally`}</span></div><a class="h2-link" href="#/shapes">All shapes ›</a></div>` : "";
+  const like = (a.like || []).length ? `<p class="shape-like">Shaped like this: ${a.like.map((f) => `<a href="#/t/${f.tid}">${esc(f.title)}${f.year ? ` (${f.year})` : ""}</a>`).join(" · ")}</p>` : "";
+  box.hidden = false;
+  box.innerHTML = `<h2>Shape<span class="why">how the film rises and falls, from its first frame to the end credits</span></h2>${name}
+    <div class="avg-key">${have.map(([k, nm, col]) => `<span><i style="background:${col}"></i>${nm}</span>`).join("")}</div>
+    <svg class="avg shape-arcs" id="shape-svg" viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="The film's tension, feeling and pace over its running time. Click to play from that point.">${grid}${lines}${xl}</svg>${like}
+    <p class="lanes-note">Each line is against the film's own average (in its standard deviations). Tension is ${a.tension_of.map((k) => of[k]).join(" + ")}${a.tension_of.includes("loud") ? "" : " (no sound lane for this film yet, so loudness isn't in it)"}. Feeling is how the preview thumbnails look to the scene-search model, between joyful or warm and grim or frightening: the picture only, not the story. Pace is how much each thumbnail differs from the one before. Click the drawing to play from that point.</p>`;
+  $("#shape-svg").addEventListener("click", (e) => {
+    const r = e.currentTarget.getBoundingClientRect(), f = ((e.clientX - r.left) / r.width * W - L) / (W - L - R);
+    if (f < 0 || f > 1) return;
+    const sec = Math.floor(f * a.secs);
+    play(id, { at: sec, label: `From ${fmtTime(sec)}` });
+  });
+}
+const SHAPE_NAMES = { rags: "Rags to riches", tragedy: "Riches to rags", hole: "Man in a hole", icarus: "Icarus", cinderella: "Cinderella", oedipus: "Oedipus" };
+async function vShapes() {
+  view.innerHTML = `<div class="page"><div class="page-head"><h1>Shapes</h1><span class="sub">Reading the arcs…</span></div></div>`;
+  let d; try { d = await api("/api/shapes"); } catch (e) { view.innerHTML = `<div class="page"><div class="empty">${esc(e.message)}</div></div>`; return; }
+  const n = d.shapes.reduce((x, g) => x + g.films.length, 0);
+  const groups = d.shapes.filter((g) => g.films.length).map((g) => `<section class="shape-group"><h2 class="group-title">${shapeGlyph(null, g.template, 72, 28)}${esc(g.name)}<span class="why">${esc(g.how)} · ${g.films.length} film${g.films.length === 1 ? "" : "s"}</span></h2>
+    <div class="rail-wrap"><div class="rail" style="padding-left:0">${g.films.map((f) => { const s = S.byId.get(f.tid); return s ? `<div class="shape-film">${posterCard(s)}<a href="#/t/${f.tid}?at=shape" title="${esc(g.id ? `Distance ${f.distance} from the shape` : `Nearest: ${f.nearest}`)}">${shapeGlyph(f.arc, g.template)}</a></div>` : ""; }).join("")}</div></div></section>`).join("");
+  view.innerHTML = `<div class="page shapes"><div class="page-head"><h1>Shapes</h1><span class="sub">${n ? `${n} films by how the feeling of their pictures rises and falls` : "Nothing to group yet"}</span></div>
+    ${n ? groups : `<div class="empty">A film's shape comes from scene search's reading of its thumbnails${d.waiting ? `; ${d.waiting} film${d.waiting === 1 ? " is" : "s are"} waiting for the next background round` : ""}.</div>`}
+    <p class="lanes-note">The six shapes are those Reagan and others found in about 1,300 novels (2016): one rise or fall, two, or three. A film is put with the shape its feeling arc is nearest to after stretching it a little in time (dynamic time warping), and under "No clear shape" when two shapes fit about as well. The feeling here is the picture's only (how the thumbnails look, between joyful or warm and grim or frightening), so a bright tragedy can land in the wrong group; the story as read from the dialogue isn't in it yet. In each group the best fit comes first; the faint line is the shape, the bright one the film.${d.waiting ? ` ${d.waiting} film${d.waiting === 1 ? " has" : "s have"} no feeling arc yet.` : ""}</p></div>`;
 }
 const fmtZ = (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}`;
 

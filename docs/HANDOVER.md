@@ -111,14 +111,14 @@ the end, weakly. The card hasn't been seen in a browser.
     CLAP's mood with Essentia's beside it; report in the README how often the two agree.
 - **Where the music is:** the share of the film with music, the silences, and which speakers carry it (from the
   rendered lanes per speaker during music windows), on the film's page.
-- **Pace:** cosine distance between neighbouring scene-search vectors. **Picture feeling:** each thumbnail's vector
-  scored against a few phrases at each end (joyful, warm / grim, frightening), a new op in the scene-search helper.
-  **Tension:** z(loudness) + z(darkness) + z(pace).
-- **Shapes:** the six of Reagan et al. 2016 (rags to riches, riches to rags, man in a hole, Icarus, Cinderella,
-  Oedipus) as templates; the Feeling arc's nearest template by dynamic time warping names it, or "no clear shape"
-  when two are close. Until Part 3, the Feeling arc is the picture feeling.
-- **Pages:** a shape glyph and the stacked arcs on each film's page (click to play from that point); a Shapes page
-  with the library grouped by shape, each group playable as a shelf; "shaped like this" (five nearest films by DTW).
+- **Done 30 Dec (picture side):** Pace and picture Feeling (the helper's `arcs` op, made in the background round after
+  the vectors, kept in `scenesearch/arcs/`), Tension, the six shapes by dynamic time warping (`shapes.name_shape`,
+  `SHAPES`, `CLEAR`), the Shape section on a film's page, the Shapes page (`#/shapes`, `GET /api/shapes`) and "shaped
+  like this". Numbers from the real library are in the README's Status. Tension uses loudness only where a sound lane
+  exists; the score arc joins it when the audio pass is built. Neither page has been looked at in a browser on the real
+  library; do that first, and ask the author whether the names fit films they know.
+- **Still to build:** the audio pass above (the music helper, the score arc, where the music is), and after Part 3 the
+  Feeling arc should become the story's, with the picture's beside it.
 
 ### Part 3: the story, read
 1. **Subtitles**, in this order, English first (prefer SDH: they also note sounds): the `.srt` beside the film; a

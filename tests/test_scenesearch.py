@@ -125,6 +125,19 @@ class RealHelper(unittest.TestCase):
         reds = {h[1] for h in r["hits"] if h[2] > 0.5}
         self.assertTrue(reds and reds <= {4, 6, 8}, reds)                      # not the red at 2, before `first`, nor past `upto`
 
+    def test_the_pictures_feeling_and_pace(self):
+        red, blue, grey = (220, 20, 20), (20, 20, 220), (120, 120, 120)
+        _, a, _ = self.film("a", [red, red, blue, None, grey, red])
+        r = self.ask({"op": "arcs", "path": a})
+        f, p = r["feeling"], r["pace"]
+        self.assertEqual((r["n"], len(f), len(p)), (6, 6, 6))
+        self.assertGreater(f[0], 0.5)                                          # the stand-in's happy picture is a red one
+        self.assertLess(f[2], -0.5)                                            # and its grim one blue
+        self.assertLess(abs(f[4]), 0.3)
+        self.assertEqual((f[3], p[3], p[4], p[0]), (None, None, None, None))   # an unread thumbnail, and what follows it
+        self.assertLess(p[1], 0.05)                                            # the same picture again: no change
+        self.assertGreater(p[2], 1.0)                                          # a cut to its opposite
+
     def test_the_letterbox_is_cropped_off(self):
         _, a, _ = self.film("a", [(220, 20, 20)], bars=60)
         _, b, _ = self.film("b", [(220, 20, 20)], bars=0)
@@ -203,6 +216,18 @@ class Foyer(unittest.TestCase):
         self.assertEqual(self.ss.run(), 1)
         self.assertEqual(self.new(scenesearch_model="clip").run(), 2)          # another model: every film again
         self.assertEqual(self.requests("embed")[-1]["model"], "clip")
+
+    def test_each_films_arcs_are_made_once_from_its_vectors(self):
+        self.ss.run()
+        self.assertEqual(len(self.requests("arcs")), 2)
+        a = self.ss.arcs("tmdb-movie-1")
+        self.assertEqual((a["feeling"], a["pace"], a["n"]), ([0.1, -0.1], [None, 0.5], 300))
+        self.ss.rearc()
+        self.assertEqual(len(self.requests("arcs")), 2)                        # kept: not asked again
+        self.cat.sources["f1"][1]["made"] = 8                                  # its thumbnails were rebuilt: these arcs are of the old ones
+        self.assertIsNone(self.new().arcs("tmdb-movie-9"))
+        self.ss.run()
+        self.assertEqual(len(self.requests("arcs")), 3)
 
     def test_the_pictures_word_on_the_credits_is_taken_near_the_end_only(self):
         with mock.patch.dict(os.environ, {"FAKE_CREDITS": '{"ok": true, "start": 280, "opening": 4}'}):

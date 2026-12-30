@@ -16,6 +16,10 @@ One JSON object per line on stdin and stdout:
   {"op": "like", "path", "index", "files", "per_film", "n"}   the same, for the thumbnail at `index` of the file at `path`
   {"op": "credits", "path"}             -> {"ok", "start", "opening", "n"}   where the end credits begin (a thumbnail's index,
                                            or null when none were seen) and how many thumbnails of titles the film opens with
+  {"op": "arcs", "path"}                -> {"ok", "feeling": [...], "pace": [...], "n"}   per thumbnail: how the picture feels
+                                           (its likeness to the FEEL_UP descriptions minus that to FEEL_DOWN) and how much
+                                           it differs from the one before (1 - cosine, the film's average taken off both);
+                                           null for a thumbnail that couldn't be read, and for the first one's pace
   {"op": "bench", "pack", "offsets", "lengths", "n"} -> {"ok", "model", "n", "secs", "per_s", "rss_mb"}
 
 Credits are found by the picture: a thumbnail is credits when the model gives CREDITS_AT or more to one of the CREDITS
@@ -57,6 +61,8 @@ CREDITS = ["end credits: rows of small white text scrolling on a black backgroun
 CREDITS_AT = {"siglip2": 0.1, "clip": 0.26}        # siglip2's was checked by eye on nine of the author's films; clip's is a guess
 OPENING_AT = {"siglip2": 0.3, "clip": 0.28}
 GAP = 2
+FEEL_UP = ["a joyful, happy scene", "a warm, bright, cheerful scene", "people smiling and celebrating"]
+FEEL_DOWN = ["a grim, sad scene", "a frightening, threatening scene", "a dark scene of violence and fear"]
 OPENING_MAX = 30
 SAME = 0.3                          # see above. On 25 of the author's films (20 s apart): 5.7% of thumbnails over 10 minutes
                                     # apart reach it, and 39% of neighbours do
@@ -108,6 +114,7 @@ class FakeModel:
     def __init__(self, name):
         self.name, self.scale, self.bias = name, 10.0, -5.0
         self.credits_at = self.opening_at = 0.99        # a grey or black picture is "credits" to it, a coloured one isn't
+        self.feel_up, self.feel_down = ["something red"], ["something blue"]
 
     def images(self, pics):
         v = np.array([np.asarray(p.resize((8, 8)), dtype=np.float32).reshape(-1, 3).mean(0) + 1.0 for p in pics])
@@ -249,6 +256,20 @@ def credits(req):
     return {"ok": True, "start": start, "opening": opening if start is None or opening < start else 0, "n": n}
 
 
+def arcs(req):
+    a = load(req["path"])
+    m = model()
+    seen = np.linalg.norm(a, axis=1) >= 0.5
+    up = np.mean([a @ m.text(t) for t in getattr(m, "feel_up", FEEL_UP)], axis=0)
+    down = np.mean([a @ m.text(t) for t in getattr(m, "feel_down", FEEL_DOWN)], axis=0)
+    c = a - centre(a)
+    c = c / np.maximum(np.linalg.norm(c, axis=1, keepdims=True), 1e-9)
+    step = 1.0 - (c[:-1] * c[1:]).sum(1)
+    feeling = [round(float(v), 4) if ok else None for v, ok in zip(up - down, seen)]
+    pace = [None] + [round(float(v), 4) if seen[i] and seen[i + 1] else None for i, v in enumerate(step)]
+    return {"ok": True, "feeling": feeling, "pace": pace, "n": int(len(a))}
+
+
 def ranked(q, files, per_film, n, skip=None):
     """[[key, index, cosine, first]] best first: each film's best few, none within SUPPRESS of a better one of the same
     film. first: where the hit's scene began (see the top of this file)."""
@@ -327,7 +348,7 @@ def bench(req):
 
 def main():
     ops = {"hello": lambda r: {"ok": True, "model": model().name, "dim": int(model().text("hello").shape[0])},
-           "embed": embed, "half": half, "credits": credits, "search": search, "like": like, "bench": bench}
+           "embed": embed, "half": half, "credits": credits, "arcs": arcs, "search": search, "like": like, "bench": bench}
     while True:
         ready, _, _ = select.select([sys.stdin], [], [], IDLE_S)
         if not ready:

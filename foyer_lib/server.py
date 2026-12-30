@@ -209,6 +209,12 @@ def make_handler(cat):
                     return self.send_json(cat.finder.status())
                 if p == "/api/shapes/average":
                     return self.send_json(cat.shapes.average())
+                if p == "/api/shapes":
+                    return self.send_json(cat.shapes.by_shape())
+                m = re.fullmatch(r"/api/shapes/film/([0-9a-f]{12})", p)
+                if m:
+                    d = cat.shapes.for_title(m.group(1))
+                    return self.send_json(d) if d else self.send_json({"error": "no arcs for this title"}, 404)
                 if p == "/api/shapes/subtitles":
                     return self.send_json(cat.shapes.count())
                 if p == "/api/follow":

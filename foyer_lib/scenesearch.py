@@ -195,6 +195,41 @@ class SceneSearch:
                      credits="picture" if by_picture else "dark")
         return True
 
+    def arcs_path(self, key):
+        return os.path.join(self.dir, "arcs", safe(key) + ".json")
+
+    def arcs(self, key):
+        """A film's picture arcs as the helper gave them ({"feeling", "pace", "n", "made"}), or None when it hasn't yet."""
+        e = self.index["films"].get(key)
+        try:
+            with open(self.arcs_path(key)) as f:
+                j = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return j if e and j.get("made") == e.get("made") and j.get("model") == e.get("model") and j.get("n") == e.get("n") else None
+
+    def rearc(self):
+        """The picture arcs (how each thumbnail feels, how much it differs from the one before) for films that have
+        vectors but no arcs from them yet. Made here, in the background round, never when a page asks."""
+        n = 0
+        for key, e in list(self.index["films"].items()):
+            if e.get("model") != self.model or not os.path.exists(self.vec_path(key)) or self.arcs(key):
+                continue
+            if self._busy():
+                break
+            try:
+                got = self.ask({"op": "arcs", "path": self.vec_path(key)}, timeout=120)
+            except SearchError:
+                break                                   # an older helper: asked again next round
+            os.makedirs(os.path.dirname(self.arcs_path(key)), exist_ok=True)
+            tmp = self.arcs_path(key) + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump({"feeling": got["feeling"], "pace": got["pace"], "n": e.get("n"), "made": e.get("made"), "model": e.get("model")},
+                          f, separators=(",", ":"))
+            os.replace(tmp, self.arcs_path(key))
+            n += 1
+        return n
+
     def recredit(self):
         """Films whose vectors were made before credits were found by the picture: asked now, without making them again."""
         n = 0
@@ -228,8 +263,9 @@ class SceneSearch:
                 self.state["busy"] = None
         try:
             self.recredit()
+            self.rearc()
         except (OSError, ValueError, KeyError) as e:
-            self.state["error"] = f"credits: {e}"
+            self.state["error"] = f"credits and arcs: {e}"
         self.state["last"] = int(time.time())
         return done
 
