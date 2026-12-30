@@ -351,6 +351,9 @@ class Subs:
         """One pass over the films with thumbnails: what can be had now is had. Number of files kept."""
         n = 0
         films = sorted(self.cat.shapes.films(), key=lambda tr: (tr[0].get("title") or ""))
+        prober = getattr(self.cat, "prober", None)
+        if prober:                                      # films read before subtitle formats were kept: read again, at the back
+            prober.want([r for _, r in films], subs=True)
         with self.lock:
             # the cheap ones first: files beside the films, then OpenSubtitles, then the long copies out of the files
             order = {"beside": 0, "opensubtitles": 1, "inside": 2}

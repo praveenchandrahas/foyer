@@ -102,7 +102,9 @@ class Collect(unittest.TestCase):
         self.now = {"playing": False}
         sh = types.SimpleNamespace(subtitles=lambda t, r: self.plans[t["id"]],
                                    films=lambda: [(t, t["releases"][0]) for t in self.titles.values()])
-        self.cat = types.SimpleNamespace(shapes=sh, player=types.SimpleNamespace(now=self.now), renderer=None,
+        self.asked = []
+        prober = types.SimpleNamespace(want=lambda rels, front=False, subs=False: self.asked.extend(rels) if subs and not front else None)
+        self.cat = types.SimpleNamespace(prober=prober, shapes=sh, player=types.SimpleNamespace(now=self.now), renderer=None,
                                          score_key=lambda t: {"a": "tmdb-movie-11", "b": "tmdb-movie-22", "c": "tmdb-movie-33"}[t["id"]])
         self.cfg = {"data_dir": d, "ffmpeg": exe, "subs_hours": "always"}
 
@@ -199,6 +201,7 @@ class Collect(unittest.TestCase):
         self.now["playing"] = False
         self.assertEqual(s.run(), 2)
         self.assertEqual(s.status()["have"], {"beside": 1, "inside": 1})
+        self.assertEqual(sorted(r["id"] for r in self.asked), ["ra", "ra", "rb", "rb", "rc", "rc"])   # their tracks asked for, each round
 
 
 if __name__ == "__main__":
