@@ -1,6 +1,8 @@
 """Story shapes, first step: counting what each film has to read (a subtitle file beside it, a text track inside)."""
 import gzip
 import json
+import math
+import random
 import os
 import sys
 import tempfile
@@ -179,6 +181,61 @@ class Average(unittest.TestCase):
         self.assertEqual(a["arcs"]["loud"], {"films": 1})        # one film's loudness is not an average
         del self.lanes["f5"], self.lanes["f4"]
         self.assertEqual(self.sh.average()["arcs"]["bright"], {"films": 4})
+
+
+class Named(unittest.TestCase):
+    def test_warping_forgives_a_shift_in_time_but_not_another_shape(self):
+        hole = shapes.SHAPES["hole"][2]
+        late = hole[-6:] + hole[:-6]                                     # the same fall and rise, six points later
+        self.assertLess(shapes.dtw(hole, late), 0.5 * math.sqrt(sum((a - b) ** 2 for a, b in zip(hole, late)) / 100))
+        self.assertEqual(shapes.dtw(hole, hole), 0)
+        self.assertGreater(shapes.dtw(hole, shapes.SHAPES["icarus"][2]), 1)
+
+    def test_each_shape_is_named_through_noise_and_a_flat_film_has_none(self):
+        rnd = random.Random(4)
+        for k, (name, _, t) in shapes.SHAPES.items():
+            got = shapes.name_shape([v * 0.02 + 0.3 + rnd.gauss(0, 0.01) for v in t])
+            self.assertEqual((got["id"], got["name"], got["clear"]), (k, name, True))
+        between = [a + b for a, b in zip(shapes.SHAPES["rags"][2], shapes.SHAPES["hole"][2])]     # as much a rise as a hole
+        got = shapes.name_shape(between)
+        self.assertEqual((got["id"], got["name"], got["clear"]), (None, "No clear shape", False))
+        self.assertEqual({got["near"][0][0], got["near"][1][0]}, {"rags", "hole"})
+
+
+class Story(Average):
+    def setUp(self):
+        super().setUp()
+        order = ["rags", "tragedy", "hole", "hole", "icarus", "hole"]
+        self.feel = {}
+        for i, k in enumerate(order):                                    # each film's thumbnails feel like one of the shapes
+            t = shapes.SHAPES[k][2]
+            self.feel[f"f{i}"] = {"feeling": [t[min(99, j // 2)] * 0.05 + (0.004 * i if j % 2 else 0) for j in range(200)] + [0] * 40,
+                                  "pace": [None] + [0.9 if 100 <= j < 150 else 0.2 for j in range(1, 240)], "n": 240}
+        self.cat.finder.arcs = lambda key: self.feel.get(key)
+
+    def test_a_films_feeling_pace_tension_and_shape(self):
+        a = self.sh.arcs(self.titles["f0"])
+        self.assertEqual((len(a["feeling"]), len(a["pace"]), len(a["tension"])), (100, 100, 100))
+        self.assertEqual((a["shape"]["id"], a["tension_of"]), ("rags", ["loud", "dark", "pace"]))
+        self.assertGreater(a["tension"][90], a["tension"][10])            # loud at the end
+        b = self.sh.arcs(self.titles["f1"])
+        self.assertEqual(b["tension_of"], ["dark", "pace"])                # no sound lane: said, not guessed
+        self.assertGreater(b["tension"][60], b["tension"][10])            # dark and fast in the middle
+        del self.feel["f2"]                                               # scene search hasn't read this one
+        c = self.sh.arcs(self.titles["f2"])
+        self.assertEqual((c["feeling"], c["shape"], c["tension_of"]), (None, None, ["dark"]))
+
+    def test_the_library_by_shape_and_the_films_shaped_alike(self):
+        del self.feel["f5"]
+        d = self.sh.by_shape()
+        got = {g["id"]: [f["tid"] for f in g["films"]] for g in d["shapes"]}
+        self.assertEqual((got["rags"], got["tragedy"], got["icarus"], sorted(got["hole"]), got[None]), (["f0"], ["f1"], ["f4"], ["f2", "f3"], []))
+        self.assertEqual((d["waiting"], [g["id"] for g in d["shapes"]][-1]), (1, None))
+        f = self.sh.for_title("f2")
+        self.assertEqual((f["like"][0]["tid"], f["like"][0]["shape"], len(f["like"])), ("f3", "Man in a hole", 4))
+        self.assertEqual(self.sh.for_title("f5")["like"], [])
+        self.assertIsNone(self.sh.for_title("nope"))
+
 
 
 if __name__ == "__main__":
