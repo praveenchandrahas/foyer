@@ -1808,7 +1808,7 @@ async function vAsk() {
 // Ready-made searches: scenes that show what the room and the projector can do, and a few that are simply fun to find.
 const FIND_TRY = ["a rocket launch at night", "an explosion", "a car chase in the rain", "a spaceship in space", "fireworks over a city",
   "a storm at sea", "lightning in a dark sky", "a desert at sunrise", "a city at night from above", "underwater, fish all around",
-  "a snowy forest", "a battle with many soldiers", "a room lit by candles", "a crowd at a concert"];
+  "a snowy forest", "a battle with many soldiers", "a room lit by candles", "a crowd in a stadium"];
 function findBox() {
   if (!S.labels.scenesearch) return `<p class="lanes-note find-off">Find a scene by description ("a rocket launch at night") once scene search is installed: <code>bash tools/scenesearch/install.sh</code>, then <code>foyer restart</code>.</p>`;
   return `<form class="find" id="find" role="search"><input id="find-q" type="search" placeholder="Find a scene: a rocket launch at night, rain on a window, a desert at sunrise…" autocomplete="off" aria-label="Describe a scene">
