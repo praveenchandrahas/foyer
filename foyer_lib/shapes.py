@@ -1,12 +1,72 @@
-"""Story shapes (docs/HANDOVER.md, section 8). So far only their first step: what each film has to read. The dialogue
+"""Story shapes (docs/HANDOVER.md, section 8). Two things so far.
+
+The arcs every film has: its look (brightness, colourfulness, from the picture lane) and, where it has a sound lane
+(recorded or rendered), its loudness, each as POINTS values from the first frame to the start of the end credits, kept
+in shapes/<film>.json in the data folder. And the library's average film: every film's arc made relative to its own
+average (z-scores), then averaged over the library, against the four acts of Cutting's "Narrative theory and the dynamics
+of popular movies" (2016, doi:10.3758/s13423-016-1051-4): equal quarters, setup, complication, development and climax.
+
+And their first step towards the story: what each film has to read. The dialogue
 comes from the author's own copies first, a subtitle file beside the film, then a text track inside it, so this counts,
 for the films that have thumbnails (the ones every arc can be drawn for): how many have a subtitle file beside them, how
 many a text track inside, and how many neither. Picture subtitles (PGS, VobSub) can't be read as text and count as
 neither."""
+import json
+import math
 import os
 import re
 
+from . import render, score
+
 KINDS = ("film", "concert")
+POINTS = 100
+ACTS = ("Setup", "Complication", "Development", "Climax")
+QUIET_DB = -70.0                    # a second quieter than this counts as this: silence mustn't swamp the average
+MIN_FILMS = 5                       # an average of fewer films than this isn't drawn
+
+
+def resample(vals, n=POINTS):
+    """vals (numbers or None, evenly spaced) as n values: the mean of each of n equal stretches. A stretch nothing was
+    measured in takes the value between its neighbours; [] when nothing was measured at all."""
+    m = len(vals)
+    if not m or all(v is None for v in vals):
+        return []
+    out = []
+    for i in range(n):
+        a, b = i * m / n, (i + 1) * m / n
+        got = [vals[j] for j in range(int(a), min(m, max(int(a) + 1, math.ceil(b)))) if vals[j] is not None]
+        out.append(sum(got) / len(got) if got else None)
+    known = [i for i, v in enumerate(out) if v is not None]
+    for i, v in enumerate(out):
+        if v is None:
+            lo = max((k for k in known if k < i), default=None)
+            hi = min((k for k in known if k > i), default=None)
+            if lo is None or hi is None:
+                out[i] = out[hi if lo is None else lo]
+            else:
+                out[i] = out[lo] + (out[hi] - out[lo]) * (i - lo) / (hi - lo)
+    return out
+
+
+def zscores(vals):
+    """Each value as how far it is from the film's own average, in the film's own standard deviations."""
+    if not vals:
+        return []
+    mean = sum(vals) / len(vals)
+    sd = math.sqrt(sum((v - mean) ** 2 for v in vals) / len(vals))
+    return [0.0 if sd < 1e-9 else (v - mean) / sd for v in vals]
+
+
+def loudness(s, end):
+    """A score's (or rendered levels') loudness per second up to `end` seconds: dB of the power summed over the
+    speakers, None for a second nothing was measured in."""
+    out = [None] * int(end)
+    for k, row in (s.get("rows") or {}).items():
+        sec, vals = int(k), row.get("r")
+        if 0 <= sec < len(out) and vals:
+            p = sum(10 ** (v / 10) for v in vals if v is not None)
+            out[sec] = max(QUIET_DB, 10 * math.log10(p)) if p > 0 else QUIET_DB
+    return out
 BESIDE = (".srt", ".ass", ".ssa", ".vtt")
 ENGLISH = ("en", "eng", "english")
 CROWDED = 40                        # a folder with more files than this is shared by many films: go by the name
@@ -51,6 +111,93 @@ def usable(sub):
 class Shapes:
     def __init__(self, cfg, cat):
         self.cfg, self.cat = cfg, cat
+        self.dir = os.path.join(cfg.get("data_dir") or "", "shapes")
+        self._mem = {}                              # key -> (what it was made from, arcs)
+
+    # ------------------------------------------------------------ one film's arcs
+    def path(self, key):
+        return os.path.join(self.dir, score.safe(key) + ".json")
+
+    def arcs(self, t):
+        """{"points", "upto", "secs", "bright", "colour", "loud", "sound"} for a film with a picture lane, or None.
+        loud is None without a sound lane; sound says where it came from ("recorded" or "rendered"). Worked out again
+        only when the picture lane, the credits or the sound it was made from have changed."""
+        cat, key = self.cat, self.cat.score_key(t)
+        pic = cat.lane.get(key)
+        if not pic or not pic.get("rows"):
+            return None
+        rows, iv = pic["rows"], float(pic.get("interval") or 20)
+        upto = cat.credits_index(key, pic)
+        smt = []
+        for sp in (score.path(cat.cfg["data_dir"], key), render.path(cat.cfg["data_dir"], key)):
+            try:
+                smt.append(os.path.getmtime(sp))
+            except OSError:
+                smt.append(None)
+        sig = [pic.get("made"), len(rows), upto, smt]
+        hit = self._mem.get(key)
+        if hit and hit[0] == sig:
+            return hit[1]
+        try:
+            with open(self.path(key)) as f:
+                j = json.load(f)
+            if j.get("from") == sig and j.get("points") == POINTS:
+                self._mem[key] = (sig, j)
+                return j
+        except (OSError, ValueError):
+            pass
+        body = rows[:upto]
+        out = {"v": 1, "from": sig, "points": POINTS, "upto": upto, "secs": round(upto * iv),
+               "bright": [round(v, 1) for v in resample([r[3] if r else None for r in body])],
+               "colour": [round(v, 1) for v in resample([r[4] if r else None for r in body])], "loud": None, "sound": None}
+        if not out["bright"]:
+            return None
+        if any(smt):
+            s, source = render.levels_for(cat.cfg["data_dir"], key)
+            loud = loudness(s, upto * iv) if s else []
+            if loud and sum(1 for v in loud if v is not None) >= 0.5 * len(loud):      # a film half heard has no arc
+                out["loud"], out["sound"] = [round(v, 1) for v in resample(loud)], source
+        try:
+            os.makedirs(self.dir, exist_ok=True)
+            with open(self.path(key) + ".tmp", "w") as f:
+                json.dump(out, f, separators=(",", ":"))
+            os.replace(self.path(key) + ".tmp", self.path(key))
+        except OSError:
+            pass                                    # it is worked out again next time
+        self._mem[key] = (sig, out)
+        return out
+
+    # ------------------------------------------------------------ the library's average film
+    def average(self):
+        """The average film: per arc, the mean and the spread (standard deviation) of the films' z-scores at each of
+        POINTS points, the mean of each of the four acts, and how many films it is made of."""
+        per = {"bright": [], "colour": [], "loud": []}
+        for t, _ in self.films():
+            a = self.arcs(t)
+            if not a:
+                continue
+            for k in per:
+                if a.get(k):
+                    per[k].append(zscores(a[k]))
+        out = {"points": POINTS, "acts": list(ACTS), "films": len(per["bright"]), "arcs": {}}
+        q = POINTS // 4
+        for k, zs in per.items():
+            n = len(zs)
+            if n < MIN_FILMS:
+                out["arcs"][k] = {"films": n}
+                continue
+            mean = [sum(z[i] for z in zs) / n for i in range(POINTS)]
+            sd = [math.sqrt(sum((z[i] - mean[i]) ** 2 for z in zs) / n) for i in range(POINTS)]
+            acts = [sum(mean[i * q:(i + 1) * q]) / q for i in range(4)]
+            middle, last = (acts[1] + acts[2]) / 2, acts[3]
+            # how many films, each on its own, do what the average does: lower in the middle half than in the first
+            # quarter, and higher in the last quarter than in the middle half
+            dips = sum(1 for z in zs if sum(z[q:3 * q]) / (2 * q) < sum(z[:q]) / q)
+            rises = sum(1 for z in zs if sum(z[3 * q:]) / q > sum(z[q:3 * q]) / (2 * q))
+            out["arcs"][k] = {"films": n, "mean": [round(v, 3) for v in mean], "sd": [round(v, 3) for v in sd],
+                              "acts": [round(v, 3) for v in acts], "middle": round(middle, 3), "last": round(last, 3),
+                              "dips": dips, "rises": rises}
+        return out
 
     def films(self):
         """[(title, the copy its thumbnails are of)] for every film with a picture lane."""

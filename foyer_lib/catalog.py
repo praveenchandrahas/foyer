@@ -632,6 +632,17 @@ class Catalog:
                     r["_ep"], r["_s"] = en, sn
                     yield r
 
+    def credits_index(self, key, pic):
+        """The index of a picture lane's first end-credits thumbnail: where scene search found the credits by the
+        picture (white text on a dark ground) when it has looked at these same thumbnails, else the lane's darkness
+        rule, which is early on dark films and blind to credits that aren't dark."""
+        rows = pic.get("rows") or []
+        e = self.finder.index["films"].get(key) if getattr(self, "finder", None) else None
+        if e and e.get("credits") == "picture" and e.get("made") == pic.get("made") and e.get("n") == len(rows) \
+                and isinstance(e.get("upto"), int) and 0 < e["upto"] <= len(rows):
+            return e["upto"]
+        return ask.credits_at(rows, float(pic.get("interval") or 20))
+
     def lookup_path(self, path):
         return self.by_path.get(path) or self.online.by_path(path)
 

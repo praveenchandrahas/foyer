@@ -27,10 +27,6 @@ shows "stopped: a film started"), and the film must not stall. Tested only with 
 
 From the plan ("Scene search by description: plan", in the author's claude.ai docs):
 
-- **Credits for Ask's picture questions:** Find a scene now finds the end credits by the picture (`SceneSearch._credits`),
-  which was right where the darkness rule (`ask.credits_at`) was 15–26 minutes early on dark films. Ask's picture
-  questions and the story arcs still use the darkness rule; give them the picture's answer where a film has one
-  (`index["films"][key]["upto"]` with `"credits": "picture"`).
 - Later, not now: thumbnails for the rest of the library (the author said: first the 102 films that have them).
 
 ## 5. Seen on the rig: features never tried on the real theatre
@@ -88,12 +84,12 @@ uncounted. So the dialogue for about 40 to 50 films has to come from OpenSubtitl
 account: three days), or from reading the PGS pictures (OCR), which hasn't been tried. The author hasn't been asked yet
 which they'd rather.
 
-### Part 1: your library's average film
-Look (brightness, colourfulness) from the picture lanes, and Tension where a sound lane exists (rendered or recorded
-loudness), for every film, each made relative to its own average (z-scores), then averaged across the library with a
-spread. Drawn on Insights over Cutting's four acts (quarters: setup, complication, development, climax). Put the result
-in the README as numbers: does brightness dip through the middle half and rise in the last quarter, as Cutting found
-in about 180 films (Cognitive Research 2016, doi:10.1186/s41235-016-0029-0)?
+### Part 1: your library's average film (done 30 Dec)
+`foyer_lib/shapes.py` (`Shapes.arcs`, `.average`), `GET /api/shapes/average`, the card on Insights. Each film's arcs
+are kept in `shapes/<key>.json` and remade when its thumbnails, its credits or its sound lane change. The credits come
+from scene search's reading of the picture where it has one (`Catalog.credits_index`; Ask and the Booth use it too),
+else from the darkness rule. The numbers are in the README's Status: brightness dips through the middle and rises at
+the end, weakly. The card hasn't been seen in a browser.
 
 ### Part 2: picture-and-sound shapes
 - **The audio pass.** The renderer (`foyer_lib/render.py`) doesn't read whole films: for an indexed MKV it samples a
@@ -284,11 +280,9 @@ Then, one PR each (merged when CI is green):
 
 Not wanted: using cues to find intros or the start of the end credits.
 
-## 13. Roomtone: theater-ctld's speaker layout is wrong
+## 13. Roomtone: theater-ctld's speaker layout (fixed in code 30 Dec; not yet on the rig)
 
-SDHT's `docs/status.md` (item 14) records that theater-ctld's layout puts the ceiling pair at ±135°, while
-Omniphony's measured layout (which the author decided on 2026-12-29 is the right one) doesn't. Foyer already draws the
-room from Omniphony's file. Fix theater-ctld's layout in Roomtone to match Omniphony's (the author's 5.1.2 preset in
-`autocal/layout.py` and the installed layout file), with a test, then close item 14 in SDHT's status page. This is in
-Roomtone, which the session that wrote this could only read. Ask the author before changing the installed file, since
-autocal reads it at the start of every run.
+The author's 5.1.2 preset in `layout.py` (Roomtone and linux-theater-dsp, kept identical) now has the ceiling pair
+where Omniphony measured it (−37° and +34°, not ±135°), with a test; SDHT's `docs/status.md` item 14 says so. The
+installed theater-ctld still serves the old positions until Roomtone is installed again on the rig: **ask the author
+before that**, since autocal reads the layout at the start of every run.

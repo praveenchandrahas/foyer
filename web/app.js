@@ -1381,10 +1381,36 @@ async function vInsights() {
   view.innerHTML = `<div class="page insights"><div class="page-head"><h1>Insights</h1><span class="sub">Your library and your watching, drawn</span></div>
     <div class="vtiles">${glanceTiles(lib, w)}</div>
     <h2 class="group-title">Watching</h2><div class="vgrid">${watching}</div>
+    <div id="avg-film"></div>
     <h2 class="group-title">The library</h2><div class="vgrid">${library}</div>
     <h2 class="group-title">The disk</h2><div class="vgrid">${disk}</div></div>`;
   S.growth = points; drawGrowth();
+  api("/api/shapes/average").then((a) => { const box = $("#avg-film"); if (box && a.films) box.innerHTML = `<h2 class="group-title">The shape of your films</h2><div class="vgrid">${averageFilm(a)}</div>`; }).catch(() => {});
 }
+// ---- the library's average film: each film's arc against its own average, averaged over the library, on Cutting's four acts
+const ARCS = [["bright", "Brightness", "var(--gold)"], ["colour", "Colourfulness", "var(--blue)"], ["loud", "Loudness", "var(--green)"]];
+function averageFilm(a) {
+  const have = ARCS.filter(([k]) => a.arcs[k]?.mean);
+  if (!have.length) return vizCard("Your library's average film", "", `<p class="viz-none">This needs at least five films with a picture lane; ${a.films} have one so far.</p>`, { wide: true });
+  const W = 960, H = 300, L = 44, R = 12, T = 26, B = 34, n = a.points;
+  const lim = Math.max(0.5, ...have.flatMap(([k]) => a.arcs[k].mean.map(Math.abs))) * 1.15;
+  const x = (i) => L + (i + 0.5) / n * (W - L - R), y = (v) => T + (1 - (v + lim) / (2 * lim)) * (H - T - B);
+  const acts = a.acts.map((name, i) => `<rect x="${L + i / 4 * (W - L - R)}" y="${T}" width="${(W - L - R) / 4}" height="${H - T - B}" fill="${i % 2 ? "rgba(255,255,255,.035)" : "none"}"/>
+    <text x="${L + (i + 0.5) / 4 * (W - L - R)}" y="${T - 9}" text-anchor="middle" class="avg-act">${esc(name)}</text>`).join("");
+  const ticks = [-lim / 1.15, 0, lim / 1.15].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="${v ? "avg-grid" : "avg-zero"}"/>
+    <text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" class="avg-tick">${v > 0 ? "+" : ""}${v.toFixed(1)}</text>`).join("");
+  const lines = have.map(([k, name, col]) => `<path d="${a.arcs[k].mean.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("")}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linejoin="round"><title>${name}</title></path>`).join("");
+  const xl = [0, 25, 50, 75, 100].map((p) => `<text x="${L + p / 100 * (W - L - R)}" y="${H - 12}" text-anchor="middle" class="avg-tick">${p}%</text>`).join("");
+  const key = `<div class="avg-key">${have.map(([k, name, col]) => `<span><i style="background:${col}"></i>${name} · ${a.arcs[k].films} films</span>`).join("")}</div>`;
+  const b = a.arcs.bright;
+  const say = b?.mean ? `<p class="avg-say">Brightness: the middle half sits ${fmtZ(b.middle)} and the last quarter ${fmtZ(b.last)} against each film's own average.
+    ${b.dips} of ${b.films} films are darker through the middle half than in their first quarter; ${b.rises} of ${b.films} are brighter in the last quarter than in the middle half.</p>` : "";
+  const table = vizTable(["Arc", "Films", ...a.acts], have.map(([k, name]) => [name, String(a.arcs[k].films), ...a.arcs[k].acts.map(fmtZ)]));
+  return vizCard("Your library's average film", "each film against its own average, then all of them together, from the first frame to the end credits",
+    `${key}<svg class="avg" viewBox="0 0 ${W} ${H}" role="img" aria-label="The average film's brightness, colourfulness and loudness over its running time, in four acts">${acts}${ticks}${lines}${xl}</svg>${say}
+     <p class="viz-none">A line above zero means films are, at that point, brighter (or more colourful, or louder) than they are on average; the scale is each film's own standard deviations. The four acts are equal quarters, as in Cutting's study of about 180 films (2016), which found brightness dipping through the middle and rising towards the end. Loudness is only of films with a recorded or rendered sound lane.</p>${table}`, { wide: true });
+}
+const fmtZ = (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}`;
 
 // ---------------------------------------------------------------- sound: what the rig is doing, and its switches
 // Everything here comes from theater-ctld through Foyer's server, and every switch is that daemon's own action: when it
