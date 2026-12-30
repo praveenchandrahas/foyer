@@ -90,10 +90,10 @@ Each has a line in the README's Status section saying what was and wasn't checke
 - **The ticket wall** on the real play log.
 - **A recorded score:** no film has been recorded through CamillaDSP yet (the USB interface was unplugged last time).
 
-## 6. Small known issue
+## 6. Small known issue (done, 30 Dec)
 
-When Foyer starts while mpv is already playing a film, the now-playing bar doesn't name it: the player looks a file up
-once, at first sight. Fix in `foyer_lib/player.py`, with a test.
+A film already playing when Foyer started wasn't named in the now-playing bar. Fixed: a file the catalogue can't name
+yet is asked about again every few seconds (`Player._named` in `foyer_lib/player.py`).
 
 ## 7. castspot: give the face method its own repository
 
