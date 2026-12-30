@@ -69,9 +69,10 @@ From the plan ("Scene search by description: plan", in the author's claude.ai do
 
 - **Themed reels:** a search's moments into the reel in one click (`＋ Reel` exists per moment; add "these as a reel",
   like Ask's questions have), and saved searches as Showcase rows.
-- **Credits by picture:** the end credits are found from the picture lane's darkness today (`ask.credits_at`); white-on-
-  black text is easy for the model to recognise ("end credits text on black"), which could catch credits that aren't
-  dark, and opening titles.
+- **Credits for Ask's picture questions:** Find a scene now finds the end credits by the picture (`SceneSearch._credits`),
+  which was right where the darkness rule (`ask.credits_at`) was 15–26 minutes early on dark films. Ask's picture
+  questions and the story arcs still use the darkness rule; give them the picture's answer where a film has one
+  (`index["films"][key]["upto"]` with `"credits": "picture"`).
 - Later, not now: thumbnails for the rest of the library (the author said: first the 102 films that have them).
 
 ## 5. Seen on the rig: features never tried on the real theatre
