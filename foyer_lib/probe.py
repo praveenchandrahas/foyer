@@ -9,6 +9,7 @@ import time
 
 RETRY_FAILED_S = 24 * 3600
 LOSSLESS = {"truehd", "mlp", "flac", "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_bluray", "alac"}
+TEXT_SUBS = {"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}      # subtitles that are text; the rest are pictures
 
 
 FFPROBE = ""        # set from the ffprobe setting
@@ -57,8 +58,10 @@ def parse(j):
             })
         elif t == "subtitle":
             s_no += 1
+            codec = st.get("codec_name") or ""
             out["subs"].append({"sid": s_no, "lang": tags.get("language", "und"), "title": tags.get("title", ""),
-                                "forced": bool(disp.get("forced"))})
+                                "forced": bool(disp.get("forced")), "codec": codec, "text": codec in TEXT_SUBS,
+                                "sdh": bool(disp.get("hearing_impaired")) or "sdh" in tags.get("title", "").lower()})
     return out
 
 
@@ -111,15 +114,19 @@ class Prober:
             return r
         return None
 
-    def fresh(self, rel):
+    def fresh(self, rel, subs=False):
         r = self.get(rel)
         if r is None:
             return False
+        if subs and r.get("ok") and any("codec" not in s for s in r.get("subs") or []):
+            return False                            # read before subtitle codecs were kept: once more, for who needs them
         return r.get("ok") or time.time() - r.get("at", 0) < RETRY_FAILED_S
 
-    def want(self, rels, front=False):
+    def want(self, rels, front=False, subs=False):
+        """Queue the copies whose tracks aren't known. subs: also those read before subtitle codecs were kept (only the
+        films whose subtitles are wanted are read again, not the whole library)."""
         with self.lock:
-            add = [r for r in rels if r["path"] not in self.queued and not self.fresh(r)]
+            add = [r for r in rels if r["path"] not in self.queued and not self.fresh(r, subs)]
             for r in add:
                 self.queued.add(r["path"])
             self.queue = add + self.queue if front else self.queue + add

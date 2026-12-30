@@ -8,6 +8,7 @@
   foyer serve      run the server in this terminal
   foyer scan       scan the library once and print what was found
   foyer scenes     queue new titles for automatic scene discovery
+  foyer shapes subtitles         story shapes: how many films have subtitles to read, beside them or inside
   foyer scenesearch [now|bench]  find a scene: how far it has got, start its round now, or time the model
 """
 import json
@@ -149,6 +150,23 @@ def main(argv):
         st = res.get("status") or {}
         mode = "scene book + Gemini Vision" if st.get("gemini") else "scene book only (set gemini_key in foyer.ini for Vision)"
         print(f"Queued {res.get('queued', 0)} title(s) for auto-scenes [{mode}]")
+    elif cmd == "shapes":
+        if not up(cfg):
+            print("Foyer is not running. Start it with: foyer start", file=sys.stderr)
+            return 1
+        if (argv[2] if len(argv) > 2 else "") != "subtitles":
+            print("foyer shapes subtitles", file=sys.stderr)
+            return 1
+        with urllib.request.urlopen(url(cfg) + "api/shapes/subtitles", timeout=60) as r:
+            c = json.load(r)
+        print(f"Of the {c['films']} films with thumbnails: {c['beside']} have a subtitle file beside them, {c['inside']} a text "
+              f"subtitle track inside, {c['neither']} neither ({c['pictures_only']} of those have picture subtitles only).")
+        print(f"English in {c['english']}, marked SDH in {c['sdh']}. Tracks by format: "
+              + (", ".join(f"{k} {v}" for k, v in sorted(c["codecs"].items(), key=lambda kv: -kv[1])) or "none read yet"))
+        if c["unread"]:
+            print(f"{c['unread']} films' tracks are being read again for their subtitle formats; ask again in a minute.")
+        if c["without"]:
+            print("Without text subtitles: " + "; ".join(c["without"]))
     elif cmd == "scenesearch":
         if not up(cfg):
             print("Foyer is not running. Start it with: foyer start", file=sys.stderr)

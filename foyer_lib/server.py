@@ -205,6 +205,8 @@ def make_handler(cat):
                     except scenesearch.SearchError as e:
                         return self.send_json({"error": str(e)}, 503)
                     return self.send_json(cat.finder.status())
+                if p == "/api/shapes/subtitles":
+                    return self.send_json(cat.shapes.count())
                 if p == "/api/follow":
                     if q.get("pid"):
                         return self.send_json(dict(cat.follow.result(int(q["pid"])), installed=cat.faces.installed()))

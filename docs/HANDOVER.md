@@ -122,11 +122,13 @@ Every arc is 100 points from the first frame to the start of the end credits (`a
 stored as one small JSON file per film under `shapes/` in the data folder. Nothing runs while a film plays, and
 anything that reads a film over the network stops when one starts (as `copy_off` in `foyer_lib/scenesearch.py` does).
 
-**First, count.** For the 102 films: `.srt` files beside the film (same name, any language suffix), text subtitle
-tracks inside (`ffprobe -v error -select_streams s -show_entries stream=codec_name:stream_tags=language,title -of json
-FILE`: `subrip`, `ass`, `mov_text` are text; `hdmv_pgs_subtitle`, `dvd_subtitle` are pictures), and films with
-neither. Tell the author the three numbers, and record the subtitle codec in Foyer's track reader
-(`foyer_lib/probe.py`, `subs[].codec`) so Foyer knows without asking again.
+**Counted (30 Dec):** `foyer shapes subtitles` (`foyer_lib/shapes.py`), and the track reader keeps each subtitle
+track's format (`subs[].codec`, `.text`, `.sdh`). Of the 102 films, read straight from the mount that day: **none** has
+a subtitle file beside it; **58** have a text track inside (52 of them in English, 37 marked SDH); **37** have
+subtitles only as pictures (PGS), which can't be read as text; **7** files didn't answer within two minutes and are
+uncounted. So the dialogue for about 40 to 50 films has to come from OpenSubtitles (20 downloads a day on a free
+account: three days), or from reading the PGS pictures (OCR), which hasn't been tried. The author hasn't been asked yet
+which they'd rather.
 
 ### Part 1: your library's average film
 Look (brightness, colourfulness) from the picture lanes, and Tension where a sound lane exists (rendered or recorded
