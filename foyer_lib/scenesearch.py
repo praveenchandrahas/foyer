@@ -30,6 +30,8 @@ AFTER_S = 30                        # ... to this long after
 BACK_S = 60                         # how far before a hit its scene's start is looked for
 PER_FILM = 2
 TOP = 40
+SAVED_MAX = 24                      # searches kept as Showcase rows
+ROW = 12                            # moments in one such row
 COPY_INCLUDE = ["--include", "/index.json", "--include", "/full/*.npy"]
 
 
@@ -57,6 +59,7 @@ class SceneSearch:
         self.remote = to + "/scenesearch" if to else ""
         self.bwlimit = cfg.get("scenesearch_bwlimit") or ""
         self.copy = {"at": None, "error": None, "sent": None, "restored": None}
+        self._rows = {}                             # a kept search's moments, until the vectors change
 
     def installed(self):
         return self.wanted and os.access(self.python, os.X_OK) and os.path.exists(self.helper)
@@ -387,6 +390,40 @@ class SceneSearch:
         i = max(0, min(int(f["n"]) - 1, int(float(at) // float(f["interval"]))))
         j = self.ask({"op": "like", "path": self.vec_path(key), "index": i, "files": self._files(), "per_film": PER_FILM, "n": top})
         return {"query": None, "of": {"tid": tid, "title": f.get("title"), "at": int(at)}, "moments": self._moments(j), "films": len(self._files())}
+
+    # ------------------------------------------------------------ searches kept as Showcase rows
+    def saved(self):
+        return [q for q in self.cat.store.s["settings"].get("saved_searches") or [] if isinstance(q, str)]
+
+    def keep(self, text, on=True):
+        """Keep a search as a row on Showcase (or let it go). The newest first; the same words twice are one search."""
+        text = " ".join((text or "").split())[:120]
+        if not text:
+            raise ValueError("say what to look for")
+        rest = [q for q in self.saved() if q.casefold() != text.casefold()]
+        if on and len(rest) >= SAVED_MAX:
+            raise ValueError(f"{SAVED_MAX} searches are kept already; let one go first")
+        self.cat.store.set_setting("saved_searches", ([text] if on else []) + rest)
+        return self.saved()
+
+    def rows(self):
+        """Each kept search with its moments now. A row is searched again only when the vectors have changed."""
+        films = self.index["films"]
+        sig = (self.model, len(films), max((f.get("at") or 0 for f in list(films.values())), default=0), len(self.cat.titles))
+        out = []
+        for q in self.saved():
+            hit = self._rows.get(q)
+            if not hit or hit[0] != sig:
+                try:
+                    r = self.search(q, top=ROW)
+                except SearchError as e:
+                    out.append({"q": q, "moments": [], "error": str(e)})
+                    continue
+                hit = self._rows[q] = (sig, {"q": q, "moments": r["moments"], "weak": bool(r.get("weak"))})
+            out.append(hit[1])
+        for q in [q for q in self._rows if q not in self.saved()]:
+            del self._rows[q]
+        return out
 
     def bench(self, n=200):
         """Time the model on the first film's thumbnails, for choosing between the models."""

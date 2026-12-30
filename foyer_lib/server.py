@@ -204,6 +204,8 @@ def make_handler(cat):
                             return self.send_json(cat.finder.like(q["like"], float(q.get("at") or 0)))
                     except scenesearch.SearchError as e:
                         return self.send_json({"error": str(e)}, 503)
+                    if q.get("saved"):
+                        return self.send_json({"saved": cat.finder.rows()})
                     return self.send_json(cat.finder.status())
                 if p == "/api/shapes/subtitles":
                     return self.send_json(cat.shapes.count())
@@ -443,6 +445,13 @@ def make_handler(cat):
                 if p == "/api/tour":
                     return self.send_json(cat.playback.tour(b.get("job")))
                 if p == "/api/scenesearch":
+                    if b.get("action") in ("keep", "forget"):      # a search kept as a Showcase row
+                        try:
+                            saved = cat.finder.keep(b.get("q"), b["action"] == "keep")
+                        except ValueError as e:
+                            return self.send_json({"error": str(e)}, 400)
+                        cat.assemble()
+                        return self.send_json({"ok": True, "saved": saved})
                     if not self.local():
                         return self.send_json({"error": "only from this computer"}, 403)
                     if b.get("action") == "now":           # start the background round now rather than at its next turn

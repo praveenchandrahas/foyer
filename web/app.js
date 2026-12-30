@@ -542,7 +542,7 @@ function vShowcase(r) {
   const music = S.items.filter((s) => s.k === "music" || s.k === "concert");
   const reference = S.items.filter((s) => (s.cur || []).includes("Reference Scenes"));
   const tabs = [["show", "Show off the system", show.length], ["scenes", "Movie scenes", clips.length], ["reference", "Reference picks", reference.length + S.scenes.length],
-                ["reel", "Your reel", S.reel.length], ["tests", "Test & calibrate", tests.length], ["music", "Music & concerts", music.length]];
+                ["reel", "Your reel", S.reel.length], ["themes", "Themes", savedSearches().length], ["tests", "Test & calibrate", tests.length], ["music", "Music & concerts", music.length]];
   const head = `<div class="page"><div class="page-head"><h1>Showcase</h1><span class="sub">Demo reels, reference scenes and test signals</span><span class="grow"></span><a class="btn small" href="#/tour">Guest tour ›</a></div>
     <div class="tabs">${tabs.map(([k, l, n]) => `<button data-q="tab" data-v="${k}" class="${tab === k ? "on" : ""}">${l}<span class="n">${n}</span></button>`).join("")}</div>`;
   const fmtChips = (base) => {
@@ -551,6 +551,16 @@ function vShowcase(r) {
     return [F, `<div class="filters">${F.map(([l, f]) => { const n = base.filter(f).length; return n ? `<button class="chip${r.q.f === l ? " on" : ""}" data-q="f" data-v="${esc(l)}">${esc(l)}<span class="n">${n}</span></button>` : ""; }).join("")}</div>`];
   };
   if (tab === "reel") { view.innerHTML = `${head}${reelHtml()}</div>`; return; }
+  if (tab === "themes") {
+    view.innerHTML = `${head}</div><div id="themes" style="margin-top:6px"><div class="empty small">Looking…</div></div>`;
+    themesHtml().then((h) => { const box = $("#themes"); if (!box) return; box.innerHTML = h;
+      box.addEventListener("click", async (e) => {
+        const rl = e.target.closest("[data-theme-reel]"), fg = e.target.closest("[data-theme-forget]");
+        if (rl) { const t = S.themes[+rl.dataset.themeReel]; await findAll(t.moments, t.q); }
+        if (fg) await findKeep(fg.dataset.themeForget, false);
+      }); }).catch((err) => { const box = $("#themes"); if (box) box.innerHTML = `<div class="empty">${esc(err.message)}</div>`; });
+    return;
+  }
   if (tab === "show") {
     const [F, chips] = fmtChips(show);
     let list = show; const f = F.find(([l]) => l === r.q.f); if (f) list = list.filter(f[1]);
@@ -1823,10 +1833,45 @@ function showFind(R, what) {
   const ms = R.moments || [];
   $("#find-sub").textContent = `${what} · searched ${R.films} film${R.films === 1 ? "" : "s"} with thumbnails${R.secs != null ? ` in ${R.secs < 1 ? Math.round(R.secs * 1000) + " ms" : R.secs.toFixed(1) + " s"}` : ""}`;
   out.innerHTML = !ms.length ? `<div class="empty small">${R.films ? "Nothing found." : "No film has been looked at yet: the thumbnails are turned into vectors in the background, while nothing plays."}</div>`
-    : `${R.weak ? `<p class="lanes-note">No scene matched well; these are the closest.</p>` : ""}<div class="ask-list">${ms.map(findItem).join("")}</div>`;
+    : `${R.weak ? `<p class="lanes-note">No scene matched well; these are the closest.</p>` : ""}${findBtns(R)}<div class="ask-list">${ms.map(findItem).join("")}</div>`;
+  S.found = R; S.foundWhat = what;        // kept, so the answers are still there after the page is drawn again (a moment added to the reel, a way back)
+}
+const FIND_REEL = 10;                       // "these as a reel" takes this many of a search's moments, the best first
+const savedSearches = () => S.settings.saved_searches || [];
+const isSaved = (q) => savedSearches().some((x) => x.toLowerCase() === q.toLowerCase());
+const findMoment = (x, name) => ({ id: x.tid, start: x.start, end: x.end, release: x.release, name: name || `${x.title}: ${fmtTime(x.at)}` });
+function findBtns(R) {
+  if (!R.query || R.weak) return "";        // a picture's look-alikes and a search that found nothing good aren't a theme
+  const n = Math.min(FIND_REEL, R.moments.length);
+  return `<div class="btns find-btns"><button class="btn small ghost" data-find-all title="Put the best ${n} of these moments at the end of your reel, 42 seconds each">＋ Make these a reel</button>
+    <button class="btn small ghost" data-find-keep="${esc(R.query)}" title="A row of these moments on Showcase, under Themes; it follows the library as films are added">${isSaved(R.query) ? "✓ Kept on Showcase (let go)" : "Keep as a Showcase row"}</button></div>`;
+}
+async function findAll(ms, q) {
+  const items = ms.slice(0, FIND_REEL).map((x) => findMoment(x, `${q}: ${x.title}`));
+  await refreshAfter(async () => { await api("/api/reel", { action: "moments", items }); toast(`${items.length} moments added to your reel (Showcase › Your reel)`, 4000); });
+}
+async function findKeep(q, on) {
+  await refreshAfter(async () => { await api("/api/scenesearch", { action: on ? "keep" : "forget", q }); toast(on ? "Kept: Showcase › Themes" : "Let go", 3000); });
+}
+function themeCard(x) {
+  const s = S.byId.get(x.tid) || { id: x.tid, t: x.title };
+  const args = esc(JSON.stringify({ release: x.release, at: x.start, label: `${x.title}: ${fmtTime(x.at)}` }));
+  return `<div class="card wide scene" data-id="${s.id}" tabindex="0"><div class="art" data-play="${x.tid}" data-args='${args}' title="Play from ${fmtTime(x.start)}">${ph(s, x.title)}${imgTag(`/thumb/${x.release}-${x.at}.jpg`, x.title, img(s.b, "w780"))}
+      <div class="tags"><span class="badge gold">${fmtTime(x.at)}</span></div><div class="hover-play"><span class="play-orb">${PLAY}</span></div></div>
+    <div class="cap"><div class="t">${esc(x.title)}</div><div class="s">${x.year || ""}</div></div></div>`;
+}
+async function themesHtml() {
+  if (!S.labels.scenesearch) return `<div class="empty">Themes are searches kept from Ask › Find a scene, once scene search is installed (<code>bash tools/scenesearch/install.sh</code>).</div>`;
+  if (!savedSearches().length) return `<div class="empty">No themes yet. On <a href="#/ask">Ask</a>, find a scene by description and press <b>Keep as a Showcase row</b>: the row stays here and follows the library as films are added.</div>`;
+  const R = await api("/api/scenesearch?saved=1");
+  S.themes = R.saved;
+  return R.saved.map((t, n) => `<section class="row theme"><div class="row-head"><h2>${esc(t.q)}</h2><span class="why">${t.error ? esc(t.error) : `${t.moments.length} moments${t.weak ? " · no scene matches well now" : ""}`}</span>
+      <span class="grow"></span>${t.moments.length ? `<button class="btn small ghost" data-theme-reel="${n}">＋ Make these a reel</button>` : ""}<button class="btn small ghost" data-theme-forget="${esc(t.q)}">Let go</button></div>
+    <div class="rail-wrap"><button class="rail-btn l" aria-label="Scroll left">‹</button><div class="rail">${t.moments.map(themeCard).join("")}</div><button class="rail-btn r" aria-label="Scroll right">›</button></div></section>`).join("");
 }
 function wireFind() {
   const f = $("#find"); if (!f) return;
+  if (S.found) { showFind(S.found, S.foundWhat); if (S.found.query) $("#find-q").value = S.found.query; }
   api("/api/scenesearch").then((st) => { if ($("#find-sub") && !$("#find-out").innerHTML) $("#find-sub").textContent =
     `${st.films} of ${st.thumbs} films with thumbnails can be searched${st.busy ? ` · now looking at ${st.busy}` : ""}${st.error ? ` · last problem: ${st.error}` : ""}`; }).catch(() => {});
   const find = async (q) => {
@@ -1841,6 +1886,9 @@ function wireFind() {
     if (lk) { $("#find-sub").textContent = "Looking…";
       try { const R = await api(`/api/scenesearch?like=${lk.dataset.findLike}&at=${lk.dataset.at}`); showFind(R, `Like ${R.of.title} at ${fmtTime(R.of.at)}`); $("#find").scrollIntoView({ block: "start" }); }
       catch (err) { $("#find-sub").textContent = err.message; } }
+    const all = e.target.closest("[data-find-all]"), kp = e.target.closest("[data-find-keep]");
+    if (all && S.found?.query) await findAll(S.found.moments, S.found.query);
+    if (kp) { const q = kp.dataset.findKeep; await findKeep(q, !isSaved(q)); }
     if (rl) { const items = JSON.parse(rl.dataset.findReel);
       await refreshAfter(async () => { await api("/api/reel", { action: "moments", items }); toast("Added to your reel (Showcase › Your reel)", 3500); }); }
   });

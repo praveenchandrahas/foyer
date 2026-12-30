@@ -157,6 +157,8 @@ class Cat:
         self.titles["d1"] = {"id": "d1", "kind": "demo", "title": "Demo", "meta": {"tmdb_id": 9}}
         self.lanes, self.sources = {}, {}
         self.lane = mock.Mock(get=lambda key: self.lanes.get(key), source=lambda t: self.sources.get(t["id"]))
+        self.store = mock.Mock(s={"settings": {}})
+        self.store.set_setting = lambda k, v: self.store.s["settings"].__setitem__(k, v)
 
 
 class Foyer(unittest.TestCase):
@@ -262,6 +264,34 @@ class Foyer(unittest.TestCase):
         self.assertEqual(self.requests("like")[0]["index"], 61)
         with self.assertRaisesRegex(ValueError, "no vectors"):
             self.ss.like("f3", 10)
+
+    def test_a_search_kept_as_a_row_follows_the_library(self):
+        self.ss.run()
+        with open(self.hits, "w") as f:
+            json.dump([["tmdb-movie-2", 30, 0.41]], f)
+        self.assertEqual(self.ss.keep("  a desert   at sunrise "), ["a desert at sunrise"])
+        self.assertEqual(self.ss.keep("Rain"), ["Rain", "a desert at sunrise"])                  # the newest first
+        self.assertEqual(self.ss.keep("A Desert at Sunrise"), ["A Desert at Sunrise", "Rain"])   # the same words are one search
+        rows = self.ss.rows()
+        self.assertEqual([(r["q"], [m["tid"] for m in r["moments"]]) for r in rows], [("A Desert at Sunrise", ["f2"]), ("Rain", ["f2"])])
+        self.assertEqual(self.requests("search")[0]["n"], scenesearch.ROW)
+        self.ss.rows()
+        self.assertEqual(len(self.requests("search")), 2)                                        # not searched again while nothing changed
+        self.cat.sources["f1"][1]["made"] = 8                                                    # a film's thumbnails were rebuilt
+        self.ss.index["films"]["tmdb-movie-1"]["at"] = 0
+        self.ss.run()
+        self.ss.index["films"]["tmdb-movie-1"]["at"] += 10**10
+        self.ss.rows()
+        self.assertEqual(len(self.requests("search")), 4)
+        self.assertEqual(self.ss.keep("rain", on=False), ["A Desert at Sunrise"])
+        self.assertEqual([r["q"] for r in self.ss.rows()], ["A Desert at Sunrise"])
+        with self.assertRaises(ValueError):
+            self.ss.keep("  ")
+        for i in range(scenesearch.SAVED_MAX - 1):
+            self.ss.keep(f"theme {i}")
+        with self.assertRaisesRegex(ValueError, "let one go"):
+            self.ss.keep("one too many")
+        self.ss.keep("theme 3")                                                                  # one already kept is not one more
 
     def test_status_bench_and_not_installed(self):
         self.ss.run()
@@ -404,8 +434,18 @@ class Routes(unittest.TestCase):
         self.assertEqual(ask("POST", "/api/scenesearch", {"action": "now"}, **{"X-Foyer": "1"})[1], {"ok": True, "installed": True, "playing": False})
         cat.finder.wake.set.assert_called_once()
         self.assertEqual(ask("POST", "/api/scenesearch", {"action": "nope"}, **{"X-Foyer": "1"})[0], 400)
+        cat.finder.rows.return_value = [{"q": "rain", "moments": []}]
+        self.assertEqual(ask("GET", "/api/scenesearch?saved=1")[1], {"saved": [{"q": "rain", "moments": []}]})
+        cat.finder.keep.return_value = ["rain"]
         with mock.patch.object(handler, "local", lambda h: False):
             self.assertEqual(ask("POST", "/api/scenesearch", {"action": "bench"}, **{"X-Foyer": "1"})[0], 403)
+            self.assertEqual(ask("POST", "/api/scenesearch", {"action": "keep", "q": "rain"}, **{"X-Foyer": "1"})[1], {"ok": True, "saved": ["rain"]})
+        cat.finder.keep.assert_called_with("rain", True)
+        ask("POST", "/api/scenesearch", {"action": "forget", "q": "rain"}, **{"X-Foyer": "1"})
+        cat.finder.keep.assert_called_with("rain", False)
+        self.assertEqual(ask("POST", "/api/scenesearch", {"action": "keep", "q": "rain"})[0], 403)      # no header, no change
+        cat.finder.keep.side_effect = ValueError("say what to look for")
+        self.assertEqual(ask("POST", "/api/scenesearch", {"action": "keep", "q": ""}, **{"X-Foyer": "1"})[0], 400)
 
 
 if __name__ == "__main__":
