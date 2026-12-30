@@ -136,8 +136,10 @@ def _epoch(s):
 
 
 def in_hours(spec, hour):
-    """Is `hour` (0-23) within a span like "1-9" (from 1:00 up to 9:00), "22-6" (across midnight), "" or "always"?"""
+    """Is `hour` (0-23) within a span like "1-9" (from 1:00 up to 9:00), "22-6" (across midnight), "" or "always"? "off": never."""
     spec = (spec or "").strip().lower()
+    if spec in ("off", "never", "no", "none"):
+        return False                                    # on a slow line: no whole-file copies at all
     if spec in ("", "always", "any"):
         return True
     try:

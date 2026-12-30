@@ -46,6 +46,7 @@ class Pick(unittest.TestCase):
         self.assertTrue(subs.in_hours("22-6", 23) and subs.in_hours("22-6", 3))
         self.assertFalse(subs.in_hours("22-6", 12))
         self.assertTrue(subs.in_hours("", 12) and subs.in_hours("always", 12))
+        self.assertFalse(any(subs.in_hours("off", h) for h in range(24)))
 
     def test_the_account_file(self):
         with tempfile.NamedTemporaryFile("w", suffix=".ini", delete=False) as f:
