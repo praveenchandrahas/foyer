@@ -408,6 +408,25 @@ class BrokeOff(unittest.TestCase):
                 pl._watch_stall("/x/a.mkv", 61.0, {"buffering": True, "buffered": (t - 1100) / 10})
             self.assertIsNone(pl.trouble)
 
+    def test_a_film_already_playing_is_named_once_the_catalogue_knows_it(self):
+        pl, known, asked = self.player, {}, []
+        pl.lookup = lambda path: asked.append(path) or known.get(path)
+        pl.cur = {"path": "/x/a.mkv", "info": {}, "intro": False, "asked": 1000.0}
+        with mock.patch.object(player.time, "time") as clock:
+            clock.return_value = 1002.0
+            self.assertEqual(pl._named("/x/a.mkv"), {})
+            self.assertEqual(asked, [])                       # not every second
+            clock.return_value = 1006.0
+            self.assertEqual(pl._named("/x/a.mkv"), {})       # the catalogue still isn't read
+            known["/x/a.mkv"] = {"id": "t", "title": "A", "kind": "film"}
+            clock.return_value = 1008.0
+            self.assertEqual(pl._named("/x/a.mkv"), {})
+            clock.return_value = 1011.5
+            self.assertEqual(pl._named("/x/a.mkv")["title"], "A")
+            clock.return_value = 1100.0
+            pl._named("/x/a.mkv")
+        self.assertEqual(len(asked), 2)                       # and once it is named, nobody asks again
+
     def test_how_the_player_ended(self):
         pl = self.player
         pl.proc, pl.log_from, pl.expect = types.SimpleNamespace(wait=lambda s: 0), 0, {"path": "/x/a.mkv"}

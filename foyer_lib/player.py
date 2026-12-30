@@ -44,6 +44,7 @@ STALL_S = 20                        # the picture waits, and nothing more of the
 HICCUP_S = 2.0                      # the picture waited this long, not just after a jump: one stall on the showing's receipt
 SLOW_S = 60                         # it waits this long in one go, though something does come
 GO_ON_KEY = "F8"
+LOOKUP_S = 5                        # a file the catalogue didn't know is asked about again this often
 
 
 def clock(sec):
@@ -380,6 +381,17 @@ class Player:
             return self.relayed(p) or p
         return p
 
+    def _named(self, path):
+        """The film behind the file that is on. A film already playing when Foyer starts is seen before the catalogue has
+        been read, so a file nobody could name is asked about again every LOOKUP_S seconds until somebody can."""
+        c = self.cur
+        if not c["info"] and time.time() - c.get("asked", 0) >= LOOKUP_S:
+            c["asked"] = time.time()
+            info = self.lookup(path) or {}
+            if info:
+                c["info"], c["intro"] = info, info.get("kind") == "intro"
+        return c["info"]
+
     def _cue(self, path, pos):
         """A caption whose time has come (within the last few seconds: one jumped past long ago stays unsaid)."""
         for c in self.cues.get(path) or ():
@@ -468,7 +480,7 @@ class Player:
                         self._finish()
                     info = self.lookup(path) or {}
                     raw = vals.get("path") or ""
-                    self.cur = {"path": path, "pos": 0, "dur": 0, "saved": time.time(), "info": info,
+                    self.cur = {"path": path, "pos": 0, "dur": 0, "saved": time.time(), "info": info, "asked": time.time(),
                                 "intro": info.get("kind") == "intro", "began": time.time(),
                                 "via": "disc" if raw.startswith("fd://") else ("relay" if raw.startswith("http://") else "file")}
                 if pos is not None:
@@ -497,7 +509,7 @@ class Player:
                         self.cur[k] = vals[prop]
                 waiting = bool(vals.get("core-idle")) and not vals.get("pause")
                 count_stall(self.cur, waiting, time.time())
-                info = self.cur["info"]
+                info = self._named(path)
                 self.now = {"at": time.time(),
                     "playing": True, "path": path, "pos": pos, "dur": dur, "paused": bool(vals.get("pause")),
                     "title": info.get("title") or vals.get("media-title"), "id": info.get("id"), "release": info.get("release"),
