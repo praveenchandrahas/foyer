@@ -207,6 +207,8 @@ def make_handler(cat):
                     if q.get("saved"):
                         return self.send_json({"saved": cat.finder.rows()})
                     return self.send_json(cat.finder.status())
+                if p == "/api/shapes/average":
+                    return self.send_json(cat.shapes.average())
                 if p == "/api/shapes/subtitles":
                     return self.send_json(cat.shapes.count())
                 if p == "/api/follow":

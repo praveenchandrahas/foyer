@@ -1,4 +1,6 @@
 """Story shapes, first step: counting what each film has to read (a subtitle file beside it, a text track inside)."""
+import gzip
+import json
 import os
 import sys
 import tempfile
@@ -7,7 +9,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from foyer_lib import probe, shapes  # noqa: E402
+from foyer_lib import catalog, probe, shapes  # noqa: E402
 
 
 def sub(codec, lang="eng", title="", forced=False, hearing=False):
@@ -104,6 +106,79 @@ class Count(unittest.TestCase):
         self.assertEqual((c["english"], c["sdh"]), (2, 1))       # B (SDH, inside) and G (beside); F's are French
         self.assertEqual(self.wanted, [(7, True, True)])         # the films whose subtitle formats aren't known are asked for
         self.assertEqual(c["codecs"], {"subrip": 4, "hdmv_pgs_subtitle": 1, "ass": 1})
+
+
+class Arcs(unittest.TestCase):
+    def test_a_lane_becomes_a_hundred_points_and_gaps_are_bridged(self):
+        self.assertEqual(shapes.resample(list(range(200))), [2 * i + 0.5 for i in range(100)])
+        self.assertEqual(shapes.resample([1, None, None, 4], 4), [1, 2, 3, 4])
+        self.assertEqual(shapes.resample([None, 5, None], 3), [5, 5, 5])
+        self.assertEqual(shapes.resample([None, None]), [])
+        self.assertEqual(len(shapes.resample([3, 9], 100)), 100)           # fewer measurements than points: each is held
+        z = shapes.zscores([1, 2, 3])
+        self.assertAlmostEqual(sum(z), 0)
+        self.assertAlmostEqual(z[2], 1.2247, 3)
+        self.assertEqual(shapes.zscores([7, 7]), [0.0, 0.0])               # a film that never changes has no shape
+
+    def test_loudness_is_the_power_of_all_speakers_and_silence_has_a_floor(self):
+        s = {"rows": {"0": {"r": [-20, -20]}, "2": {"r": [-120, None]}, "9": {"r": [-10]}}}
+        self.assertEqual([None if v is None else round(v, 1) for v in shapes.loudness(s, 4)], [-17.0, None, -70.0, None])
+
+
+class Average(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        data = self.tmp.name
+        self.lanes, self.titles, self.index = {}, {}, {}
+        for i in range(6):                                       # six films, dark in the middle, with 40 thumbnails of credits
+            k = f"f{i}"
+            rows = [[0, 0, 0, 600 if (j < 50 or j >= 150) else 200 + 10 * i, 30 + (j // 2), 0] for j in range(200)] + [[0, 0, 0, 0, 0, 100]] * 40
+            self.lanes[k] = {"rows": rows, "interval": 10.0, "made": "m"}
+            self.titles[k] = {"id": k, "kind": "film", "title": k, "releases": [{"id": k, "path": f"/{k}.mkv"}]}
+        os.makedirs(os.path.join(data, "rendered"))
+        with gzip.open(os.path.join(data, "rendered", "f0.json.gz"), "wt") as f:     # one of them was rendered: loud at the end
+            json.dump({"channels": ["FL"], "rows": {str(sec): {"r": [-40 if sec < 1500 else -10]} for sec in range(0, 2000)}}, f)
+        lane = types.SimpleNamespace(get=lambda key: self.lanes.get(key), source=lambda t: (t["releases"][0], {}, "pack"))
+        self.cat = types.SimpleNamespace(titles=self.titles, lane=lane, cfg={"data_dir": data}, score_key=lambda t: t["id"],
+                                         finder=types.SimpleNamespace(index={"films": self.index}))
+        self.cat.credits_index = lambda key, pic: catalog.Catalog.credits_index(self.cat, key, pic)
+        self.sh = shapes.Shapes(self.cat.cfg, self.cat)
+
+    def test_one_films_arcs_stop_at_the_credits_and_are_kept(self):
+        a = self.sh.arcs(self.titles["f0"])
+        self.assertEqual((a["upto"], a["secs"], len(a["bright"]), a["bright"][0], a["bright"][50], a["bright"][99]), (200, 2000, 100, 600, 200, 600))
+        self.assertEqual((a["sound"], a["loud"][0], a["loud"][99]), ("rendered", -40, -10))
+        self.assertIsNone(self.sh.arcs(self.titles["f1"])["loud"])
+        with open(self.sh.path("f0")) as f:
+            self.assertEqual(json.load(f)["bright"], a["bright"])
+        again = shapes.Shapes(self.cat.cfg, self.cat)
+        self.lanes["f0"]["rows"][0][3] = 999                     # the same thumbnails (same `made`): the kept arcs are read
+        self.assertEqual(again.arcs(self.titles["f0"])["bright"][0], 600)
+        self.lanes["f0"]["made"] = "m2"                          # new thumbnails: worked out again
+        self.assertGreater(again.arcs(self.titles["f0"])["bright"][0], 600)
+
+    def test_scene_searchs_credits_are_taken_when_it_looked_at_these_thumbnails(self):
+        self.index["f1"] = {"credits": "picture", "made": "m", "n": 240, "upto": 180}
+        self.assertEqual(self.sh.arcs(self.titles["f1"])["upto"], 180)
+        self.index["f2"] = {"credits": "picture", "made": "older", "n": 240, "upto": 180}
+        self.assertEqual(self.sh.arcs(self.titles["f2"])["upto"], 200)    # other thumbnails: the darkness rule
+        self.index["f3"] = {"credits": "dark", "made": "m", "n": 240, "upto": 100}
+        self.assertEqual(self.sh.arcs(self.titles["f3"])["upto"], 200)
+
+    def test_the_average_film(self):
+        a = self.sh.average()
+        b = a["arcs"]["bright"]
+        self.assertEqual((a["films"], b["films"], len(b["mean"]), a["acts"][3]), (6, 6, 100, "Climax"))
+        self.assertTrue(b["acts"][0] > 0 > b["acts"][1] and b["acts"][3] > 0 > b["acts"][2])
+        self.assertEqual((b["dips"], b["rises"]), (6, 6))
+        self.assertLess(b["middle"], b["last"])
+        self.assertTrue(all(abs(v) < 1e-6 for v in b["sd"]))     # they all have the same shape, whatever their depth
+        c = a["arcs"]["colour"]["acts"]
+        self.assertEqual(c, sorted(c))                           # colour rises all the way
+        self.assertEqual(a["arcs"]["loud"], {"films": 1})        # one film's loudness is not an average
+        del self.lanes["f5"], self.lanes["f4"]
+        self.assertEqual(self.sh.average()["arcs"]["bright"], {"films": 4})
 
 
 if __name__ == "__main__":

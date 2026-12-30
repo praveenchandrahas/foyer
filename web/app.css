@@ -438,6 +438,13 @@ a.vtile:hover { border-color: rgba(232,182,90,.45); background: var(--card); }
 .viz.wide { grid-column: 1 / -1; }
 .viz h2 { font-size: 17px; margin: 0 0 18px; font-weight: 650; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .viz h2 .why { color: var(--dim); font-size: 13px; font-weight: 500; }
+svg.avg { width: 100%; height: auto; display: block; margin: 6px 0 10px; }
+svg.avg .avg-act { fill: var(--muted); font-size: 12.5px; font-weight: 600; }
+svg.avg .avg-tick { fill: var(--dim); font-size: 11.5px; }
+svg.avg .avg-grid { stroke: var(--line); } svg.avg .avg-zero { stroke: var(--line2); }
+.avg-key { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 13px; }
+.avg-key i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 7px; vertical-align: middle; }
+.avg-say { margin: 4px 0 8px; font-size: 14.5px; line-height: 1.5; max-width: 80ch; }
 .viz-none { color: var(--dim); font-size: 13.5px; margin: 0; max-width: 60ch; line-height: 1.5; }
 .vbars { display: grid; gap: 9px; }
 .vbar { display: grid; grid-template-columns: minmax(90px, 34%) 1fr; gap: 12px; align-items: center; font-size: 13.5px; border-radius: 6px; }

@@ -113,11 +113,12 @@ def credits_at(rows, iv):
     return first if first >= n * (1 - CREDITS_IN) else n
 
 
-def picture_answers(pic):
-    """{question id: (start s, end s, value, text)} for one picture lane, its end credits left out."""
+def picture_answers(pic, upto=None):
+    """{question id: (start s, end s, value, text)} for one picture lane, its end credits left out. upto: where they
+    begin when somebody knows better than the darkness rule (scene search, by the picture)."""
     rows, iv = pic.get("rows") or [], float(pic.get("interval") or 20)
     out = {}
-    rows = rows[:credits_at(rows, iv)]
+    rows = rows[:credits_at(rows, iv) if upto is None else upto]
     if not rows:
         return out
     n = max(1, round(BRIGHT_S / iv))
@@ -186,9 +187,9 @@ class Asker:
         self.cat = cat
         self._cache = {}                    # path -> (mtime, answers)
 
-    def _cached(self, p, fn):
+    def _cached(self, p, fn, also=None):
         try:
-            mt = os.path.getmtime(p)
+            mt = (os.path.getmtime(p), also)
         except OSError:
             return None
         hit = self._cache.get(p)
@@ -218,8 +219,9 @@ class Asker:
                 pic = cat.lane.get(key) if where == "films" else None
                 if pic:
                     have["picture"] += 1
+                    upto = cat.credits_index(key, pic)
                     got.update({q: (a, pic.get("release")) for q, a in
-                                (self._cached(cat.lane.path(key), lambda: picture_answers(pic)) or {}).items()})
+                                (self._cached(cat.lane.path(key), lambda: picture_answers(pic, upto), upto) or {}).items()})
                 rec = self._sound(score.path(data_dir, key), lambda: score.load(data_dir, key))
                 ren = self._sound(render.path(data_dir, key), lambda: render.filled(render.load(data_dir, key))) if where == "films" else None
                 if ren and ren[1] and not (rec and rec[1] and rec[1] * 2 >= ren[1]):     # as the film page chooses (render.levels_for)

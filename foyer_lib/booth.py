@@ -74,7 +74,7 @@ def _group(s, group):
     return out
 
 
-def moments(levels, pic):
+def moments(levels, pic, upto=None):
     """The film's moments, in time order: [{"at", "len", "kind", "label", "value", "text"}]."""
     out = []
     if levels and levels.get("rows"):
@@ -108,7 +108,7 @@ def moments(levels, pic):
             out += _apart(rises)
     if pic and pic.get("rows"):
         rows, iv = pic["rows"], float(pic["interval"])
-        rows = rows[:ask.credits_at(rows, iv)]
+        rows = rows[:ask.credits_at(rows, iv) if upto is None else upto]
         ok = [bool(r) and r[5] >= ask.DARK_SHARE for r in rows]
         i = 0
         dark = []
@@ -159,7 +159,7 @@ class Booth:
         levels, source = render.levels_for(self.cat.cfg["data_dir"], key)
         pic = self.cat.lane.get(key) if t["kind"] in ("film", "concert") else None
         m = t.get("meta") or {}
-        out = {"tid": tid, "title": m.get("title") or t.get("title"), "moments": moments(levels, pic), "source": source, "picture": bool(pic)}
+        out = {"tid": tid, "title": m.get("title") or t.get("title"), "moments": moments(levels, pic, self.cat.credits_index(key, pic) if pic else None), "source": source, "picture": bool(pic)}
         with self.lock:
             self.cache[key] = (stamp, out)
         return out
