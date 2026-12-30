@@ -91,12 +91,26 @@ class RealHelper(unittest.TestCase):
         _, b, _ = self.film("b", [blue, blue, red, blue])
         r = self.ask({"op": "search", "text": "something red", "files": [["A", a, 9], ["B", b, None]], "per_film": 2, "n": 10})
         self.assertTrue(r["ok"])
-        keys = [(k, i) for k, i, _ in r["hits"]]
+        keys = [(k, i) for k, i, *_ in r["hits"]]
         self.assertEqual(sorted(k for k, _ in keys), ["A", "A", "B"])          # two of A's (no more), one of B's
         self.assertNotIn(("A", 9), keys)                                       # past `upto`: the end credits
         self.assertEqual({i for k, i in keys if k == "A"}, {0, 6})             # 1 is the same moment as 0
-        self.assertTrue(all(0 <= s <= 1 for _, _, s in r["hits"]))
+        self.assertTrue(all(0 <= h[2] <= 1 for h in r["hits"]))
         self.assertFalse(r["weak"])
+
+    def test_a_hit_knows_where_its_scene_began(self):
+        red, blue, grey, green = (220, 20, 20), (20, 20, 220), (120, 120, 120), (20, 200, 20)
+        _, a, _ = self.film("a", [grey, blue, blue, red, red, red, red, red, green, grey, grey, grey, red, grey])
+        find = lambda back: {i: first for _, i, _, first in self.ask(
+            {"op": "search", "text": "something red", "files": [["A", a, None, back]], "per_film": 3, "n": 10})["hits"]}
+        hits = find(3)
+        best = max(i for i in hits if 3 <= i <= 7)
+        self.assertEqual(hits[best], max(3, best - 3))                         # back to the scene's first thumbnail, 3 at most
+        self.assertEqual(hits[12], 12)                                         # the thumbnail before it is something else
+        self.assertEqual(find(0), {i: i for i in hits})                        # not asked for: every hit starts at itself
+        self.assertEqual(find(9)[best], 3)                                     # never past the cut, however far it may look
+        old = self.ask({"op": "search", "text": "something red", "files": [["A", a, None]], "per_film": 1, "n": 1})["hits"][0]
+        self.assertEqual(old[1], old[3])                                       # a caller that sends no `back`
 
     def test_the_letterbox_is_cropped_off(self):
         _, a, _ = self.film("a", [(220, 20, 20)], bars=60)
@@ -190,10 +204,15 @@ class Foyer(unittest.TestCase):
             json.dump([["tmdb-movie-2", 30, 0.41], ["tmdb-movie-1", 0, 0.2], ["gone-film", 3, 0.1]], f)
         r = self.ss.search("rocket launch at night")
         self.assertEqual([(m["tid"], m["at"], m["start"], m["end"], m["score"]) for m in r["moments"]],
-                         [("f2", 610, 598, 640, 0.41), ("f1", 10, 0, 40, 0.2)])
+                         [("f2", 610, 600, 640, 0.41), ("f1", 10, 0, 40, 0.2)])
         self.assertEqual((r["films"], r["weak"]), (2, False))
         req = self.requests("search")[0]
-        self.assertEqual(sorted((k, u) for k, _, u in req["files"]), [("tmdb-movie-1", 290), ("tmdb-movie-2", 190)])
+        self.assertEqual(sorted((k, u, back) for k, _, u, back in req["files"]), [("tmdb-movie-1", 290, 3), ("tmdb-movie-2", 190, 3)])
+        with open(self.hits, "w") as f:                                        # the helper says where each hit's scene began
+            json.dump([["tmdb-movie-2", 30, 0.41, 28], ["tmdb-movie-1", 5, 0.2, 5], ["tmdb-movie-1", 9, 0.1, 12]], f)
+        r = self.ss.search("rocket launch at night")
+        self.assertEqual([(m["at"], m["start"], m["scene"]) for m in r["moments"]],
+                         [(610, 560, True), (110, 100, False), (190, 180, False)])   # a start after its own hit is not believed
         with self.assertRaises(ValueError):
             self.ss.search("   ")
 

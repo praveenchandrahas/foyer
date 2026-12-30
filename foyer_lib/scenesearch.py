@@ -25,8 +25,9 @@ IDLE_S = 300
 FIRST_S = 180
 EVERY_S = 1800
 EMBED_TIMEOUT_S = 3600
-LEAD_S = 12                         # a moment plays from this long before its thumbnail ...
+LEAD_S = 12                         # a moment plays from this long before the first thumbnail of its scene, at most ...
 AFTER_S = 30                        # ... to this long after
+BACK_S = 60                         # how far before a hit its scene's start is looked for
 PER_FILM = 2
 TOP = 40
 COPY_INCLUDE = ["--include", "/index.json", "--include", "/full/*.npy"]
@@ -312,21 +313,24 @@ class SceneSearch:
         out = []
         for key, f in list(self.index["films"].items()):
             if f.get("model") == self.model and self.cat.titles.get(f.get("tid")) and os.path.exists(self.vec_path(key)):
-                out.append([key, self.vec_path(key), f.get("upto")])
+                out.append([key, self.vec_path(key), f.get("upto"), int(BACK_S // float(f.get("interval") or 20))])
         return out
 
     def _moments(self, j):
         films = self.index["films"]
         out = []
-        for key, i, score in j["hits"]:
+        for key, i, score, *more in j["hits"]:
             f = films.get(key)
             if not f:
                 continue
             iv = float(f["interval"])
             at = int((i + 0.5) * iv)                    # thumbnail i shows the film at about (i + 0.5) x interval
+            first = more[0] if more and isinstance(more[0], int) and 0 <= more[0] <= i else i
+            # the scene began somewhere in the step before its first thumbnail: start in the middle of that step
+            start = max(0, int((first + 0.5) * iv - min(LEAD_S, iv / 2)))
             t = self.cat.titles.get(f["tid"]) or {}
             out.append({"tid": f["tid"], "title": f.get("title"), "year": f.get("year"), "kind": t.get("kind"), "release": f["release"],
-                        "at": at, "start": max(0, at - LEAD_S), "end": at + AFTER_S, "score": score, "index": i})
+                        "at": at, "start": start, "end": at + AFTER_S, "score": score, "index": i, "scene": first < i})
         return out
 
     def search(self, text, top=TOP):
