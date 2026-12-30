@@ -358,3 +358,12 @@ Then, one PR each (merged when CI is green):
    (`[helicopter approaching]` in 8 s). Cues only, never dialogue, so it doesn't give lines away.
 
 Not wanted: using cues to find intros or the start of the end credits.
+
+## 13. Roomtone: theater-ctld's speaker layout is wrong
+
+SDHT's `docs/status.md` (item 14) records that theater-ctld's layout puts the ceiling pair at ±135°, while
+Omniphony's measured layout (which the author decided on 2026-12-29 is the right one) doesn't. Foyer already draws the
+room from Omniphony's file. Fix theater-ctld's layout in Roomtone to match Omniphony's (the author's 5.1.2 preset in
+`autocal/layout.py` and the installed layout file), with a test, then close item 14 in SDHT's status page. This is in
+Roomtone, which the session that wrote this could only read. Ask the author before changing the installed file, since
+autocal reads it at the start of every run.
