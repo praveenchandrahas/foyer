@@ -30,7 +30,10 @@ is the earliest of them that still shows the hit's scene (the hit itself when th
 neighbouring thumbnails show one scene when their vectors, with the film's average vector taken off both, have a cosine
 of SAME or more. A score is the model's own: for SigLIP 2 the chance it gives that the text
 describes the picture (0 to 1), for CLIP the cosine between the two (about 0.15 to 0.35 for real matches). "weak" says the
-best hit is under WEAK for that model: values to be checked against real searches."""
+best hit is under WEAK for that model. SigLIP 2's was set from 44 searches of 101 real films (30 Dec 2026): descriptions
+of nothing (a made-up word, a wedding cake in a library without one) had a best score of 0.002 to 0.004, the weakest
+search that still found its scene (fireworks) 0.022. It catches only plain misses: a description of two things scores
+well on a thumbnail that has one of them. CLIP's is still a guess."""
 import io
 import json
 import os
@@ -47,7 +50,7 @@ DIR = sys.argv[1]
 IDLE_S = float(sys.argv[2]) if len(sys.argv) > 2 else 300.0
 NAME = sys.argv[3] if len(sys.argv) > 3 else "siglip2"
 MODELS = {"siglip2": "google/siglip2-base-patch16-224", "clip": "openai/clip-vit-base-patch32"}
-WEAK = {"siglip2": 0.02, "clip": 0.22}
+WEAK = {"siglip2": 0.01, "clip": 0.22}
 BATCH = 32
 CREDITS = ["end credits: rows of small white text scrolling on a black background", "the closing credits of a film",
            "a list of names in small text on a plain dark background"]

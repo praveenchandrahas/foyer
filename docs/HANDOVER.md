@@ -12,56 +12,16 @@ Google AI plan includes monthly Google Cloud credits from the Google Developer P
 unclaimed monthly credits go to waste. Section 9 says how to claim them and put them to use. Mention it once, at the
 start, before the other work.
 
-## 1. Scene search: install the helper and choose the model
+## 1 to 3. Scene search on the real library: done 30 Dec, one thing left
 
-Find a scene (Ask page) searches the seekthumbs thumbnails by description. The code is in `foyer_lib/scenesearch.py`
-(Foyer's side) and `tools/scenesearch/foyer_scenesearch.py` (the helper, in its own virtual environment).
+The helper is installed with SigLIP 2 Base (kept) and CLIP (benched beside it), the vectors exist for 101 films (the
+102nd with thumbnails is only in a demo folder, which the round leaves out), `WEAK` was set from real scores, one
+suggested search was replaced, the copy is on Google Drive (`gdrive:SDHT/Foyer backup/scenesearch`) and was fetched back
+into an empty folder, identical. The numbers are in the README's Status ("Find a scene").
 
-1. `bash tools/scenesearch/install.sh` installs PyTorch (CPU), Transformers and SigLIP 2 Base
-   (`google/siglip2-base-patch16-224`, Apache-2.0, ~1.4 GB) under `~/.local/share/foyer/scenesearch`. The model is kept
-   in `models/` there, not in `~/.cache/huggingface`. No Hugging Face token is needed.
-2. `foyer restart`, then `foyer scenesearch bench`. Write down: thumbnails a second, text ms, load s, memory MB.
-3. Install CLIP beside it to compare: `bash tools/scenesearch/install.sh "" clip`, set `scenesearch_model = clip` in
-   `~/.config/foyer/foyer.ini`, `foyer restart`, `foyer scenesearch bench`. Set it back afterwards unless CLIP wins.
-4. **The model code was never run against real weights.** If the helper fails, fix it in
-   `tools/scenesearch/foyer_scenesearch.py`: the likely places are `Model.images`/`Model.text` (what
-   `get_image_features` returns differs between Transformers versions) and SigLIP 2's processor arguments (text is
-   lower-cased and padded to 64 tokens, as its model card says). `python3 -W error::ResourceWarning -m unittest
-   tests.test_scenesearch` runs the helper with its stand-in model; keep it passing.
-
-Choose SigLIP 2 unless it is far too slow (the 102 films are about 35,000 thumbnails: at 10 a second that's an hour of
-CPU, once). **Done when** both benches have run and the numbers are in the README's Status section.
-
-## 2. Scene search: make the vectors for the 102 films
-
-1. `foyer scenesearch now` starts the background round (it otherwise starts 3 minutes after Foyer does, then every
-   30 minutes). It stops when a film plays. `foyer scenesearch` shows how far it is.
-2. When it's done, try the suggested searches on Ask (the chips under the box, `FIND_TRY` in `web/app.js`) and a dozen
-   of your own about films you know well. For each, note whether the right scene is in the top 5.
-3. Calibrate the "no scene matched well" threshold: `WEAK` in the helper (SigLIP 2: 0.02 on its sigmoid score; CLIP:
-   0.22 on the cosine) is a guess. Look at the `best` score of good and bad searches and set it between them.
-4. Replace any suggested search that finds nothing sensible in this library with one that does.
-
-**Done when** all 102 films are searchable, the threshold is set from real scores, and the README's Status says how
-many of the test searches found the right scene in the top 5 (numbers, not impressions).
-
-## 3. Scene search: the copy on Google Drive
-
-The index and the full-precision vectors are copied to `<backup_to>/scenesearch` after each round, only while nothing
-plays or renders; rclone is stopped when a film starts (`copy_off` in `foyer_lib/scenesearch.py`).
-
-1. Check `backup_to` in `foyer.ini`. If it's empty, run `rclone listremotes` and **ask the author** which remote and
-   folder to use (it also receives `foyer.ini`, which holds keys, so it must be private). Something like
-   `gdrive:Foyer backup`.
-2. After a round, `rclone lsf "<backup_to>/scenesearch" -R` should list `index.json` and `full/*.npy`, one per film.
-3. Start a film while a copy is running: the copy must stop within a second or two (Settings shows "stopped: a film
-   started"), and the film must not stall.
-4. Restore: stop Foyer, move `~/.local/share/foyer/scenesearch` aside except `venv/` and `models/` (move those back
-   in), start Foyer, `foyer scenesearch now`. Settings should say the films were fetched back, and searches work without
-   re-embedding. Then delete the moved-aside folder only if the author agrees.
-
-No bandwidth ceiling by default (the author's line is 200 Mbps both ways). **Done when** steps 2–4 have been seen
-working and the Status line says so.
+**Left, with the author at the rig:** start a film while a copy to Drive is running (`foyer scenesearch now` after
+deleting one film's `.npy` makes a round, and a copy follows it): the copy must stop within a second or two (Settings
+shows "stopped: a film started"), and the film must not stall. Tested only with a stand-in rclone so far.
 
 ## 4. Scene search: what comes next (one PR each, merge when CI is green)
 
