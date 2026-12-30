@@ -167,13 +167,44 @@ class SceneSearch:
                         "out": self.vec_path(key), "full": self.full_path(key)}, timeout=EMBED_TIMEOUT_S)
         m = t.get("meta") or {}
         rows = lane.get("rows") or []
+        dark = ask.credits_at(rows, iv) if rows else got["n"]
         entry = {"tid": t["id"], "title": m.get("title") or t.get("title"), "year": m.get("year"), "release": r["id"], "made": ix.get("made"),
                  "interval": iv, "n": got["n"], "missing": got.get("missing", 0), "dim": got.get("dim"), "model": self.model,
-                 "upto": ask.credits_at(rows, iv) if rows else got["n"], "at": int(time.time()), "secs": got.get("secs")}
+                 "upto": dark, "dark": dark, "at": int(time.time()), "secs": got.get("secs")}
+        self._credits(key, entry)
         with self.index_lock:
             self.index["films"][key] = entry
         self._save()
         return entry
+
+    def _credits(self, key, entry):
+        """Where the end credits begin and how long the opening titles are, by the picture: the model knows white text
+        on black when it sees it, also where the credits aren't dark enough for the picture lane's rule (credits over
+        drawings) and where the film itself is as dark as its credits. The picture's answer is taken when it lies in
+        the film's last 40%; otherwise the lane's darkness rule stays."""
+        try:
+            c = self.ask({"op": "credits", "path": self.vec_path(key)}, timeout=120)
+        except SearchError:
+            return False                                # an older helper: the darkness rule stays, and it is asked again
+        n, start = int(entry["n"]), c.get("start")
+        by_picture = isinstance(start, int) and n * 0.6 <= start < n
+        entry.update(upto=start if by_picture else entry.get("dark", entry.get("upto", n)), first=int(c.get("opening") or 0),
+                     credits="picture" if by_picture else "dark")
+        return True
+
+    def recredit(self):
+        """Films whose vectors were made before credits were found by the picture: asked now, without making them again."""
+        n = 0
+        for key, e in list(self.index["films"].items()):
+            if "credits" in e or e.get("model") != self.model or not os.path.exists(self.vec_path(key)) or self._busy():
+                continue
+            e.setdefault("dark", e.get("upto"))
+            if not self._credits(key, e):
+                break
+            n += 1
+        if n:
+            self._save()
+        return n
 
     def run(self):
         """One round: every film that needs its vectors, one after another, stopping whenever a film plays."""
@@ -192,6 +223,10 @@ class SceneSearch:
                     break
             finally:
                 self.state["busy"] = None
+        try:
+            self.recredit()
+        except (OSError, ValueError, KeyError) as e:
+            self.state["error"] = f"credits: {e}"
         self.state["last"] = int(time.time())
         return done
 
@@ -313,7 +348,7 @@ class SceneSearch:
         out = []
         for key, f in list(self.index["films"].items()):
             if f.get("model") == self.model and self.cat.titles.get(f.get("tid")) and os.path.exists(self.vec_path(key)):
-                out.append([key, self.vec_path(key), f.get("upto"), int(BACK_S // float(f.get("interval") or 20))])
+                out.append([key, self.vec_path(key), f.get("upto"), int(BACK_S // float(f.get("interval") or 20)), int(f.get("first") or 0)])
         return out
 
     def _moments(self, j):

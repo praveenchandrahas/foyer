@@ -112,6 +112,19 @@ class RealHelper(unittest.TestCase):
         old = self.ask({"op": "search", "text": "something red", "files": [["A", a, None]], "per_film": 1, "n": 1})["hits"][0]
         self.assertEqual(old[1], old[3])                                       # a caller that sends no `back`
 
+    def test_credits_are_found_by_the_picture(self):
+        red, blue, black, grey = (220, 20, 20), (20, 20, 220), (0, 0, 0), (120, 120, 120)
+        film = [black, black, red, blue, red, black, red, blue, red, black, black, red, black, None, black, None]
+        _, a, _ = self.film("a", film)
+        c = self.ask({"op": "credits", "path": a})
+        self.assertEqual((c["start"], c["opening"], c["n"]), (9, 2, 16))       # one scene among the cards, unread ones don't count
+        _, b, _ = self.film("b", [red, blue, black, red, blue, red, blue, red])
+        c = self.ask({"op": "credits", "path": b})
+        self.assertEqual((c["start"], c["opening"]), (None, 0))                # a dark shot in the middle is not credits
+        r = self.ask({"op": "search", "text": "something red", "files": [["A", a, 9, 0, 3]], "per_film": 5, "n": 10})
+        reds = {h[1] for h in r["hits"] if h[2] > 0.5}
+        self.assertTrue(reds and reds <= {4, 6, 8}, reds)                      # not the red at 2, before `first`, nor past `upto`
+
     def test_the_letterbox_is_cropped_off(self):
         _, a, _ = self.film("a", [(220, 20, 20)], bars=60)
         _, b, _ = self.film("b", [(220, 20, 20)], bars=0)
@@ -189,6 +202,30 @@ class Foyer(unittest.TestCase):
         self.assertEqual(self.new(scenesearch_model="clip").run(), 2)          # another model: every film again
         self.assertEqual(self.requests("embed")[-1]["model"], "clip")
 
+    def test_the_pictures_word_on_the_credits_is_taken_near_the_end_only(self):
+        with mock.patch.dict(os.environ, {"FAKE_CREDITS": '{"ok": true, "start": 280, "opening": 4}'}):
+            self.ss.run()
+            e = self.ss.index["films"]["tmdb-movie-1"]
+            self.assertEqual((e["upto"], e["dark"], e["first"], e["credits"]), (280, 290, 4, "picture"))
+            e2 = self.ss.index["films"]["tmdb-movie-2"]                        # 280 is past this film's 200 thumbnails
+            self.assertEqual((e2["upto"], e2["credits"]), (190, "dark"))
+            with open(self.hits, "w") as f:
+                json.dump([], f)
+            self.ss.search("rain")
+            self.assertEqual(sorted(f[4] for f in self.requests("search")[0]["files"]), [4, 4])
+        for e in self.ss.index["films"].values():                              # as if made before credits were found this way
+            e.pop("credits"), e.pop("first"), e.pop("dark")
+        self.ss._save()
+        before = len(self.requests("embed"))
+        with mock.patch.dict(os.environ, {"FAKE_CREDITS": '{"ok": true, "start": 100, "opening": 0}'}):
+            fresh = self.new()
+            self.assertEqual(fresh.run(), 0)                                   # nothing is embedded again for this
+        self.assertEqual(len(self.requests("embed")), before)
+        e = fresh.index["films"]["tmdb-movie-1"]
+        self.assertEqual((e["upto"], e["credits"]), (280, "dark"))             # 100 of 300 is the middle of the film: not believed
+        self.assertEqual(fresh.index["films"]["tmdb-movie-2"]["credits"], "dark")
+        self.assertEqual(fresh.recredit(), 0)                                  # and asked once
+
     def test_a_film_playing_stops_the_round(self):
         self.cat.player.now = {"playing": True}
         self.assertEqual(self.ss.run(), 0)
@@ -207,7 +244,7 @@ class Foyer(unittest.TestCase):
                          [("f2", 610, 600, 640, 0.41), ("f1", 10, 0, 40, 0.2)])
         self.assertEqual((r["films"], r["weak"]), (2, False))
         req = self.requests("search")[0]
-        self.assertEqual(sorted((k, u, back) for k, _, u, back in req["files"]), [("tmdb-movie-1", 290, 3), ("tmdb-movie-2", 190, 3)])
+        self.assertEqual(sorted((k, u, back) for k, _, u, back, _ in req["files"]), [("tmdb-movie-1", 290, 3), ("tmdb-movie-2", 190, 3)])
         with open(self.hits, "w") as f:                                        # the helper says where each hit's scene began
             json.dump([["tmdb-movie-2", 30, 0.41, 28], ["tmdb-movie-1", 5, 0.2, 5], ["tmdb-movie-1", 9, 0.1, 12]], f)
         r = self.ss.search("rocket launch at night")

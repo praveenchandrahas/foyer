@@ -32,6 +32,8 @@ while True:
         with open(req["full"]) as f, open(req["out"], "w") as g:
             g.write(f.read())
         out = {"ok": True, "n": 1}
+    elif req["op"] == "credits":
+        out = json.loads(os.environ.get("FAKE_CREDITS") or '{"ok": true, "start": null, "opening": 0}')
     elif req["op"] == "bench":
         out = {"ok": True, "model": sys.argv[3], "n": 200, "load_s": 1.0, "secs": 8.0, "per_s": 25.0, "text_ms": 40, "rss_mb": 900}
     else:

@@ -14,7 +14,14 @@ One JSON object per line on stdin and stdout:
   {"op": "search", "text", "files": [[key, path, upto, back]], "per_film", "n"}
                                         -> {"ok", "hits": [[key, index, score, first]], "best", "weak", "secs"}
   {"op": "like", "path", "index", "files", "per_film", "n"}   the same, for the thumbnail at `index` of the file at `path`
+  {"op": "credits", "path"}             -> {"ok", "start", "opening", "n"}   where the end credits begin (a thumbnail's index,
+                                           or null when none were seen) and how many thumbnails of titles the film opens with
   {"op": "bench", "pack", "offsets", "lengths", "n"} -> {"ok", "model", "n", "secs", "per_s", "rss_mb"}
+
+Credits are found by the picture: a thumbnail is credits when the model gives CREDITS_AT or more to one of the CREDITS
+descriptions (white text on a plain dark ground). The end credits are the run of such thumbnails that reaches the film's
+end, allowing GAP others in a row inside it (a scene between the cards); the opening is the unbroken run at the start.
+files may carry a fifth part, `first`: thumbnails before it are left out of a search (the opening titles).
 
 crop: the share of the picture's height to cut off at the top and the bottom (the letterbox), from 0 to 0.5 each. A
 thumbnail that couldn't be read (length 0) gets a vector of zeros, never matched. upto: thumbnails from this index on are
@@ -42,6 +49,12 @@ NAME = sys.argv[3] if len(sys.argv) > 3 else "siglip2"
 MODELS = {"siglip2": "google/siglip2-base-patch16-224", "clip": "openai/clip-vit-base-patch32"}
 WEAK = {"siglip2": 0.02, "clip": 0.22}
 BATCH = 32
+CREDITS = ["end credits: rows of small white text scrolling on a black background", "the closing credits of a film",
+           "a list of names in small text on a plain dark background"]
+CREDITS_AT = {"siglip2": 0.1, "clip": 0.26}        # siglip2's was checked by eye on nine of the author's films; clip's is a guess
+OPENING_AT = {"siglip2": 0.3, "clip": 0.28}
+GAP = 2
+OPENING_MAX = 30
 SAME = 0.3                          # see above. On 25 of the author's films (20 s apart): 5.7% of thumbnails over 10 minutes
                                     # apart reach it, and 39% of neighbours do
 SUPPRESS = 3                        # a film's hits closer than this many thumbnails to a better one are the same moment
@@ -91,6 +104,7 @@ class FakeModel:
 
     def __init__(self, name):
         self.name, self.scale, self.bias = name, 10.0, -5.0
+        self.credits_at = self.opening_at = 0.99        # a grey or black picture is "credits" to it, a coloured one isn't
 
     def images(self, pics):
         v = np.array([np.asarray(p.resize((8, 8)), dtype=np.float32).reshape(-1, 3).mean(0) + 1.0 for p in pics])
@@ -98,8 +112,9 @@ class FakeModel:
 
     def text(self, s):
         v = np.full(3, 0.05, dtype=np.float32)
+        words = s.lower().replace(",", " ").replace(":", " ").split()
         for w, i in self.WORDS.items():
-            if w in s.lower():
+            if w in words:                              # whole words: "credits" has no red in it
                 v[i] += 1.0
         return v / float(np.linalg.norm(v))
 
@@ -207,12 +222,37 @@ def centre(a):
     return hit[1]
 
 
+def credits(req):
+    a = load(req["path"])
+    m = model()
+    n = len(a)
+    seen = np.linalg.norm(a, axis=1) >= 0.5             # a thumbnail that couldn't be read says nothing either way
+    best = np.max([m.score(a @ m.text(t)) for t in CREDITS], axis=0)
+    start, miss, i = None, 0, n - 1
+    while i >= 0:
+        if seen[i]:
+            if best[i] >= getattr(m, "credits_at", CREDITS_AT[m.name]):
+                start, miss = i, 0
+            else:
+                miss += 1
+                if miss > GAP:
+                    break
+        i -= 1
+    opening = 0
+    while opening < min(n, OPENING_MAX) and (not seen[opening] or best[opening] >= getattr(m, "opening_at", OPENING_AT[m.name])):
+        opening += 1
+    if opening and not seen[:opening].any():
+        opening = 0
+    return {"ok": True, "start": start, "opening": opening if start is None or opening < start else 0, "n": n}
+
+
 def ranked(q, files, per_film, n, skip=None):
     """[[key, index, cosine, first]] best first: each film's best few, none within SUPPRESS of a better one of the same
     film. first: where the hit's scene began (see the top of this file)."""
     hits = []
     for key, path, upto, *more in files:
         back = int(more[0]) if more and more[0] else 0
+        first = int(more[1]) if len(more) > 1 and more[1] else 0
         try:
             a = load(path)
         except (OSError, ValueError):
@@ -221,6 +261,7 @@ def ranked(q, files, per_film, n, skip=None):
             continue
         c = a[: int(upto) if upto is not None else len(a)] @ q
         c[np.linalg.norm(a[: len(c)], axis=1) < 0.5] = -9.0          # a thumbnail that couldn't be read
+        c[:first] = -9.0                                             # the opening titles
         if skip and skip[0] == key:
             lo, hi = max(0, skip[1] - SUPPRESS), skip[1] + SUPPRESS + 1
             c[lo:hi] = -9.0
@@ -283,7 +324,7 @@ def bench(req):
 
 def main():
     ops = {"hello": lambda r: {"ok": True, "model": model().name, "dim": int(model().text("hello").shape[0])},
-           "embed": embed, "half": half, "search": search, "like": like, "bench": bench}
+           "embed": embed, "half": half, "credits": credits, "search": search, "like": like, "bench": bench}
     while True:
         ready, _, _ = select.select([sys.stdin], [], [], IDLE_S)
         if not ready:
