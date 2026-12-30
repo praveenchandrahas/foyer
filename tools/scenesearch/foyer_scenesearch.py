@@ -11,14 +11,17 @@ One JSON object per line on stdin and stdout:
   {"op": "hello"}                       -> {"ok", "model", "dim"}
   {"op": "embed", "pack", "offsets", "lengths", "crop": [top, bottom], "out", "full"}
                                         -> {"ok", "n", "missing", "dim", "secs"}   writes out (float16) and full (float32, optional)
-  {"op": "search", "text", "files": [[key, path, upto]], "per_film", "n"}
-                                        -> {"ok", "hits": [[key, index, score]], "best", "weak", "secs"}
+  {"op": "search", "text", "files": [[key, path, upto, back]], "per_film", "n"}
+                                        -> {"ok", "hits": [[key, index, score, first]], "best", "weak", "secs"}
   {"op": "like", "path", "index", "files", "per_film", "n"}   the same, for the thumbnail at `index` of the file at `path`
   {"op": "bench", "pack", "offsets", "lengths", "n"} -> {"ok", "model", "n", "secs", "per_s", "rss_mb"}
 
 crop: the share of the picture's height to cut off at the top and the bottom (the letterbox), from 0 to 0.5 each. A
 thumbnail that couldn't be read (length 0) gets a vector of zeros, never matched. upto: thumbnails from this index on are
-left out of a search (the end credits). A score is the model's own: for SigLIP 2 the chance it gives that the text
+left out of a search (the end credits). back: how many thumbnails before a hit to look for where its scene began; first
+is the earliest of them that still shows the hit's scene (the hit itself when the one before it is something else). Two
+neighbouring thumbnails show one scene when their vectors, with the film's average vector taken off both, have a cosine
+of SAME or more. A score is the model's own: for SigLIP 2 the chance it gives that the text
 describes the picture (0 to 1), for CLIP the cosine between the two (about 0.15 to 0.35 for real matches). "weak" says the
 best hit is under WEAK for that model: values to be checked against real searches."""
 import io
@@ -39,6 +42,8 @@ NAME = sys.argv[3] if len(sys.argv) > 3 else "siglip2"
 MODELS = {"siglip2": "google/siglip2-base-patch16-224", "clip": "openai/clip-vit-base-patch32"}
 WEAK = {"siglip2": 0.02, "clip": 0.22}
 BATCH = 32
+SAME = 0.3                          # see above. On 25 of the author's films (20 s apart): 5.7% of thumbnails over 10 minutes
+                                    # apart reach it, and 39% of neighbours do
 SUPPRESS = 3                        # a film's hits closer than this many thumbnails to a better one are the same moment
 _m = None
 _cache = {}
@@ -173,10 +178,41 @@ def load(path):
     return a
 
 
+def scene_start(a, i, back):
+    """The earliest thumbnail, at most `back` before i, from which every neighbouring pair up to i shows one scene."""
+    if back <= 0 or i <= 0:
+        return i
+    lo = max(0, i - back)
+    seg = a[lo:i + 1] - centre(a)
+    seg = seg / np.maximum(np.linalg.norm(seg, axis=1, keepdims=True), 1e-9)
+    same = (seg[:-1] * seg[1:]).sum(1) >= SAME          # same[j]: thumbnails lo+j and lo+j+1
+    first = i
+    while first > lo and same[first - lo - 1]:
+        first -= 1
+    return first
+
+
+_centres = {}
+
+
+def centre(a):
+    """A film's average vector (of the thumbnails that could be read), worked out once per loaded file."""
+    hit = _centres.get(id(a))
+    if hit is None or hit[0] is not a:
+        good = a[np.linalg.norm(a, axis=1) >= 0.5]
+        hit = _centres[id(a)] = (a, good.mean(0) if len(good) else np.zeros(a.shape[1], dtype=np.float32))
+        if len(_centres) > 400:
+            _centres.clear()
+            _centres[id(a)] = hit
+    return hit[1]
+
+
 def ranked(q, files, per_film, n, skip=None):
-    """[[key, index, cosine]] best first: each film's best few, none within SUPPRESS of a better one of the same film."""
+    """[[key, index, cosine, first]] best first: each film's best few, none within SUPPRESS of a better one of the same
+    film. first: where the hit's scene began (see the top of this file)."""
     hits = []
-    for key, path, upto in files:
+    for key, path, upto, *more in files:
+        back = int(more[0]) if more and more[0] else 0
         try:
             a = load(path)
         except (OSError, ValueError):
@@ -194,7 +230,7 @@ def ranked(q, files, per_film, n, skip=None):
                 break
             if all(abs(int(i) - t) > SUPPRESS for t in taken):
                 taken.append(int(i))
-                hits.append([key, int(i), float(c[i])])
+                hits.append([key, int(i), float(c[i]), scene_start(a, int(i), back)])
     hits.sort(key=lambda h: -h[2])
     return hits[:n]
 
@@ -217,7 +253,7 @@ def like(req):
     t0 = time.time()
     a = load(req["path"])
     q = a[int(req["index"])]
-    key = next((k for k, p, _ in req["files"] if p == req["path"]), None)
+    key = next((f[0] for f in req["files"] if f[1] == req["path"]), None)
     hits = ranked(q, req["files"], int(req.get("per_film") or 2), int(req.get("n") or 60), skip=(key, int(req["index"])))
     for h in hits:
         h[2] = round(h[2], 4)                       # a picture against pictures: the cosine is the score
