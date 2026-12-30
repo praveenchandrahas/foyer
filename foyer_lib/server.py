@@ -216,7 +216,7 @@ def make_handler(cat):
                     d = cat.shapes.for_title(m.group(1))
                     return self.send_json(d) if d else self.send_json({"error": "no arcs for this title"}, 404)
                 if p == "/api/shapes/subtitles":
-                    return self.send_json(cat.shapes.count())
+                    return self.send_json(dict(cat.shapes.count(), kept=cat.subs.status()))
                 if p == "/api/follow":
                     if q.get("pid"):
                         return self.send_json(dict(cat.follow.result(int(q["pid"])), installed=cat.faces.installed()))
@@ -452,6 +452,13 @@ def make_handler(cat):
                     return self.send_json({"ok": True, "test": v})
                 if p == "/api/tour":
                     return self.send_json(cat.playback.tour(b.get("job")))
+                if p == "/api/shapes":
+                    if not self.local():
+                        return self.send_json({"error": "only from this computer"}, 403)
+                    if b.get("action") != "subs-now":
+                        return self.send_json({"error": "unknown action"}, 400)
+                    cat.subs.wake.set()
+                    return self.send_json({"ok": True, "playing": bool(cat.player.now.get("playing"))})
                 if p == "/api/scenesearch":
                     if b.get("action") in ("keep", "forget"):      # a search kept as a Showcase row
                         try:

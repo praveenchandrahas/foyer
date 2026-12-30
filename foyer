@@ -116,6 +116,8 @@ def main(argv):
         cat.faces.start()
         cat.lane.start()
         cat.renderer.start()
+        if cfg.get("subs", True):
+            cat.subs.start()
         cat.finder.start()
         server.serve(cat)
     elif cmd == "open":
@@ -154,8 +156,15 @@ def main(argv):
         if not up(cfg):
             print("Foyer is not running. Start it with: foyer start", file=sys.stderr)
             return 1
-        if (argv[2] if len(argv) > 2 else "") != "subtitles":
-            print("foyer shapes subtitles", file=sys.stderr)
+        sub = argv[2] if len(argv) > 2 else ""
+        if sub == "fetch":
+            req = urllib.request.Request(url(cfg) + "api/shapes", data=json.dumps({"action": "subs-now"}).encode(),
+                                         headers={"Content-Type": "application/json", "X-Foyer": "1"}, method="POST")
+            with urllib.request.urlopen(req, timeout=30) as r:
+                print("Collecting subtitles now." if json.load(r).get("ok") else "Foyer refused.")
+            return 0
+        if sub != "subtitles":
+            print("foyer shapes subtitles | foyer shapes fetch", file=sys.stderr)
             return 1
         with urllib.request.urlopen(url(cfg) + "api/shapes/subtitles", timeout=60) as r:
             c = json.load(r)
@@ -167,6 +176,16 @@ def main(argv):
             print(f"{c['unread']} films' tracks are being read again for their subtitle formats; ask again in a minute.")
         if c["without"]:
             print("Without text subtitles: " + "; ".join(c["without"]))
+        k = c.get("kept") or {}
+        have = k.get("have") or {}
+        o = k.get("opensubtitles") or {}
+        print(f"Kept for reading: {sum(have.values())} (" + (", ".join(f"{n} {w}" for w, n in sorted(have.items())) or "none yet")
+              + f"); {k.get('failed', 0)} tried without luck. Text tracks are copied out between {k.get('hours')} o'clock.")
+        print("OpenSubtitles: " + ("not set (opensubtitles_from in foyer.ini)" if not o.get("set") else
+              ("key set, but no login to download with" if not o.get("login") else
+               f"set; {o['remaining'] if o.get('remaining') is not None else 'unknown'} downloads left today")))
+        if k.get("busy") or k.get("error"):
+            print(k.get("busy") or f"Last error: {k['error']}")
     elif cmd == "scenesearch":
         if not up(cfg):
             print("Foyer is not running. Start it with: foyer start", file=sys.stderr)

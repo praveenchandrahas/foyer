@@ -40,6 +40,10 @@ DEFAULTS = {
     "scores": "yes",
     "faces": "yes",                      # who's on screen when a film is paused (research only; needs tools/faces/install.sh)
     "scenesearch": "yes",                # find a scene by description (needs tools/scenesearch/install.sh)
+    "subs": "yes",                       # collect the films' subtitles for story shapes (files beside, text tracks, OpenSubtitles)
+    "subs_hours": "1-9",                 # the hours when a text track may be copied out of a film (ffmpeg reads the whole file)
+    "opensubtitles_from": "",            # an ini file with [opensubtitles] api_key, username, password (keep it to yourself: chmod 600)
+    "opensubtitles_key": "",             # or set OPENSUBTITLES_API_KEY; the login goes in the file above
     "scenesearch_model": "siglip2",      # siglip2 (SigLIP 2 Base, Apache-2.0) or clip (CLIP ViT-B/32, MIT: faster, English only)
     "scenesearch_python": "",            # the helper's python; empty = ~/.local/share/foyer/scenesearch/venv/bin/python
     "scenesearch_bwlimit": "",           # rclone --bwlimit for the vectors' copy to backup_to (such as 4M); empty = none
@@ -122,7 +126,7 @@ def load():
     s = dict(DEFAULTS)
     if cp.has_section("foyer"):
         s.update({k: v.strip() for k, v in cp.items("foyer")})
-    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library", "gemini_key_from", "scenebook", "webdav_from", "faces_python", "orender_dir", "render_bridges", "scenesearch_python"):
+    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library", "gemini_key_from", "scenebook", "webdav_from", "faces_python", "orender_dir", "render_bridges", "scenesearch_python", "opensubtitles_from"):
         s[k] = os.path.expanduser(s[k])
     if s["ffprobe"]:
         from . import probe
@@ -163,10 +167,12 @@ def load():
         s["reel_scene"] = max(5.0, float(s["reel_scene"] or 180))
     except ValueError:
         s["reel_scene"] = 180.0
-    for k in ("prefer_original_audio", "prefer_imax", "probe", "auto_scenes", "scores", "faces", "faces_on_pause", "render", "scenesearch"):
+    for k in ("prefer_original_audio", "prefer_imax", "probe", "auto_scenes", "scores", "faces", "faces_on_pause", "render", "scenesearch", "subs"):
         s[k] = str(s[k]).lower() in ("yes", "true", "1", "on")
     if not s["tmdb_key"]:
         s["tmdb_key"] = os.environ.get("TMDB_KEY") or _key_from_ini(s["tmdb_key_from"])
+    if not s["opensubtitles_key"]:
+        s["opensubtitles_key"] = os.environ.get("OPENSUBTITLES_API_KEY", "")
     if not s["gemini_key"]:
         s["gemini_key"] = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or _gemini_key_from_file(s["gemini_key_from"])
     s["ipc_socket"] = s["ipc_socket"] or os.environ.get("THEATER_MPV_SOCK") or \

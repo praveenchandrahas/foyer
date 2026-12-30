@@ -121,11 +121,13 @@ the end, weakly. The card hasn't been seen in a browser.
   Feeling arc should become the story's, with the picture's beside it.
 
 ### Part 3: the story, read
-1. **Subtitles**, in this order, English first (prefer SDH: they also note sounds): the `.srt` beside the film; a
-   text track inside it (`ffmpeg -map 0:s:N -f srt`, overnight, stopped when a film starts; it reads the whole file);
-   OpenSubtitles' REST API by TMDB id (free account, 20 downloads a day: **ask the author for the account and API
-   key** when you reach this step; setting in `foyer.ini`). Picture-only subtitle tracks are skipped. Keep them in
-   `shapes/subs/`.
+1. **Subtitles (built 30 Dec, `foyer_lib/subs.py`):** files beside the film, then text tracks copied out at night
+   (`subs_hours`), then OpenSubtitles by TMDB id; kept in `shapes/subs/` with `index.json`. The author chose
+   OpenSubtitles over OCR for the picture-only films and will put their account in a file named by
+   `opensubtitles_from` (`[opensubtitles]` api_key, username, password). Check after the first nights: how many were
+   kept from each source (`foyer shapes subtitles`), that the copies stopped when a film started, and that
+   OpenSubtitles' answers match what `subs.py` expects (it was written from a client's source, not the docs). Do not
+   build OCR for the PGS films.
 2. **Wikipedia plot:** TMDB `external_ids` → Wikidata → the English Wikipedia article → its "Plot" section (the
    MediaWiki API; a User-Agent naming Foyer). Kept with the film's shape file.
 3. **Screenplays:** for films that have one on IMSDb, Script Slug or Daily Script, found by title and year, and
