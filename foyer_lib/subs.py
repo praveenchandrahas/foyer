@@ -28,6 +28,7 @@ import urllib.parse
 import urllib.request
 
 from . import cues as cuelib
+from . import mood as moodlib
 from . import shapes
 from .scenesearch import safe
 
@@ -179,6 +180,7 @@ class Subs:
         self.state = {"busy": None, "error": None, "last": None}
         self.index = self._load()
         self._parsed = {}
+        self._heard = {}                    # key -> (the file it was read from, mood.heard of it)
 
     # ------------------------------------------------------------ what is kept
     def _path(self):
@@ -234,6 +236,19 @@ class Subs:
             with open(p, encoding="utf-8", errors="replace") as f:
                 hit = (sig, cuelib.parse(f.read()))
             self._parsed = {**{k: v for k, v in list(self._parsed.items())[-7:]}, key: hit}       # the last few films
+        return hit[1]
+
+    def heard(self, key):
+        """What a film's subtitles say is heard (mood.heard: the sound and music cues by stem), or None without SDH
+        subtitles. Kept for every film, read again when its file changes."""
+        p = self.file(key)
+        if not p:
+            return None
+        sig = (p, os.path.getmtime(p), os.path.getsize(p))
+        hit = self._heard.get(key)
+        if not hit or hit[0] != sig:
+            hit = (sig, moodlib.heard(self.cues(key) or []))
+            self._heard[key] = hit
         return hit[1]
 
     def retally(self):
