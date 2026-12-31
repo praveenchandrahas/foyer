@@ -482,6 +482,11 @@ def make_handler(cat):
                         return self.send_json(dict(cat.story.packets(), to_read=cat.story.to_read))
                     if b.get("action") == "import":            # the readers' answers (shapes/read/), checked and filed
                         return self.send_json(cat.story.import_())
+                    if b.get("action") == "refuse-subs":       # a film's subtitle file is wrong: another is fetched
+                        key = str(b.get("key") or "")
+                        if not cat.subs.refuse(key, str(b.get("why") or "wrong file")):
+                            return self.send_json({"error": "no file from OpenSubtitles kept for that film"}, 404)
+                        return self.send_json({"ok": True})
                     if b.get("action") != "subs-now":
                         return self.send_json({"error": "unknown action"}, 400)
                     cat.subs.wake.set()

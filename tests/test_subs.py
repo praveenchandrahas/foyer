@@ -247,6 +247,21 @@ class Collect(unittest.TestCase):
         self.assertEqual(self.one(s, "c"), "kept")                          # asked again at once, for the other file
         self.assertEqual(s.index["films"]["tmdb-movie-33"]["file_id"], 9)
 
+    def test_a_file_found_wrong_by_its_reader_is_refused_and_another_fetched(self):
+        self.plans["c"]["pictures"] = 1
+        fake = FakeOS([item(sdh=True, fid=7), item(fid=9)])
+        s = self.new(opensubtitles_key="K", opensubtitles_user="u", opensubtitles_password="p")
+        s.os.urlopen = fake
+        self.assertEqual(self.one(s, "c"), "kept")
+        self.assertFalse(s.refuse("tmdb-movie-11", "x"))                    # nothing kept for that one
+        self.assertTrue(s.refuse("tmdb-movie-33", "its opening is timed at the end"))
+        e = s.index["films"]["tmdb-movie-33"]
+        self.assertEqual((e["refused"], e["tried"], s.file("tmdb-movie-33")), ([7], 0, None))
+        self.assertIn("refused: its opening", e["error"])
+        self.assertTrue(s.wake.is_set())
+        self.assertEqual(self.one(s, "c"), "kept")
+        self.assertEqual(s.index["films"]["tmdb-movie-33"]["file_id"], 9)
+
     def test_no_downloads_left_stops_asking_until_the_reset(self):
         self.plans["c"]["pictures"] = 1
         fake = FakeOS([item(fid=7)], remaining=0)
