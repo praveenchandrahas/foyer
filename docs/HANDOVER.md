@@ -326,6 +326,9 @@ Then, one PR each (merged when CI is green):
    Later, together with CastSpot, this can become screen time that includes off-screen voices.
 8. **Booth mode's heads-up:** alongside what's coming in the soundtrack, the next cue with a countdown
    (`[helicopter approaching]` in 8 s). Cues only, never dialogue, so it doesn't give lines away.
+   **Built 31 Dec** (`booth.heads_up`, "Next sound" on the Booth page): sounds and music only, not people's noises
+   (grunts, sighs, "Cooper sighs", "speaking Russian"); a median of 114 cues a film. Drawn with a stand-in player on
+   the demo library; not yet watched on the rig during a film.
 
 Not wanted: using cues to find intros or the start of the end credits.
 

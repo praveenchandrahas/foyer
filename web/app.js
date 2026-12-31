@@ -2497,6 +2497,7 @@ async function vBooth() {
     <div class="bt-grid"><div class="bt-room"><canvas id="bt-cv" role="img" aria-label="The room, each speaker lit with what it is being sent now. Drag to turn it."></canvas>
         <p class="bt-note" id="bt-note"></p></div>
       <div class="bt-side"><h2>Coming up</h2><ol class="bt-next" id="bt-next"></ol>
+        <h2>Next sound</h2><div class="bt-cue" id="bt-cue"></div>
         <h2>Since the booth opened</h2><div class="bt-peaks" id="bt-peaks"></div></div></div>
     <div class="bt-score"><canvas id="bt-score" aria-label="The film's score: picture and speakers across the running time, with where it is now"></canvas></div></div>`;
   const B = { tid: null, film: null, lanes: null, pos: 0, dur: 0, paused: true, at: performance.now(), names: null, plan: null, peaks: {}, opened: Date.now(), live: false };
@@ -2559,6 +2560,15 @@ async function vBooth() {
         return `<li class="${now ? "now" : left < 30 ? "soon" : ""}"><span class="ic" aria-hidden="true">${MOMENT_ICON[m.kind] || "•"}</span>
           <span class="l">${esc(m.label)}</span><span class="c">${now ? "now" : fmtTime(left)}</span><span class="tx">${esc(m.text)} · at ${fmtTime(m.at)}</span></li>`; }).join("")
         + (B.film?.source === "rendered" ? `<li class="src">from the sound rendered from the file, before EQ and volume</li>` : "");
+    // the heads-up: the next sound or music cue from the film's SDH subtitles, never what is said or sung
+    const cs = B.film?.cues || [], ci = cs.findIndex((c) => c.at > pos - 2);
+    const cueLeft = (c) => c.at <= pos ? "now" : c.at - pos < 60 ? `in ${Math.ceil(c.at - pos)} s` : `in ${fmtTime(c.at - pos)}`;
+    $("#bt-cue").innerHTML = !B.tid ? "" : !B.film ? `<p class="none">Reading the film's subtitles…</p>`
+      : !cs.length ? `<p class="none">No sound cues: no subtitles for the deaf and hard of hearing are kept for this film.</p>`
+      : ci < 0 ? `<p class="none">No more sound cues in the subtitles.</p>`
+      : `<div class="cue-now ${cs[ci].at - pos < 10 ? "soon" : ""} ${cs[ci].kind}"><b>[${esc(cs[ci].text)}]</b><span>${cueLeft(cs[ci])}</span></div>`
+        + cs.slice(ci + 1, ci + 3).map((c) => `<div class="cue-then ${c.kind}"><span>[${esc(c.text)}]</span><span>${cueLeft(c)}</span></div>`).join("")
+        + `<p class="src">from the film's subtitles: sounds and music only, never what is said</p>`;
     const pk = B.peaks, row = (k, l) => `<div><span>${l}</span><b>${pk[k] != null ? `${pk[k].toFixed(1)} dBFS` : "—"}</b></div>`;
     const mins = Math.floor((Date.now() - B.opened) / 60000);
     $("#bt-peaks").innerHTML = B.live ? row("sub", "Sub peak") + row("ceiling", "Ceiling peak") + row("screen", "Screen peak") + row("surrounds", "Surrounds peak")
