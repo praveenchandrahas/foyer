@@ -36,6 +36,10 @@ while True:
         out = json.loads(os.environ.get("FAKE_CREDITS") or '{"ok": true, "start": null, "opening": 0}')
     elif req["op"] == "arcs":
         out = json.loads(os.environ.get("FAKE_ARCS") or '{"ok": true, "feeling": [0.1, -0.1], "pace": [null, 0.5], "n": 2}')
+    elif req["op"] == "mood":
+        with open(os.environ["FAKE_MOOD"]) as f:
+            films = json.load(f)                        # [[key, value, [index, ...]]]
+        out = {"ok": True, "films": films, "secs": 0.1}
     elif req["op"] == "shelves":
         try:
             with open(os.environ["FAKE_SHELVES"]) as f:

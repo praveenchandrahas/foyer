@@ -151,6 +151,19 @@ class RealHelper(unittest.TestCase):
         self.assertGreater(red_["films"][0][3], 0.9)
         self.assertEqual([f[:2] for f in blue_["films"]], [["B", 4]])             # its best over the two descriptions
 
+    def test_a_mood_scores_each_film_by_its_best_share_of_thumbnails(self):
+        red, blue = (220, 20, 20), (20, 20, 220)
+        _, a, _ = self.film("a", [red] * 2 + [blue] * 38)                  # two red scenes in forty
+        _, b, _ = self.film("b", [red] * 20 + [blue] * 20)                 # half of it red
+        _, c, _ = self.film("c", [red, blue])                              # too few thumbnails to say
+        r = self.ask({"op": "mood", "text": "something red", "files": [["A", a, None, 0, 0], ["B", b, None, 0, 0], ["C", c, None, 0, 0]],
+                      "share": 0.05, "least": 3, "why": 3})
+        self.assertEqual([f[0] for f in r["films"]], ["B", "A"])            # one matching scene doesn't decide it
+        picks = r["films"][0][2]
+        self.assertEqual(len(picks), 3)
+        self.assertTrue(all(abs(x - y) >= 9 for x in picks for y in picks if x != y))   # a few minutes apart
+        self.assertTrue(all(p < 20 for p in picks))
+
     def test_the_letterbox_is_cropped_off(self):
         _, a, _ = self.film("a", [(220, 20, 20)], bars=60)
         _, b, _ = self.film("b", [(220, 20, 20)], bars=0)
@@ -193,8 +206,8 @@ class Foyer(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = tmp.name
         self.log, self.hits = os.path.join(self.tmp, "log"), os.path.join(self.tmp, "hits.json")
-        self.shelf_file = os.path.join(self.tmp, "shelves.json")
-        env = mock.patch.dict(os.environ, {"FAKE_SS_LOG": self.log, "FAKE_HITS": self.hits, "FAKE_SHELVES": self.shelf_file})
+        self.shelf_file, self.mood_file = os.path.join(self.tmp, "shelves.json"), os.path.join(self.tmp, "mood.json")
+        env = mock.patch.dict(os.environ, {"FAKE_SS_LOG": self.log, "FAKE_HITS": self.hits, "FAKE_SHELVES": self.shelf_file, "FAKE_MOOD": self.mood_file})
         env.start()
         self.addCleanup(env.stop)
         self.cat = Cat(self.tmp)
@@ -368,6 +381,33 @@ class Foyer(unittest.TestCase):
         self.ss.run()
         self.assertEqual(len(self.requests("shelves")), 2)
 
+    def test_a_mood_answers_with_films_unwatched_first_within_the_time_asked(self):
+        self.ss.run()
+        self.cat.titles["f1"]["meta"]["runtime"] = 150
+        self.cat.titles["f2"]["meta"]["runtime"] = 95
+        self.cat.titles["f1"]["releases"] = [{"id": "rf1"}]
+        self.cat.titles["f2"]["releases"] = [{"id": "rf2", "hist": {"watched": True}}]
+        with open(self.mood_file, "w") as f:
+            json.dump([["tmdb-movie-1", 0.12, [10, 40, 80]], ["tmdb-movie-2", 0.09, [5]]], f)
+        got = self.ss.mood("Epic battles, under 2 hours")
+        self.assertEqual(self.requests("mood")[0]["text"], "Epic battles")                  # the clock isn't for the picture model
+        self.assertEqual((got["films"], got["left_out"]), ([], {"watched": 1, "runtime": 1}))
+        got = self.ss.mood("epic battles", watched=True)
+        self.assertEqual([f["tid"] for f in got["films"]], ["f1", "f2"])
+        a = got["films"][0]
+        self.assertEqual((a["minutes"], a["watched"], [m["at"] for m in a["why"]]), (150, False, [210, 810, 1610]))
+        self.assertTrue(got["films"][1]["watched"])
+        self.assertFalse(got["flat"])                                                        # 0.12 is well above the middle film's
+        with open(self.mood_file, "w") as f:
+            json.dump([["tmdb-movie-1", 0.100, [10]], ["tmdb-movie-2", 0.095, [5]]], f)
+        self.assertTrue(self.ss.mood("something cosy", watched=True)["flat"])
+        # what the words ask of the picture lane: f2's lane is the brighter one
+        self.cat.lanes[self.cat.score_key(self.cat.titles["f2"])]["rows"] = [[200, 200, 200, 900, 80, 0]] * 50
+        by = {f["tid"]: f for f in self.ss.mood("something bright", watched=True)["films"]}
+        self.assertEqual((by["f2"]["parts"], by["f1"]["parts"]), ({"picture": 0.0, "bright": 1.0}, {"picture": 1.0, "bright": 0.0}))
+        with self.assertRaises(ValueError):
+            self.ss.mood("   ")
+
     def test_status_bench_and_not_installed(self):
         self.ss.run()
         st = self.ss.status()
@@ -518,6 +558,13 @@ class Routes(unittest.TestCase):
         cat.finder.keep.assert_called_with("rain", True)
         ask("POST", "/api/scenesearch", {"action": "forget", "q": "rain"}, **{"X-Foyer": "1"})
         cat.finder.keep.assert_called_with("rain", False)
+        cat.finder.mood.return_value = {"films": []}
+        self.assertEqual(ask("GET", "/api/mood?q=quiet%20and%20sad&watched=1")[1], {"films": []})
+        cat.finder.mood.assert_called_with("quiet and sad", watched=True)
+        cat.finder.mood.side_effect = ValueError("say what you're in the mood for")
+        self.assertEqual(ask("GET", "/api/mood?q=")[0], 400)
+        cat.finder.mood.side_effect = scenesearch.SearchError("scene search isn't installed")
+        self.assertEqual(ask("GET", "/api/mood?q=x")[0], 503)
         cat.finder.shelves.return_value = {"shelves": [], "few": []}
         self.assertEqual(ask("GET", "/api/shelves")[1], {"shelves": [], "few": []})
         cat.finder.set_places.return_value = ["a lighthouse"]

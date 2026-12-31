@@ -371,6 +371,10 @@ function vHome() {
   view.innerHTML = `${hero(heroItems)}<div class="rows">
     ${row("Continue watching", cw, (s) => wideCard(s, { sub: s.k === "show" && s.nx ? `S${s.nx.s} · E${s.nx.e}${s.nx.n ? " — " + s.nx.n : ""}` : subLine(s) }))}
     ${row("Next up", nu, (s) => wideCard(s, { sub: `S${s.nx.s} · E${s.nx.e}${s.nx.n ? " — " + s.nx.n : ""}` }), { why: "the next episode of what you're watching" })}
+    ${S.labels.scenesearch ? `<section class="row mood" id="mood"><div class="row-head"><h2>A mood for tonight</h2><span class="why">films whose pictures fit the words, unwatched first</span></div>
+      <form class="find" id="mood-f" role="search"><input id="mood-q" type="search" placeholder="Something cosy and rainy · big and colourful · epic battles, under 2 hours…" autocomplete="off" aria-label="Describe a mood">
+        <label class="mood-w"><input type="checkbox" id="mood-w"${S.moodWatched ? " checked" : ""}> include watched</label><button class="btn gold">Find films</button></form>
+      <p class="lanes-note" id="mood-sub"></p><div id="mood-out"></div></section>` : ""}
     ${S.items.length ? `<section class="glance"><div class="vtiles">${glanceTiles()}</div><a class="more" href="#/insights">Your library and your watching, drawn ›</a></section>` : ""}
     ${row("My List", list, posterCard, { more: "#/list" })}
     ${row("Recently added", recent, posterCard, { more: "#/films?sort=added" })}
@@ -392,6 +396,7 @@ function vHome() {
   </div>`;
   startHero();
   homePlaces();
+  wireMood();
 }
 
 function heroPick(cw) {
@@ -1969,6 +1974,37 @@ async function themesHtml() {
   return R.saved.map((t, n) => `<section class="row theme"><div class="row-head"><h2>${esc(t.q)}</h2><span class="why">${t.error ? esc(t.error) : `${t.moments.length} moments${t.weak ? " · no scene matches well now" : ""}`}</span>
       <span class="grow"></span>${t.moments.length ? `<button class="btn small ghost" data-theme-reel="${n}">＋ Make these a reel</button>` : ""}<button class="btn small ghost" data-theme-forget="${esc(t.q)}">Let go</button></div>
     <div class="rail-wrap"><button class="rail-btn l" aria-label="Scroll left">‹</button><div class="rail">${t.moments.map(themeCard).join("")}</div><button class="rail-btn r" aria-label="Scroll right">›</button></div></section>`).join("");
+}
+// ---- a mood for tonight: films, each with three thumbnails that show why (scenesearch.py, mood.py)
+function moodCard(f) {
+  const s = S.byId.get(f.tid) || { id: f.tid, t: f.title };
+  const len = f.minutes ? ` · ${Math.floor(f.minutes / 60)}h ${f.minutes % 60}m` : "";
+  const why = f.why.map((x) => { const args = esc(JSON.stringify({ release: x.release, at: x.start, label: `${x.title}: ${fmtTime(x.at)}` }));
+    return `<div class="art" data-play="${x.tid}" data-args='${args}' title="Play from ${fmtTime(x.start)}">${imgTag(`/thumb/${x.release}-${x.at}.jpg`, x.title)}<div class="tags"><span class="badge gold">${fmtTime(x.at)}</span></div></div>`; }).join("");
+  const asked = Object.keys(f.parts).filter((k) => k !== "picture");
+  return `<div class="mood-film"><a class="mood-poster" href="#/t/${f.tid}">${ph(s, f.title)}${imgTag(img(s.p) || "", f.title)}</a>
+    <div class="mood-body"><a class="t" href="#/t/${f.tid}">${esc(f.title)}</a><div class="s">${f.year || ""}${len}${f.watched ? " · watched" : ""}${asked.length ? ` · ${asked.map((k) => `${k === "bright" ? "brightness" : "colour"} ${Math.round(f.parts[k] * 100)}%`).join(", ")}` : ""}</div>
+      <div class="mood-why">${why}</div>
+      <div class="mood-act"><button class="btn small" data-play="${f.tid}">${PLAY}Play</button><button class="btn small ghost" data-wl="${f.tid}">${s.wl ? CHECK : PLUS}My List</button><button class="btn small ghost" data-programme="${f.tid}">Programme</button></div></div></div>`;
+}
+function showMood(R) {
+  const out = $("#mood-out"), sub = $("#mood-sub"); if (!out) return;
+  const a = R.asked, said = [a.max ? `under ${a.max} min` : "", a.min ? `over ${a.min} min` : "",
+    ...Object.entries(a.traits).map(([k, v]) => (k === "bright" ? (v > 0 ? "bright" : "dark") : (v > 0 ? "colourful" : "muted")))].filter(Boolean);
+  const left = [R.left_out.watched ? `${R.left_out.watched} watched left out` : "", R.left_out.runtime ? `${R.left_out.runtime} too long or short` : ""].filter(Boolean);
+  sub.textContent = `${R.films.length ? `${R.films.length} of ${R.looked} films` : "Nothing fits"}${said.length ? ` · asked of the picture and the clock: ${said.join(", ")}` : ""}${left.length ? ` · ${left.join(", ")}` : ""}${R.flat ? " · the pictures hardly tell the films apart on this: a weak answer" : ""}`;
+  out.innerHTML = `<div class="mood-grid">${R.films.map(moodCard).join("")}</div>`;
+}
+function wireMood() {
+  const f = $("#mood-f"); if (!f) return;
+  if (S.mood) { $("#mood-q").value = S.mood.query; showMood(S.mood); }
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const q = $("#mood-q").value.trim(); if (!q) return;
+    S.moodWatched = $("#mood-w").checked;
+    $("#mood-sub").textContent = "Looking…";
+    try { S.mood = await api(`/api/mood?q=${encodeURIComponent(q)}${S.moodWatched ? "&watched=1" : ""}`); showMood(S.mood); } catch (err) { $("#mood-sub").textContent = err.message; }
+  });
 }
 // ---- shelves by place: each place searched across every film's thumbnails in the background (scenesearch.py)
 const shelfWhy = (sh) => `${sh.n} film${sh.n === 1 ? "" : "s"} · about ${sh.minutes} min there`;

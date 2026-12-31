@@ -241,7 +241,13 @@ The brief, as given:
 - Rows on Showcase (and a few on Home, rotating), each with how many films and minutes it holds. Worked out in the
   background after each round of vectors, never while a film plays.
 
-### A mood for tonight
+### A mood for tonight (done 31 Dec)
+Built: the helper's `mood` op, `foyer_lib/mood.py` (the words read for the clock and the picture lane, the ranking),
+`SceneSearch.mood`, `GET /api/mood`, the box on Home with Play, My List and Programme. Left: the score arc ("tense",
+"warm") when the audio pass makes it, and the subtitles' sound cues (section 12, use 6). Abstract moods are weak, and
+the answer says so.
+
+The brief, as given:
 - A box on Home: "something cosy and rainy", "big, loud and colourful", "quiet and sad". The description is turned
   into a vector like a Find a scene search, and each **film** is scored by how much of it is near that description
   (the mean of its best 5% of thumbnails, so one matching scene doesn't decide it).
