@@ -270,6 +270,19 @@ class Subs:
         e.pop("file", None)
         self._save()
 
+    def refuse(self, key, why):
+        """Drop a film's file from OpenSubtitles as wrong (another film's, mis-timed, ...), never to be taken again, and
+        ask for another at once. False when the film has no such file."""
+        with self.lock:
+            e = self.index["films"].get(key) or {}
+            if not self.file(key) or e.get("src") != "opensubtitles":
+                return False
+            self._failed(key, f"refused: {why}"[:200], refused=list(e.get("refused") or []) + [e.get("file_id")])
+            e["tried"] = 0
+            self._save()
+        self.wake.set()
+        return True
+
     def cover(self, t, text):
         """How much of the film (up to the credits) a subtitle file's lines reach, as a share; None if not known."""
         a = self.cat.shapes.arcs(t) if hasattr(self.cat.shapes, "arcs") else None

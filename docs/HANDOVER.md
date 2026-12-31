@@ -144,8 +144,8 @@ the end, weakly. Seen in Chrome on the real library on 31 Dec: it draws; loudnes
    subtitles (all filed); the story arc and turning points are on the film's page and in the shapes.** Numbers in the
    README's Status. Not built yet: the score arc in the packets (no audio pass yet), the screenplay (step 3), the
    comparison of the two readers (needs Gemini). Ask the author whether the story shapes fit films they know (step 5).
-   Known data issue: John Wick's OpenSubtitles file repeats the opening at its end; a duplicate check on kept files
-   would catch it.
+   John Wick's OpenSubtitles file had its opening scenes timed at the end (not a duplicate: no simple check finds
+   it); it was refused with `foyer shapes refuse-subs` on 31 Dec, so the film is read again once another file comes.
    - `foyer shapes packets` writes `shapes/to-read/<key>.json` for every film whose inputs are ready and changed since
      its last reading: the 100 slices, each with its subtitle lines (SDH cues kept) and its score-arc value, the
      Wikipedia plot, and the screenplay's scenes placed on the slices by dialogue matching. Beside them,
