@@ -705,18 +705,20 @@ function vSearch(r) {
     words.length ? S.scenes.filter((x) => { const t = S.byId.get(x.tid)?.t || "", m = matcher(`${x.name} ${t} ${x.epname || ""}`, [x.name, t, x.epname]); return words.every((w) => how(m, w)); }) : []];
   let [res, ppl, scenes] = find(matches), close = false;
   if (words.length && !res.length && !ppl.length && !scenes.length) { [res, ppl, scenes] = find(near); close = !!(res.length || ppl.length || scenes.length); }
-  const groups = [["Films", (s) => s.k === "film" || s.k === "concert", posterCard, ""], ["Series", (s) => s.k === "show", posterCard, ""],
-    ["Intros", (s) => s.k === "intro", (s) => wideCard(s), " wide"], ["Showcase", (s) => ["demo", "test", "music"].includes(s.k), (s) => wideCard(s), " wide"],
-    ["Movie scenes", (s) => s.k === "clip", (s) => wideCard(s), " wide"]];
+  // films and series you have, then those you don't (filled in by findNew), then scenes, then the rest
+  const group = ([title, fn, render, cls]) => { const g = res.filter(fn); return g.length ? `<h2 class="group-title">${title} · ${g.length}</h2><div class="grid${cls}">${g.slice(0, 120).map(render).join("")}</div>` : ""; };
+  const yours = [["Films", (s) => s.k === "film" || s.k === "concert", posterCard, ""], ["Series", (s) => s.k === "show", posterCard, ""]];
+  const later = [["Intros", (s) => s.k === "intro", (s) => wideCard(s), " wide"], ["Showcase", (s) => ["demo", "test", "music"].includes(s.k), (s) => wideCard(s), " wide"]];
   const help = `<div class="search-help">Type words, or narrow with
     ${["year:2010-2019", "rating:8", "dir:nolan", "actor:\"tom hardy\"", "genre:sci", "lang:te", "runtime:<100", "atmos", "dtsx", "dv", "imax", "4k", "3d", "unwatched", "is:scene", "in:\"Reference Scenes\""].map((x) => `<code data-ins="${esc(x)}">${esc(x)}</code>`).join(" ")}</div>`;
   view.innerHTML = `<div class="page"><div class="page-head"><h1>${q.trim() ? `Results for “${esc(q)}”` : "Search"}</h1>${q.trim() ? `<span class="count">${res.length}</span>` : ""}</div>${help}
     ${close ? `<p class="near">Nothing matches “${esc(q)}” exactly. These are spelled nearly like it.</p>` : ""}
     ${ppl.length ? `<div class="filters">${ppl.map(([p, n]) => `<a class="chip" href="#/p/${encodeURIComponent(p)}">${esc(p)}<span class="n">${n}</span></a>`).join("")}</div>` : ""}
+    ${yours.map(group).join("")}<div id="findnew"></div>
     ${scenes.length ? `<h2 class="group-title">Scenes · ${scenes.length}</h2><div class="grid wide">${scenes.map((x) => sceneCard(x)).join("")}</div>` : ""}
-    ${groups.map(([title, fn, render, cls]) => { const g = res.filter(fn); return g.length ? `<h2 class="group-title">${title} · ${g.length}</h2><div class="grid${cls}">${g.slice(0, 120).map(render).join("")}</div>` : ""; }).join("")}
-    ${q.trim() && !res.length && !scenes.length ? `<div class="empty">Nothing found for “${esc(q)}”.</div>` : ""}<div id="findnew"></div></div>`;
-  findNew(words.join(" "));
+    ${group(["Movie scenes", (s) => s.k === "clip", (s) => wideCard(s), " wide"])}${later.map(group).join("")}
+    ${q.trim() && !res.length && !scenes.length ? `<div class="empty">Nothing found for “${esc(q)}”.</div>` : ""}</div>`;
+  findNew(words.join(" "), new Set(res.map((s) => s.id)));
 }
 
 // ---- what you don't have: TMDB finds it, your addons know copies, Foyer relays the one you pick
@@ -768,12 +770,14 @@ async function vDiscoverList(r, key) {
   }, { rootMargin: "1200px" });
   if (more) io.observe(end);
 }
-function findNew(q) {
+// shown: ids of the library titles already in the results, so TMDB's copy of one isn't listed twice
+function findNew(q, shown = new Set()) {
   clearTimeout(findT); const seq = ++findSeq;
   if (!S.labels.find || q.length < 2) return;
   const row = (name, l) => l.length ? `<h2 class="group-title">${name} · ${l.length}</h2><div class="grid">${l.map(onlineCard).join("")}</div>` : "";
-  const show = (l) => { const box = $("#findnew"); if (box && seq === findSeq)
-    box.innerHTML = row("Films not in your library", l.filter((c) => c.kind === "movie")) + row("Series online", l.filter((c) => c.kind === "tv")); };
+  const show = (l) => { const box = $("#findnew"); if (!box || seq !== findSeq) return;
+    l = l.filter((c) => !shown.has(c.have));
+    box.innerHTML = row("Films not in your library", l.filter((c) => c.kind === "movie")) + row("Series not in your library", l.filter((c) => c.kind === "tv")); };
   if (FOUND.has(q)) { show(FOUND.get(q)); return; }
   findT = setTimeout(async () => {
     try { const l = await api(`/api/find?q=${encodeURIComponent(q)}`); l.forEach((c) => FOUND.set(`${c.kind}-${c.id}`, c)); FOUND.set(q, l); show(l); } catch {}
