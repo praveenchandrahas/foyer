@@ -24,6 +24,8 @@ img { display: block; }
 .top { position: fixed; inset: 0 0 auto 0; z-index: 50; height: 68px; display: flex; align-items: center; gap: 28px; padding: 0 var(--pad);
   background: linear-gradient(to bottom, rgba(8,8,11,.92), rgba(8,8,11,.55) 70%, rgba(8,8,11,0)); transition: background .3s; }
 .top.solid { background: rgba(10,10,14,.86); backdrop-filter: blur(18px) saturate(1.4); border-bottom: 1px solid var(--line); }
+/* a section jumped to (#/t/<id>?at=shape, ?at=versions, a search) starts below the fixed bar, not under it */
+.section[id], #find { scroll-margin-top: 84px; }
 .brand { display: flex; align-items: center; gap: 10px; flex: none; }
 .brand-mark { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-weight: 800; font-size: 17px; color: #120d03;
   background: linear-gradient(135deg, var(--gold2), #c98a2b); box-shadow: 0 0 24px rgba(232,182,90,.35); }
