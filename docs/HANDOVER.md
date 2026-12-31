@@ -308,6 +308,8 @@ Then, one PR each (merged when CI is green):
 
 1. **Songs in the film.** `♪` lines that name a song and artist, or quote lyrics under a named song, become the film's
    song list with timestamps, on its page; click to jump. Only what the subtitles name: no guessing, no AcoustID.
+   **Built 31 Dec** (`cues.songs`, `/api/songs/<id>`, the film page's Songs section). The kept files name no song;
+   the list is the stretches they describe or sing (89 in 19 of 36 films). Check a few by ear on the rig.
 2. **An answer key for the sound models.** Use the cues as human-written labels to measure CLAP (section 8, Part 2):
    how often it says "music" where the subtitles say music, "rain" where they say rain, and so on, on the 102 films.
    Set CLAP's thresholds from those numbers and put them in the README. (The cues are incomplete: an unlabelled

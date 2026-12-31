@@ -236,6 +236,12 @@ def make_handler(cat):
                                            "installed": cat.faces.installed()})
                 if p == "/api/booth":
                     return self.send_json(cat.booth.now())
+                m = re.fullmatch(r"/api/songs/([0-9a-f]{12})", p)
+                if m:
+                    t = cat.titles.get(m.group(1))
+                    if not t:
+                        return self.send_json({"error": "no such title"}, 404)
+                    return self.send_json({"songs": cat.subs.songs(cat.score_key(t))})
                 m = re.fullmatch(r"/api/booth/([0-9a-f]{12})", p)
                 if m:
                     got = cat.booth.for_title(m.group(1))

@@ -1080,6 +1080,7 @@ async function vTitle(r) {
     <div class="lanes-plot"><canvas id="lanes-cv" tabindex="0" role="img" aria-label="The film's score: where the sound sat, between screen, surrounds and ceiling, the sub, and the picture: how much is near black, its colour, brightness and colourfulness. Arrow keys move along it, Enter plays from there."></canvas><div class="lanes-tip" id="lanes-tip" hidden></div></div></div>
     <p class="lanes-note" id="lanes-note"></p></div>`;
   if (d.lanes && !d.seasons) html += `<div class="section" id="shape" hidden></div>`;
+  if (["film", "concert"].includes(d.kind)) html += `<div class="section" id="songs" hidden></div>`;
   if (d.seasons && d.scenes?.length) html += `<div class="section" id="scenes"><h2>Scenes<span class="why">the episodes' showpiece moments — play starts right there</span></h2>
     <div class="rail-wrap"><div class="rail" style="padding-left:0">${d.scenes.map((x) => sceneCard(x, { edit: true, film: false })).join("")}</div></div>
     <div class="btns" style="margin-top:12px"><button class="btn small ghost" data-scene-auto="${d.summary.id}">✦ Auto-find scenes</button></div></div>`;
@@ -1099,6 +1100,7 @@ async function vTitle(r) {
   view.innerHTML = html;
   if (d.lanes) initLanes(id, d);
   if (d.lanes && !d.seasons) initShape(id);
+  if (["film", "concert"].includes(d.kind)) initSongs(id);
   if (r.q.at) requestAnimationFrame(() => document.getElementById(r.q.at)?.scrollIntoView({ block: "start" }));   // #/t/<id>?at=versions
 }
 function scenesHtml(d, base) {
@@ -1512,6 +1514,21 @@ async function initShape(id) {
     const sec = Math.floor(f * a.secs);
     play(id, { at: sec, label: `From ${fmtTime(sec)}` });
   });
+}
+// Songs: where the film's SDH subtitles say a song is heard. Only what they say: a song they don't name stays unnamed.
+async function initSongs(id) {
+  let a; try { a = await api(`/api/songs/${id}`); } catch { return; }
+  const box = $("#songs"); if (!box || !a.songs?.length) return;
+  const named = a.songs.filter((x) => x.song).length;
+  const what = (x) => x.song ? `<b>${esc(x.song.title)}</b>${x.song.artist ? ` <span class="dim">${esc(x.song.artist)}</span>` : ""}`
+    : x.first ? `<b>“${esc(x.first)}…”</b>${x.cue ? ` <span class="dim">${esc(x.cue)}</span>` : ""}` : `<b>${esc(x.cue)}</b>`;
+  box.hidden = false;
+  box.innerHTML = `<h2>Songs<span class="why">where the subtitles say a song is heard — click to play from there</span></h2>
+    <ol class="songs">${a.songs.map((x) => `<li><button class="song-go" data-at="${Math.floor(x.at)}" title="Play from here"><span class="t">${fmtTime(x.at)}</span>${what(x)}
+      <span class="dim">${x.to - x.at >= 60 ? fmtTime(x.to - x.at) : `${Math.max(1, Math.round(x.to - x.at))} s`}</span></button></li>`).join("")}</ol>
+    <p class="lanes-note">From the film's subtitles for the deaf and hard of hearing: ${named ? `${named} named, the rest` : "none of them named; each is"} shown by its first sung line or by how the subtitles describe it. Nothing is looked up or guessed.</p>`;
+  if (new URLSearchParams(location.hash.split("?")[1] || "").get("at") === "songs") box.scrollIntoView({ block: "start" });
+  box.querySelectorAll(".song-go").forEach((b) => b.addEventListener("click", () => { const sec = +b.dataset.at; play(id, { at: sec, label: `From ${fmtTime(sec)}` }); }));
 }
 const SHAPE_NAMES = { rags: "Rags to riches", tragedy: "Riches to rags", hole: "Man in a hole", icarus: "Icarus", cinderella: "Cinderella", oedipus: "Oedipus" };
 async function vShapes() {
