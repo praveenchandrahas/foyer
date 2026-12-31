@@ -43,6 +43,7 @@ DEFAULTS = {
     "subs": "yes",                       # collect the films' subtitles for story shapes (files beside, text tracks, OpenSubtitles)
     "subs_hours": "1-9",                 # the hours when a text track may be copied out of a film (ffmpeg reads the whole file); off: never
     "opensubtitles_from": "",            # an ini file with [opensubtitles] api_key, username, password (keep it to yourself: chmod 600)
+    "pdftotext": "",                     # for Script Slug's screenplays; empty = found on the PATH; off = that site isn't asked
     "opensubtitles_key": "",             # or set OPENSUBTITLES_API_KEY; the login goes in the file above
     "scenesearch_model": "siglip2",      # siglip2 (SigLIP 2 Base, Apache-2.0) or clip (CLIP ViT-B/32, MIT: faster, English only)
     "scenesearch_python": "",            # the helper's python; empty = ~/.local/share/foyer/scenesearch/venv/bin/python

@@ -496,12 +496,12 @@ class Subs:
                     self.run()
                 except Exception as e:                  # the job must say why, never die
                     self.state["error"] = f"{type(e).__name__}: {e}"
-            plots = getattr(self.cat, "plots", None)    # the films' plots from Wikipedia: small, so on any line
-            if plots and not self._busy():
-                try:
-                    plots.run()
-                except Exception as e:
-                    plots.state["error"] = f"{type(e).__name__}: {e}"
+            for job in (getattr(self.cat, "plots", None), getattr(self.cat, "scripts", None)):   # plots, screenplays: small, so on any line
+                if job and not self._busy():
+                    try:
+                        job.run()
+                    except Exception as e:
+                        job.state["error"] = f"{type(e).__name__}: {e}"
             self.wake.wait(EVERY_S)
 
     def status(self):
