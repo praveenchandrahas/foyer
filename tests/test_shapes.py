@@ -261,10 +261,12 @@ class Story(Average):
                  {"at": at(29, 2), "secs": 3000, "id": "f3"},                      # the same film the same night: once
                  {"at": at(30, 21), "secs": 600, "id": "f4"},                      # ten minutes: a glance
                  {"at": at(30, 22), "secs": 3000, "id": "f4", "scene": True},     # a scene isn't an evening
-                 {"at": at(31, 21), "secs": 3000, "id": "gone"}]                   # not in the library any more
+                 {"at": at(31, 21), "secs": 3000, "id": "gone"},                   # not in the library any more
+                 {"at": at(31, 23), "secs": 3000, "id": "demo"}]                   # a demo isn't an evening's film
         with open(os.path.join(self.tmp.name, "plays.jsonl"), "w") as f:
             f.write("".join(json.dumps(p) + "\n" for p in plays))
         self.cat.by_path = {"/f1.mkv": {"id": "f1"}, "/f5.mkv": {"id": "f5"}}
+        self.titles["demo"] = {"id": "demo", "kind": "demo", "title": "demo"}
         hist = {"/f1.mkv": {"watched": True, "updated": at(26, 20)},            # a Saturday, before the log began
                 "/f5.mkv": {"watched": False, "updated": at(27, 20)}}
         self.cat.store = types.SimpleNamespace(history=lambda: hist)
