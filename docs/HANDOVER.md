@@ -185,7 +185,8 @@ the end, weakly. Seen in Chrome on the real library on 31 Dec: it draws; loudnes
 - "An evening by shape" as a programme choice; on Insights, the shapes picked by night of the week.
 - In mpv, a key (`script-message foyer-shape`, bound in the author's input.conf) that draws the film's arc as an OSD
   overlay on the picture, with a marker for now and the turning points, for about 8 seconds. It must show on the
-  projector, in mpv's own picture.
+  projector, in mpv's own picture. **Built 31 Dec** (`shapes.osd`, `Catalog.shape_in_player`); left: the author binds a
+  key and sees it on the projector.
 
 ### Part 5: the music
 - **Find a sound:** a box beside Find a scene that searches the stored CLAP vectors by description ("a choir", "a

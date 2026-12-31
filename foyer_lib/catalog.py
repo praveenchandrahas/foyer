@@ -20,6 +20,7 @@ from .player import Player, clock
 INDIAN = {"te", "hi", "ta", "ml", "kn", "bn", "mr", "pa", "gu"}
 SCAN_FORMAT = 2                 # raise it when scan.build() changes what it returns
 OBJECT_CHIPS = ("Atmos", "DTS:X", "Auro-3D")
+SHAPE_OSD = 61                  # the id of the film's shape on mpv's picture (osd-overlay)
 REEL_WHOLE = ("demo", "clip", "music", "test", "intro")        # what goes into a reel as it is; of a film, only scenes do
 
 
@@ -101,6 +102,8 @@ class Catalog:
         self.blind = blind.BlindTests(self)
         self.recorder.hold = self.blind.holds
         self.player.on_faces = self._faces_from_player
+        self.player.on_shape = self.shape_in_player
+        self._shape_shown = 0
         self.player.relayed = self.playback.relayed_path
         self.dav = webdav.from_config(cfg)
         if self.dav:
@@ -885,6 +888,37 @@ class Catalog:
             self.faces.identify()
         except faces.FaceError as e:
             self.player.command(["show-text", f"Who's on screen: {e}", 5000])
+
+    def shape_in_player(self):
+        """Draw the playing film's arc on mpv's picture for OSD_S seconds (script-message foyer-shape): its story as read,
+        with the turning points, else the feeling of its pictures; a marker for now. The reason in mpv's text when not."""
+        pl = self.player
+        now = pl.now or {}
+        if not now.get("playing"):
+            return False
+        t = self.titles.get(now.get("id") or "")
+        a = self.shapes.arcs(t) if t and t["kind"] == "film" else None
+        f = self.shapes.feeling(t, a) if a else None
+        if not (f and a.get("secs")):
+            pl.command(["show-text", "No shape for this one: " + ("it isn't a film in the library" if not t or t["kind"] != "film"
+                                                                   else "its pictures haven't been looked at yet"), 4000])
+            return False
+        arc, shape, src = f
+        st = self.shapes.story(t) if src == "story" else None
+        turns = [st["turning_points"][k]["slice"] for k, _, _ in story.TURNS] if st else None
+        label = (f"{st['main_character']}'s story" if st else "Feeling of the pictures") + f" · {shape.get('name') or 'no clear shape'}"
+        pos = now.get("pos")
+        ass = shapes.osd(arc, pos / a["secs"] if isinstance(pos, (int, float)) else None, turns, label)
+        w, h = shapes.OSD_RES
+        r = pl.command({"name": "osd-overlay", "id": SHAPE_OSD, "format": "ass-events", "data": ass, "res_x": w, "res_y": h, "z": 5})
+        self._shape_shown = mark = time.monotonic()
+
+        def clear():
+            time.sleep(shapes.OSD_S)
+            if self._shape_shown == mark:                       # not shown again since
+                pl.command({"name": "osd-overlay", "id": SHAPE_OSD, "format": "none", "data": ""})
+        threading.Thread(target=clear, daemon=True).start()
+        return bool(r and r.get("error") == "success")
 
     def _go_on_from_player(self):
         try:

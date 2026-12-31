@@ -254,6 +254,45 @@ class Story(Average):
         self.assertEqual((self.sh.for_title("f0")["shape"]["id"], self.sh.for_title("f0")["story"]), ("rags", None))
 
 
+class OnThePicture(unittest.TestCase):
+    """The film's arc in mpv's own picture (script-message foyer-shape)."""
+    def test_the_drawing(self):
+        arc = [math.sin(i / 15) for i in range(100)]
+        ass = shapes.osd(arc, 0.5, [10, 30, 50, 70, 90], "Cooper's story · {Man} in a hole")
+        lines = ass.split("\n")
+        self.assertEqual(len(lines), 2 + 1 + 10 + 2)                # box, label, line, 5 marks and numbers, now and its word
+        self.assertIn("Cooper's story · (Man) in a hole", lines[1])  # braces would start an ASS tag
+        self.assertTrue(lines[-1].endswith("}now"))
+        self.assertIn("\\pos(640,", lines[-1])                    # halfway: the middle of the box
+        self.assertTrue(lines[3 + 9].endswith("}5"))
+        self.assertIn("\\pos(1110,", shapes.osd(arc, 1.7).split("\n")[-1])   # after the credits: at the end
+        self.assertEqual(len(shapes.osd([0.0] * 100).split("\n")), 3)          # flat, no marks, no now: still drawn
+
+    def test_asked_from_mpv(self):
+        sent = []
+        pl = types.SimpleNamespace(now={"playing": True, "id": "a", "pos": 500.0},
+                                   command=lambda c, timeout=2.0: sent.append(c) or {"error": "success"})
+        film = {"id": "a", "kind": "film"}
+        story = {"arc": [i / 99 for i in range(100)], "main_character": "Cooper",
+                 "turning_points": {k: {"slice": s} for k, s in zip(("opportunity", "change_of_plans", "point_of_no_return", "major_setback", "climax"), (10, 30, 50, 70, 90))}}
+        sh = types.SimpleNamespace(arcs=lambda t: {"secs": 1000}, story=lambda t: story,
+                                   feeling=lambda t, a=None: (story["arc"], {"name": "Rags to riches"}, "story"))
+        cat = types.SimpleNamespace(player=pl, titles={"a": film}, shapes=sh, _shape_shown=0)
+        self.assertTrue(catalog.Catalog.shape_in_player(cat))
+        o = sent[0]
+        self.assertEqual((o["name"], o["id"], o["format"], o["res_x"], o["res_y"]), ("osd-overlay", catalog.SHAPE_OSD, "ass-events", 1280, 720))
+        self.assertIn("Cooper's story · Rags to riches", o["data"])
+        self.assertIn("\\pos(640,", o["data"].split("\n")[-1])                  # 500 of 1000 s
+        sh.feeling = lambda t, a=None: None
+        sent.clear()
+        self.assertFalse(catalog.Catalog.shape_in_player(cat))
+        self.assertEqual(sent[0][0], "show-text")
+        self.assertIn("haven't been looked at", sent[0][1])
+        pl.now = {"playing": False}
+        sent.clear()
+        self.assertFalse(catalog.Catalog.shape_in_player(cat))
+        self.assertEqual(sent, [])
+
 
 if __name__ == "__main__":
     unittest.main()
