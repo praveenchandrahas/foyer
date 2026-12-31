@@ -236,6 +236,23 @@ class Story(Average):
         self.assertEqual(self.sh.for_title("f5")["like"], [])
         self.assertIsNone(self.sh.for_title("nope"))
 
+    def test_a_story_read_becomes_the_films_feeling_and_shape(self):
+        tragedy = [round(v / 3, 3) for v in shapes.SHAPES["tragedy"][2]]
+        tps = {k: {"slice": s, "line": k} for k, s in zip(("opportunity", "change_of_plans", "point_of_no_return", "major_setback", "climax"),
+                                                          (10, 25, 50, 75, 90))}
+        stories = {"f0": {"arc": tragedy, "turning_points": tps, "main_character": "Ann", "reader": "claude:x", "date": "2026-12-31",
+                          "current": True}}
+        self.cat.story = types.SimpleNamespace(get=lambda key: stories.get(key))
+        f = self.sh.for_title("f0")                                       # its pictures rise; its story falls
+        self.assertEqual((f["shape"]["id"], f["picture_shape"]["id"]), ("tragedy", "rags"))
+        self.assertEqual((f["story"]["main_character"], f["story"]["turning_points"]["climax"]["slice"]), ("Ann", 90))
+        d = self.sh.by_shape()
+        got = {g["id"]: [(x["tid"], x["from"]) for x in g["films"]] for g in d["shapes"]}
+        self.assertIn(("f0", "story"), got["tragedy"])
+        self.assertEqual((got["rags"], d["read"]), ([], 1))
+        stories["f0"]["current"] = False                                  # read from other subtitles or plot: not used
+        self.assertEqual((self.sh.for_title("f0")["shape"]["id"], self.sh.for_title("f0")["story"]), ("rags", None))
+
 
 
 if __name__ == "__main__":

@@ -231,23 +231,47 @@ class Shapes:
         return out
 
     # ------------------------------------------------------------ the library by shape
+    def story(self, t):
+        """The film's story as read (story.py), when it was read from the inputs it has now: {"arc", "turning_points",
+        "main_character", "reader", "date", "shape"}; else None."""
+        st = getattr(self.cat, "story", None)
+        s = st.get(self.cat.score_key(t)) if st else None
+        if not s or not s.get("current") or len(s.get("arc") or []) != POINTS:
+            return None
+        return {k: s[k] for k in ("arc", "turning_points", "main_character", "reader", "date")} | {"shape": name_shape(s["arc"])}
+
+    def feeling(self, t, a=None):
+        """(the film's feeling arc, its shape, where it comes from: "story" or "picture"), or None. The story's, as read
+        from the dialogue and plot, where there is one; else the picture's (how the thumbnails look)."""
+        s = self.story(t)
+        if s:
+            return s["arc"], s["shape"], "story"
+        a = a or self.arcs(t)
+        if a and a.get("feeling"):
+            return a["feeling"], a.get("shape") or {}, "picture"
+        return None
+
     def for_title(self, tid):
-        """What the film's page draws: its arcs, its shape, and the five films shaped most like it; None without arcs."""
+        """What the film's page draws: its arcs, its shape, and the five films shaped most like it; None without arcs.
+        With a story read, "story" holds it, "shape" is the story's and "picture_shape" the picture's."""
         t = self.cat.titles.get(tid)
         a = self.arcs(t) if t and t.get("kind") == "film" else None
         if not a:
             return None
         out = {k: a.get(k) for k in ("points", "secs", "bright", "colour", "loud", "sound", "pace", "feeling", "tension", "tension_of", "shape")}
-        out["like"] = self.like(t) if a.get("feeling") else []
+        out["story"] = self.story(t)
+        if out["story"]:
+            out["picture_shape"], out["shape"] = out["shape"], out["story"]["shape"]
+        out["like"] = self.like(t) if self.feeling(t, a) else []
         return out
 
     def _feelings(self):
-        """{title id: (title, smoothed z-scored feeling arc, shape)} for every film that has one."""
+        """{title id: (title, smoothed z-scored feeling arc, shape, "story" or "picture")} for every film that has one."""
         out = {}
         for t, _ in self.films():
-            a = self.arcs(t)
-            if a and a.get("feeling"):
-                out[t["id"]] = (t, zscores(smooth(a["feeling"], SMOOTH)), a.get("shape") or {})
+            f = self.feeling(t)
+            if f:
+                out[t["id"]] = (t, zscores(smooth(f[0], SMOOTH)), f[1], f[2])
         return out
 
     def like(self, t, n=5):
@@ -256,7 +280,7 @@ class Shapes:
         me = fs.get(t["id"])
         if not me:
             return []
-        near = sorted(((dtw(me[1], z), o) for tid, (o, z, _) in fs.items() if tid != t["id"]), key=lambda x: x[0])[:n]
+        near = sorted(((dtw(me[1], z), o) for tid, (o, z, *_) in fs.items() if tid != t["id"]), key=lambda x: x[0])[:n]
         return [{"tid": o["id"], "title": (o.get("meta") or {}).get("title") or o.get("title"), "year": (o.get("meta") or {}).get("year"),
                  "distance": round(d, 3), "shape": (fs[o["id"]][2] or {}).get("name")} for d, o in near]
 
@@ -264,23 +288,26 @@ class Shapes:
         """The library grouped by shape: [{"id", "name", "how", "films": [{"tid", "title", "year", "distance", "arc"}]}],
         the six shapes in Reagan's order, then the films with no clear shape; within a group the best fit first."""
         groups = {k: [] for k in list(SHAPES) + [None]}
-        waiting = 0
+        waiting, read = 0, 0
         for t, _ in self.films():
             a = self.arcs(t)
             if not a:
                 continue
-            if not a.get("shape"):
+            f = self.feeling(t, a)
+            if not f or not f[1]:
                 waiting += 1
                 continue
-            sh, m = a["shape"], t.get("meta") or {}
+            arc, sh, src = f
+            read += src == "story"
+            m = t.get("meta") or {}
             groups[sh["id"]].append({"tid": t["id"], "title": m.get("title") or t.get("title"), "year": m.get("year"), "distance": sh["near"][0][1],
-                                     "nearest": SHAPES[sh["near"][0][0]][0], "arc": [round(v, 2) for v in zscores(smooth(a["feeling"], SMOOTH))]})
+                                     "nearest": SHAPES[sh["near"][0][0]][0], "arc": [round(v, 2) for v in zscores(smooth(arc, SMOOTH))], "from": src})
         out = []
         for k, films in groups.items():
             films.sort(key=lambda f: f["distance"])
             out.append({"id": k, "name": SHAPES[k][0] if k else "No clear shape", "how": SHAPES[k][1] if k else "two shapes fit about as well",
                         "template": [round(v, 2) for v in SHAPES[k][2]] if k else None, "films": films})
-        return {"points": POINTS, "shapes": out, "waiting": waiting}
+        return {"points": POINTS, "shapes": out, "waiting": waiting, "read": read}
 
     # ------------------------------------------------------------ the library's average film
     def average(self):
