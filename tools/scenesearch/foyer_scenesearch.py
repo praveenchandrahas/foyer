@@ -79,8 +79,15 @@ class Model:
         self.torch, self.name = torch, name
         repo = MODELS[name]
         cache = os.path.join(DIR, "models")
-        self.proc = AutoProcessor.from_pretrained(repo, cache_dir=cache)
-        self.model = AutoModel.from_pretrained(repo, cache_dir=cache).eval()
+        # The model kept on the disk first: asked for by name, transformers checks the Hub for a newer copy each time the
+        # helper starts, which on a slow or broken line took over two minutes (31 Dec 2026) before giving up and using the
+        # one on the disk. Only a model not fetched yet is fetched.
+        try:
+            self.proc = AutoProcessor.from_pretrained(repo, cache_dir=cache, local_files_only=True)
+            self.model = AutoModel.from_pretrained(repo, cache_dir=cache, local_files_only=True).eval()
+        except OSError:
+            self.proc = AutoProcessor.from_pretrained(repo, cache_dir=cache)
+            self.model = AutoModel.from_pretrained(repo, cache_dir=cache).eval()
         self.scale = float(self.model.logit_scale.exp()) if hasattr(self.model, "logit_scale") else 1.0
         self.bias = float(self.model.logit_bias) if getattr(self.model, "logit_bias", None) is not None else 0.0
 
