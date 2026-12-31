@@ -17,7 +17,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import autoscene, faces, insights, lab, playback, room, scenesearch, sources, store, tmdb, tour, webdav
+from . import autoscene, cuefind, faces, insights, lab, playback, room, scenesearch, sources, store, tmdb, tour, webdav
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -236,6 +236,8 @@ def make_handler(cat):
                                            "installed": cat.faces.installed()})
                 if p == "/api/booth":
                     return self.send_json(cat.booth.now())
+                if p == "/api/findsound":
+                    return self.send_json(cuefind.find(cat, (q.get("q") or "")[:200]))
                 m = re.fullmatch(r"/api/songs/([0-9a-f]{12})", p)
                 if m:
                     t = cat.titles.get(m.group(1))

@@ -1961,8 +1961,8 @@ $("#settings-btn").addEventListener("click", settings);
 async function vAsk() {
   view.innerHTML = `<div class="page ask"><div class="page-head"><h1>Ask the library</h1><span class="sub" id="ask-sub">Reading the films' measurements…</span>
     <span class="grow"></span><a class="btn small" href="#/tour">Guest tour ›</a><a class="btn small ghost" href="#/room">The room ›</a></div>
-    ${findBox()}<div id="ask-body"></div></div>`;
-  wireFind();
+    ${findBox()}${soundBox()}<div id="ask-body"></div></div>`;
+  wireFind(); wireSound();
   let A; try { A = await api("/api/ask"); } catch (e) { $("#ask-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (!$("#ask-body")) return;
   S.ask = A;
@@ -2115,6 +2115,50 @@ function wireFind() {
     if (kp) { const q = kp.dataset.findKeep; await findKeep(q, !isSaved(q)); }
     if (rl) { const items = JSON.parse(rl.dataset.findReel);
       await refreshAfter(async () => { await api("/api/reel", { action: "moments", items }); toast("Added to your reel (Showcase › Your reel)", 3500); }); }
+  });
+}
+// ---- find a sound, the text side: the films' subtitle cues searched by description (cuefind.py); CLAP's side joins later
+const SOUND_TRY = ["thunder", "a helicopter", "explosions", "sirens", "crowd cheering", "tense music", "a choir", "dogs barking", "applause", "rain"];
+function soundBox() {
+  return `<form class="find" id="sfind" role="search"><input id="sfind-q" type="search" placeholder="Find a sound: thunder, a helicopter, a choir, crowd cheering…" autocomplete="off" aria-label="Describe a sound">
+    <button class="btn small" type="submit">Find</button></form>
+    <div class="find-try" id="sfind-try" aria-label="Try one">${SOUND_TRY.map((t) => `<button class="chip" type="button" data-sound-try="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+    <p class="lanes-note" id="sfind-sub"></p><div id="sfind-out"></div>`;
+}
+function soundItem(x, i) {
+  const s = S.byId.get(x.tid) || { id: x.tid, t: x.title };
+  const args = esc(JSON.stringify({ release: x.release || undefined, at: x.start, label: `${x.title}: ${fmtTime(x.at)}` }));
+  const reel = esc(JSON.stringify([findMoment(x)]));
+  const more = x.n > 1 ? ` · ${x.n} cues` : "";
+  return `<div class="ask-item"><div class="ask-n">${i + 1}</div>
+    <div class="ask-art" data-play="${x.tid}" data-args='${args}' title="Play from ${fmtTime(x.start)}">${x.release ? imgTag(`/thumb/${x.release}-${x.at}.jpg`, x.title, img(s.b, "w780")) : imgTag(img(s.b, "w780") || "", x.title)}<span class="play-orb">${PLAY}</span></div>
+    <div class="ask-txt"><a class="t" href="#/t/${x.tid}">${esc(x.title)}${x.year ? ` <span class="y">${x.year}</span>` : ""}</a>
+      <div class="w">at ${fmtTime(x.at)}${more}</div><div class="w" title="${esc(x.cues.map((c) => `[${c}]`).join(" "))}">[${esc(x.cue)}]</div></div>
+    <button class="btn small ghost" data-sound-reel='${reel}' title="Put this moment in your reel">＋ Reel</button>
+    <a class="btn small ghost" href="#/room?id=${x.tid}&from=${x.start}&to=${x.end}">Room</a></div>`;
+}
+function showSound(R) {
+  const out = $("#sfind-out"); if (!out) return;
+  const ms = R.moments || [];
+  $("#sfind-sub").textContent = `“${R.query}” · searched the sound and music cues of ${R.films} film${R.films === 1 ? "" : "s"} with subtitles for the deaf and hard of hearing`;
+  out.innerHTML = !ms.length ? `<div class="empty small">${R.films ? "No cue says that." : "No film has such subtitles kept yet (Shapes collects them)."}</div>`
+    : `${R.weak ? `<p class="lanes-note">No cue has every word; these have the rarest of them.</p>` : ""}<div class="ask-list">${ms.map(soundItem).join("")}</div>`;
+  S.sfound = R;
+}
+function wireSound() {
+  const f = $("#sfind"); if (!f) return;
+  if (S.sfound) { showSound(S.sfound); $("#sfind-q").value = S.sfound.query; }
+  const find = async (q) => {
+    $("#sfind-sub").textContent = "Listening through the subtitles…";
+    for (const c of document.querySelectorAll("[data-sound-try]")) c.classList.toggle("on", c.dataset.soundTry === q);
+    try { showSound(await api(`/api/findsound?q=${encodeURIComponent(q)}`)); } catch (err) { $("#sfind-sub").textContent = err.message; }
+  };
+  f.addEventListener("submit", (e) => { e.preventDefault(); const q = $("#sfind-q").value.trim(); if (q) find(q); });
+  $("#sfind-try").addEventListener("click", (e) => { const c = e.target.closest("[data-sound-try]"); if (!c) return; $("#sfind-q").value = c.dataset.soundTry; find(c.dataset.soundTry); });
+  $("#sfind-out").addEventListener("click", async (e) => {
+    const rl = e.target.closest("[data-sound-reel]"); if (!rl) return;
+    const items = JSON.parse(rl.dataset.soundReel);
+    await refreshAfter(async () => { await api("/api/reel", { action: "moments", items }); toast("Added to your reel (Showcase › Your reel)", 3500); });
   });
 }
 function askSection(q, n, have) {

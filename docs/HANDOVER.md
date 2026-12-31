@@ -316,6 +316,8 @@ Then, one PR each (merged when CI is green):
    moment isn't silence. Measure precision on labelled moments, not misses on unlabelled ones.)
 3. **Find a sound gets a text side.** A search also matches the cues ("thunder" finds `[thunder rumbles]`), merged
    with CLAP's answers and marked by where each came from.
+   **Text side built 31 Dec** (`cuefind.find`, `GET /api/findsound`, the Find a sound box on Ask; each answer has
+   `"source": "subtitles"`). Left: CLAP's side, then merge the two lists (fast line).
 4. **Story shapes:** the cues go to the reader with the dialogue (already the plan); keep them in the packets.
 5. **Tension and score arcs, cross-checked:** cues such as `[tense music]`, `[ominous music]`, `[screaming]`,
    `[gunshots]` as a second opinion beside loudness and CLAP's mood. Report agreement; don't overwrite one with the
