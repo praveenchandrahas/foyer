@@ -50,6 +50,7 @@ PLACES_MAX = 16                     # the author's own places
 # The map of your taste: each film's vector is its pictures (the library's mean taken off) joined with its story shape
 # (the Feeling arc, smoothed, in TASTE_POINTS points) at TASTE_EXTRA_W of the weight; groups are named from TASTE_WORDS.
 TASTE_POINTS = 20
+TASTE_V = 2                         # how the map is made (2: grouped on the map); a map made another way is made again
 TASTE_EXTRA_W = 0.5
 LOVED_SITTING_S = 1200              # a sitting this long with a film counts towards having watched it again
 FOR_YOU = 12
@@ -596,7 +597,7 @@ class SceneSearch:
 
     def _taste_sig(self):
         films = self.index["films"]
-        what = [self.model, TASTE_EXTRA_W, TASTE_POINTS, TASTE_WORDS,
+        what = [TASTE_V, self.model, TASTE_EXTRA_W, TASTE_POINTS, TASTE_WORDS,
                 sorted([k, films[k].get("made"), films[k].get("first"), self._story(k) is not None] for k, *_ in self._files())]
         return hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()
 

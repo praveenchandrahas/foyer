@@ -31,7 +31,7 @@ One JSON object per line on stdin and stdout:
                                            {key: [[key, cosine], ...]}, "secs"}   a map of the library: one vector per film
                                            (the mean of its thumbnails, the library's mean taken off, joined with `extra`,
                                            its story shape, at `extra_w` of the weight), laid out in two dimensions by
-                                           t-SNE (numpy's own, below), grouped by k-means, each group named by the
+                                           t-SNE (numpy's own, below), grouped on the map by k-means, each group named by the
                                            `vocab` words whose text vectors lean most towards its centre; near: each
                                            film's eight nearest
   {"op": "shelves", "places": [[name, [description, ...]]], "files", "at", "min"}
@@ -486,7 +486,7 @@ def taste(req):
     Y = tsne(X, perplexity=min(15.0, (n - 1) / 3.0), seed=seed)
     Y = (Y - Y.min(0)) / np.maximum(Y.max(0) - Y.min(0), 1e-9)
     k = max(2, min(8, int(round(np.sqrt(n / 2)))))
-    g = kmeans(X, k, seed=seed)
+    g = kmeans(Y, k, seed=seed)                 # the groups as the map shows them: grouped in the full vectors, they overlapped there
     vocab = [(str(lbl), model().text(str(d))) for lbl, d in req.get("vocab") or []]
     base = {lbl: float(lib @ v) for lbl, v in vocab}
     groups, used = [], set()
