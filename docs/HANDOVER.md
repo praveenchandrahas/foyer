@@ -89,7 +89,7 @@ which they'd rather.
 are kept in `shapes/<key>.json` and remade when its thumbnails, its credits or its sound lane change. The credits come
 from scene search's reading of the picture where it has one (`Catalog.credits_index`; Ask and the Booth use it too),
 else from the darkness rule. The numbers are in the README's Status: brightness dips through the middle and rises at
-the end, weakly. The card hasn't been seen in a browser.
+the end, weakly. Seen in Chrome on the real library on 31 Dec: it draws; loudness, from 13 films, is drawn smoothed.
 
 ### Part 2: picture-and-sound shapes
 - **The audio pass.** The renderer (`foyer_lib/render.py`) doesn't read whole films: for an indexed MKV it samples a
@@ -115,8 +115,9 @@ the end, weakly. The card hasn't been seen in a browser.
   the vectors, kept in `scenesearch/arcs/`), Tension, the six shapes by dynamic time warping (`shapes.name_shape`,
   `SHAPES`, `CLEAR`), the Shape section on a film's page, the Shapes page (`#/shapes`, `GET /api/shapes`) and "shaped
   like this". Numbers from the real library are in the README's Status. Tension uses loudness only where a sound lane
-  exists; the score arc joins it when the audio pass is built. Neither page has been looked at in a browser on the real
-  library; do that first, and ask the author whether the names fit films they know.
+  exists; the score arc joins it when the audio pass is built. Both pages were seen in Chrome on the real library on
+  31 Dec (the link from the Shapes page now lands on the film's Shape section); still to do: ask the author whether
+  the names fit films they know.
 - **Still to build:** the audio pass above (the music helper, the score arc, where the music is), and after Part 3 the
   Feeling arc should become the story's, with the picture's beside it.
 

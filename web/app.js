@@ -1391,26 +1391,29 @@ async function vInsights() {
 }
 // ---- the library's average film: each film's arc against its own average, averaged over the library, on Cutting's four acts
 const ARCS = [["bright", "Brightness", "var(--gold)"], ["colour", "Colourfulness", "var(--blue)"], ["loud", "Loudness", "var(--green)"]];
+const AVG_FEW = 30;
 function averageFilm(a) {
   const have = ARCS.filter(([k]) => a.arcs[k]?.mean);
+  // A line averaged from only a few films is mostly those films' own jumps: drawn smoothed, and the key says so.
+  const few = (k) => a.arcs[k].films < AVG_FEW, line = (k) => few(k) ? smoothed(a.arcs[k].mean, 3) : a.arcs[k].mean;
   if (!have.length) return vizCard("Your library's average film", "", `<p class="viz-none">This needs at least five films with a picture lane; ${a.films} have one so far.</p>`, { wide: true });
   const W = 960, H = 300, L = 44, R = 12, T = 26, B = 34, n = a.points;
-  const lim = Math.max(0.5, ...have.flatMap(([k]) => a.arcs[k].mean.map(Math.abs))) * 1.15;
+  const lim = Math.max(0.5, ...have.flatMap(([k]) => line(k).map(Math.abs))) * 1.15;
   const x = (i) => L + (i + 0.5) / n * (W - L - R), y = (v) => T + (1 - (v + lim) / (2 * lim)) * (H - T - B);
   const acts = a.acts.map((name, i) => `<rect x="${L + i / 4 * (W - L - R)}" y="${T}" width="${(W - L - R) / 4}" height="${H - T - B}" fill="${i % 2 ? "rgba(255,255,255,.035)" : "none"}"/>
     <text x="${L + (i + 0.5) / 4 * (W - L - R)}" y="${T - 9}" text-anchor="middle" class="avg-act">${esc(name)}</text>`).join("");
   const ticks = [-lim / 1.15, 0, lim / 1.15].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="${v ? "avg-grid" : "avg-zero"}"/>
     <text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" class="avg-tick">${v > 0 ? "+" : ""}${v.toFixed(1)}</text>`).join("");
-  const lines = have.map(([k, name, col]) => `<path d="${a.arcs[k].mean.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("")}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linejoin="round"><title>${name}</title></path>`).join("");
+  const lines = have.map(([k, name, col]) => `<path d="${line(k).map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("")}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linejoin="round"><title>${name}</title></path>`).join("");
   const xl = [0, 25, 50, 75, 100].map((p) => `<text x="${L + p / 100 * (W - L - R)}" y="${H - 12}" text-anchor="middle" class="avg-tick">${p}%</text>`).join("");
-  const key = `<div class="avg-key">${have.map(([k, name, col]) => `<span><i style="background:${col}"></i>${name} · ${a.arcs[k].films} films</span>`).join("")}</div>`;
+  const key = `<div class="avg-key">${have.map(([k, name, col]) => `<span><i style="background:${col}"></i>${name} · ${a.arcs[k].films} films${few(k) ? ", smoothed" : ""}</span>`).join("")}</div>`;
   const b = a.arcs.bright;
   const say = b?.mean ? `<p class="avg-say">Brightness: the middle half sits ${fmtZ(b.middle)} and the last quarter ${fmtZ(b.last)} against each film's own average.
     ${b.dips} of ${b.films} films are darker through the middle half than in their first quarter; ${b.rises} of ${b.films} are brighter in the last quarter than in the middle half.</p>` : "";
   const table = vizTable(["Arc", "Films", ...a.acts], have.map(([k, name]) => [name, String(a.arcs[k].films), ...a.arcs[k].acts.map(fmtZ)]));
   return vizCard("Your library's average film", "each film against its own average, then all of them together, from the first frame to the end credits",
     `${key}<svg class="avg" viewBox="0 0 ${W} ${H}" role="img" aria-label="The average film's brightness, colourfulness and loudness over its running time, in four acts">${acts}${ticks}${lines}${xl}</svg>${say}
-     <p class="viz-none">A line above zero means films are, at that point, brighter (or more colourful, or louder) than they are on average; the scale is each film's own standard deviations. The four acts are equal quarters, as in Cutting's study of about 180 films (2016), which found brightness dipping through the middle and rising towards the end. Loudness is only of films with a recorded or rendered sound lane.</p>${table}`, { wide: true });
+     <p class="viz-none">A line above zero means films are, at that point, brighter (or more colourful, or louder) than they are on average; the scale is each film's own standard deviations. The four acts are equal quarters, as in Cutting's study of about 180 films (2016), which found brightness dipping through the middle and rising towards the end. Loudness is only of films with a recorded or rendered sound lane.${have.some(([k]) => few(k)) ? ` A line from fewer than ${AVG_FEW} films is drawn smoothed (each point with the three either side), since so few films' own jumps would hide the shape; the table's numbers aren't smoothed.` : ""}</p>${table}`, { wide: true });
 }
 // ---- story shapes: a film's arcs and its shape (on its page), and the library grouped by shape
 const STORY = [["tension", "Tension", "var(--red, #f0605a)"], ["feeling", "Feeling", "var(--gold)"], ["pace", "Pace", "var(--blue)"]];
@@ -1441,6 +1444,8 @@ async function initShape(id) {
     <div class="avg-key">${have.map(([k, nm, col]) => `<span><i style="background:${col}"></i>${nm}</span>`).join("")}</div>
     <svg class="avg shape-arcs" id="shape-svg" viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="The film's tension, feeling and pace over its running time. Click to play from that point.">${grid}${lines}${xl}</svg>${like}
     <p class="lanes-note">Each line is against the film's own average (in its standard deviations). Tension is ${a.tension_of.map((k) => of[k]).join(" + ")}${a.tension_of.includes("loud") ? "" : " (no sound lane for this film yet, so loudness isn't in it)"}. Feeling is how the preview thumbnails look to the scene-search model, between joyful or warm and grim or frightening: the picture only, not the story. Pace is how much each thumbnail differs from the one before. Click the drawing to play from that point.</p>`;
+  // The Shapes page links here with ?at=shape; the film page's own jump to it came before this section was filled.
+  if (new URLSearchParams(location.hash.split("?")[1] || "").get("at") === "shape") box.scrollIntoView({ block: "start" });
   $("#shape-svg").addEventListener("click", (e) => {
     const r = e.currentTarget.getBoundingClientRect(), f = ((e.clientX - r.left) / r.width * W - L) / (W - L - R);
     if (f < 0 || f > 1) return;
