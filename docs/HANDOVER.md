@@ -143,8 +143,8 @@ the end, weakly. Seen in Chrome on the real library on 31 Dec: it draws; loudnes
 4. **The readers: Gemini's free tier, then Claude Desktop.** Foyer makes a reading packet per film; Gemini reads what
    its free quota allows each day, and a Claude Desktop session reads the rest.
    **Built 31 Dec (`foyer_lib/story.py`): the packets, HOW-TO-READ.md, `foyer shapes import` and its checks.** The author
-   chose Claude as the reader for now (31 Dec); the Gemini job waits for §9. **Read 31 Dec: the 19 films with
-   subtitles (all filed); the story arc and turning points are on the film's page and in the shapes.** Numbers in the
+   chose Claude as the reader for now (31 Dec); the Gemini job waits for §9. **Read 31 Dec: all 36 films with
+   subtitles (all filed, in two rounds; the second had screenplays); the story arc and turning points are on the film's page and in the shapes.** Numbers in the
    README's Status. Not built yet: the score arc in the packets (no audio pass yet), the
    comparison of the two readers (needs Gemini). Ask the author whether the story shapes fit films they know (step 5).
    John Wick's OpenSubtitles file had its opening scenes timed at the end (not a duplicate: no simple check finds
