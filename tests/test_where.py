@@ -266,8 +266,8 @@ class Game(unittest.TestCase):
         self.game.start(8)
         self.assertTrue(wait(lambda: self.game.state == "over", 3))
         self.assertIn("stopped answering", self.game.why)
-        self.assertTrue(self.lab.sent("cmd", "mute"))
-        self.assertTrue(self.lab.muted)
+        self.assertTrue(wait(lambda: self.lab.sent("cmd", "mute")))     # the lab reads it on its own thread
+        self.assertTrue(wait(lambda: self.lab.muted))
 
     def test_the_player_opening_mutes_the_lab(self):
         self.keep_page()
@@ -276,7 +276,7 @@ class Game(unittest.TestCase):
         self.cat.player.running.return_value = True
         self.assertTrue(wait(lambda: self.game.state == "over"))
         self.assertIn("player opened", self.game.why)
-        self.assertTrue(self.lab.muted)
+        self.assertTrue(wait(lambda: self.lab.muted))                   # the lab reads the mute on its own thread
 
     def test_the_lab_muting_itself_ends_the_game(self):
         self.keep_page()
