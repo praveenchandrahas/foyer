@@ -227,7 +227,7 @@ def make_handler(cat):
                     d = cat.shapes.for_title(m.group(1))
                     return self.send_json(d) if d else self.send_json({"error": "no arcs for this title"}, 404)
                 if p == "/api/shapes/subtitles":
-                    return self.send_json(dict(cat.shapes.count(), kept=cat.subs.status(), plots=cat.plots.status()))
+                    return self.send_json(dict(cat.shapes.count(), kept=cat.subs.status(), plots=cat.plots.status(), story=cat.story.status()))
                 if p == "/api/follow":
                     if q.get("pid"):
                         return self.send_json(dict(cat.follow.result(int(q["pid"])), installed=cat.faces.installed()))
@@ -478,6 +478,10 @@ def make_handler(cat):
                 if p == "/api/shapes":
                     if not self.local():
                         return self.send_json({"error": "only from this computer"}, 403)
+                    if b.get("action") == "packets":           # the story's reading packets (shapes/to-read/)
+                        return self.send_json(dict(cat.story.packets(), to_read=cat.story.to_read))
+                    if b.get("action") == "import":            # the readers' answers (shapes/read/), checked and filed
+                        return self.send_json(cat.story.import_())
                     if b.get("action") != "subs-now":
                         return self.send_json({"error": "unknown action"}, 400)
                     cat.subs.wake.set()

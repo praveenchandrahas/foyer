@@ -10,6 +10,8 @@
   foyer scenes     queue new titles for automatic scene discovery
   foyer shapes subtitles         story shapes: the subtitles and plots kept for reading, and from where
   foyer shapes fetch             collect subtitles and plots now
+  foyer shapes packets           write the story's reading packets (shapes/to-read/) for the films waiting
+  foyer shapes import            check the readers' answers (shapes/read/) and file them
   foyer scenesearch [now|bench]  find a scene: how far it has got, start its round now, or time the model
 """
 import json
@@ -166,8 +168,19 @@ def main(argv):
         if sub == "fetch":
             print("Collecting subtitles and plots now." if act("subs-now").get("ok") else "Foyer refused.")
             return 0
+        if sub == "packets":
+            n = act("packets", 300)
+            print(f"{n['waiting']} films waiting to be read ({n['written']} packets written now), {n['read']} read, "
+                  f"{n['not_ready']} without subtitles or arcs yet. Packets and HOW-TO-READ.md: {n['to_read']}")
+            return 0
+        if sub == "import":
+            n = act("import", 120)
+            print(f"Filed {len(n['filed'])}" + (": " + ", ".join(n["filed"]) if n["filed"] else "") + ".")
+            for name, bad in n["refused"].items():
+                print(f"Not filed, {name}: " + "; ".join(bad))
+            return 0 if not n["refused"] else 1
         if sub != "subtitles":
-            print("foyer shapes subtitles | foyer shapes fetch", file=sys.stderr)
+            print("foyer shapes subtitles | foyer shapes fetch | foyer shapes packets | foyer shapes import", file=sys.stderr)
             return 1
         with urllib.request.urlopen(url(cfg) + "api/shapes/subtitles", timeout=60) as r:
             c = json.load(r)
@@ -196,6 +209,9 @@ def main(argv):
                f"set; {o['remaining'] if o.get('remaining') is not None else 'unknown'} downloads left today")))
         if k.get("busy") or k.get("error"):
             print(k.get("busy") or f"Last error: {k['error']}")
+        st = c.get("story") or {}
+        print("Stories read: " + (", ".join(f"{n} by {r}" for r, n in sorted((st.get("read") or {}).items())) or "none yet")
+              + f" ({st.get('current', 0)} current); {st.get('waiting', 0)} packets waiting (foyer shapes packets, then import).")
         pl = c.get("plots") or {}
         print(f"Plots from Wikipedia: {pl.get('have', 0)} kept ({pl.get('words', 0)} words)"
               + ("; without one: " + ", ".join(f"{n} {w}" for w, n in sorted((pl.get("without") or {}).items(), key=lambda kv: -kv[1])) if pl.get("without") else "")
