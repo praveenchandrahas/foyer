@@ -129,7 +129,10 @@ the end, weakly. Seen in Chrome on the real library on 31 Dec: it draws; loudnes
    kept from each source (`foyer shapes subtitles`), that the copies stopped when a film started, (OpenSubtitles' answers were checked
    once by hand on 30 Dec and matched what `subs.py` expects). Do not
    build OCR for the PGS films.
-2. **Wikipedia plot:** TMDB `external_ids` → Wikidata → the English Wikipedia article → its "Plot" section (the
+2. **Wikipedia plot (built 31 Dec, `foyer_lib/plots.py`; numbers in the README's Status: 98 of 101 kept).** Wikidata
+   is asked first, by TMDB id, in one SPARQL query a round (TMDB didn't answer from the author's mobile line); left: No
+   Way Home, whose TMDB id two Wikidata items carry, is found through TMDB once it answers. The brief, as given:
+   TMDB `external_ids` → Wikidata → the English Wikipedia article → its "Plot" section (the
    MediaWiki API; a User-Agent naming Foyer). Kept with the film's shape file.
 3. **Screenplays:** for films that have one on IMSDb, Script Slug or Daily Script, found by title and year, and
    accepted only when its dialogue clearly overlaps the film's subtitles (else it's another film or too far a draft).

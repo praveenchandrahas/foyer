@@ -8,7 +8,8 @@
   foyer serve      run the server in this terminal
   foyer scan       scan the library once and print what was found
   foyer scenes     queue new titles for automatic scene discovery
-  foyer shapes subtitles         story shapes: how many films have subtitles to read, beside them or inside
+  foyer shapes subtitles         story shapes: the subtitles and plots kept for reading, and from where
+  foyer shapes fetch             collect subtitles and plots now
   foyer scenesearch [now|bench]  find a scene: how far it has got, start its round now, or time the model
 """
 import json
@@ -157,11 +158,13 @@ def main(argv):
             print("Foyer is not running. Start it with: foyer start", file=sys.stderr)
             return 1
         sub = argv[2] if len(argv) > 2 else ""
-        if sub == "fetch":
-            req = urllib.request.Request(url(cfg) + "api/shapes", data=json.dumps({"action": "subs-now"}).encode(),
+        def act(action, timeout=30):
+            req = urllib.request.Request(url(cfg) + "api/shapes", data=json.dumps({"action": action}).encode(),
                                          headers={"Content-Type": "application/json", "X-Foyer": "1"}, method="POST")
-            with urllib.request.urlopen(req, timeout=30) as r:
-                print("Collecting subtitles now." if json.load(r).get("ok") else "Foyer refused.")
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.load(r)
+        if sub == "fetch":
+            print("Collecting subtitles and plots now." if act("subs-now").get("ok") else "Foyer refused.")
             return 0
         if sub != "subtitles":
             print("foyer shapes subtitles | foyer shapes fetch", file=sys.stderr)
@@ -193,6 +196,10 @@ def main(argv):
                f"set; {o['remaining'] if o.get('remaining') is not None else 'unknown'} downloads left today")))
         if k.get("busy") or k.get("error"):
             print(k.get("busy") or f"Last error: {k['error']}")
+        pl = c.get("plots") or {}
+        print(f"Plots from Wikipedia: {pl.get('have', 0)} kept ({pl.get('words', 0)} words)"
+              + ("; without one: " + ", ".join(f"{n} {w}" for w, n in sorted((pl.get("without") or {}).items(), key=lambda kv: -kv[1])) if pl.get("without") else "")
+              + (f". {pl['busy']}" if pl.get("busy") else (f". Last error: {pl['error']}" if pl.get("error") else ".")))
     elif cmd == "scenesearch":
         if not up(cfg):
             print("Foyer is not running. Start it with: foyer start", file=sys.stderr)
