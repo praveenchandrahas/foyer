@@ -175,6 +175,20 @@ class Playback:
             return self.stretches(stops, "tour", "stops", "None of the tour's films can be read right now",
                                   lambda done: tour.cues(done, lambda x: x["path"]))
 
+    def shelf(self, name, job=None):
+        """A shelf by place (scenesearch.py) as a tour: each film's best moment there, one after another, each opening
+        with a card naming the place and the film."""
+        with self.job(job):
+            self.tell(0.1, "Gathering the shelf's moments")
+            sh = next((x for x in self.cat.finder.shelves()["shelves"] if x["name"].casefold() == str(name or "").casefold()), None)
+            if not sh:
+                raise CantPlay(f"There's no shelf called {name!r} now")
+            items = []
+            for n, x in enumerate(sh["films"], 1):
+                year = f" ({x['year']})" if x.get("year") else ""
+                items.append(dict(x, card=f"{sh['name']}  ·  {n} of {len(sh['films'])}  ·  {x['title']}{year}"))
+            return self.stretches(items, "shelf", "moments", "None of this shelf's films can be read right now")
+
     def follow(self, pid, job=None):
         """Follow this actor (follow.py): the reel of their stretches across the library, each with a card naming the film."""
         with self.job(job):

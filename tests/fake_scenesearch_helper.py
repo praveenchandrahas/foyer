@@ -36,6 +36,13 @@ while True:
         out = json.loads(os.environ.get("FAKE_CREDITS") or '{"ok": true, "start": null, "opening": 0}')
     elif req["op"] == "arcs":
         out = json.loads(os.environ.get("FAKE_ARCS") or '{"ok": true, "feeling": [0.1, -0.1], "pace": [null, 0.5], "n": 2}')
+    elif req["op"] == "shelves":
+        try:
+            with open(os.environ["FAKE_SHELVES"]) as f:
+                found = json.load(f)                    # {place name: [[key, count, index, score, first]]}
+        except (KeyError, OSError):
+            found = {}
+        out = {"ok": True, "shelves": [{"name": n, "films": found.get(n, [])} for n, _ in req["places"]], "secs": 0.2}
     elif req["op"] == "bench":
         out = {"ok": True, "model": sys.argv[3], "n": 200, "load_s": 1.0, "secs": 8.0, "per_s": 25.0, "text_ms": 40, "rss_mb": 900}
     else:

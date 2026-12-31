@@ -374,6 +374,7 @@ function vHome() {
     ${S.items.length ? `<section class="glance"><div class="vtiles">${glanceTiles()}</div><a class="more" href="#/insights">Your library and your watching, drawn ›</a></section>` : ""}
     ${row("My List", list, posterCard, { more: "#/list" })}
     ${row("Recently added", recent, posterCard, { more: "#/films?sort=added" })}
+    <div id="home-places"></div>
     ${row("Native Atmos & DTS:X in 4K", native, posterCard, { why: "the original mix is object-based", more: "#/s/native" })}
     ${shelfRows.slice(0, 2).map(([g, v]) => row(g, v.sort(byRating).slice(0, 30), posterCard, { more: `#/films?g=${encodeURIComponent(g)}` })).join("")}
     ${dirRows.slice(0, 1).map(([d, n]) => row(`Directed by ${d}`, f.filter((s) => hasDir(s, d)).sort((a, b) => (a.y || 0) - (b.y || 0)), posterCard, { why: `${n} films`, more: `#/p/${encodeURIComponent(d)}` })).join("")}
@@ -390,6 +391,7 @@ function vHome() {
     ${row("Showcase", showcase, (a) => (a.x ? sceneCard(a.x) : wideCard(a.s)), { why: "your scenes, then your reference picks · the reel is on the Showcase page", more: "#/showcase" })}
   </div>`;
   startHero();
+  homePlaces();
 }
 
 function heroPick(cw) {
@@ -542,7 +544,7 @@ function vShowcase(r) {
   const music = S.items.filter((s) => s.k === "music" || s.k === "concert");
   const reference = S.items.filter((s) => (s.cur || []).includes("Reference Scenes"));
   const tabs = [["show", "Show off the system", show.length], ["scenes", "Movie scenes", clips.length], ["reference", "Reference picks", reference.length + S.scenes.length],
-                ["reel", "Your reel", S.reel.length], ["themes", "Themes", savedSearches().length], ["tests", "Test & calibrate", tests.length], ["music", "Music & concerts", music.length]];
+                ["reel", "Your reel", S.reel.length], ["themes", "Themes", savedSearches().length], ["places", "Places", ""], ["tests", "Test & calibrate", tests.length], ["music", "Music & concerts", music.length]];
   const head = `<div class="page"><div class="page-head"><h1>Showcase</h1><span class="sub">Demo reels, reference scenes and test signals</span><span class="grow"></span><a class="btn small" href="#/tour">Guest tour ›</a></div>
     <div class="tabs">${tabs.map(([k, l, n]) => `<button data-q="tab" data-v="${k}" class="${tab === k ? "on" : ""}">${l}<span class="n">${n}</span></button>`).join("")}</div>`;
   const fmtChips = (base) => {
@@ -559,6 +561,16 @@ function vShowcase(r) {
         if (rl) { const t = S.themes[+rl.dataset.themeReel]; await findAll(t.moments, t.q); }
         if (fg) await findKeep(fg.dataset.themeForget, false);
       }); }).catch((err) => { const box = $("#themes"); if (box) box.innerHTML = `<div class="empty">${esc(err.message)}</div>`; });
+    return;
+  }
+  if (tab === "places") {
+    view.innerHTML = `${head}</div><div id="places" style="margin-top:6px"><div class="empty small">Looking…</div></div>`;
+    placesHtml().then((h) => { const box = $("#places"); if (!box) return; box.innerHTML = h;
+      box.addEventListener("click", async (e) => {
+        const pl = e.target.closest("[data-shelf-play]"), rl = e.target.closest("[data-shelf-reel]");
+        if (pl) { const name = pl.dataset.shelfPlay; follow(name, "Gathering the shelf's moments", "shelf", (job) => api("/api/shelves", { action: "play", name, job })); }
+        if (rl) { const sh = S.shelves[+rl.dataset.shelfReel]; await findAll(sh.films, sh.name); }
+      }); }).catch((err) => { const box = $("#places"); if (box) box.innerHTML = `<div class="empty">${esc(err.message)}</div>`; });
     return;
   }
   if (tab === "show") {
@@ -1681,9 +1693,18 @@ async function settings() {
       <span>Who's on screen</span><b>${st.faces?.installed ? `research only · ${st.faces.done} film${st.faces.done === 1 ? "" : "s"} ready${st.faces.pending ? `, ${st.faces.pending} of the top ${st.faces.top} to go` : ""}${st.faces.busy ? ` (now: ${esc(st.faces.busy)})` : ""}${st.faces.error ? ` · ${esc(st.faces.error)}` : ""}` : "not installed (tools/faces/install.sh)"}</b>
       <span>Auto scenes</span><b>${st.scenes_auto ? `${st.scenes_auto.enabled ? "on" : "off"} · ${st.scenes_auto.gemini ? "scene book + Gemini" : "scene book only"}${st.scenes_auto.pending ? ` · ${st.scenes_auto.pending} queued` : ""}${st.scenes_auto.running ? ` (${esc(st.scenes_auto.running)})` : ""}${st.scenes_auto.error ? ` · ${esc(st.scenes_auto.error)}` : ""}` : "—"}</b>
     </div>
+    ${S.labels.scenesearch ? `<p style="margin-top:20px"><b style="color:var(--text)">Places of your own</b> <span style="font-size:12.5px">one per line, described as you would to Find a scene ("a lighthouse", "a busy market"); each becomes a shelf on Showcase › Places when enough films have it</span></p>
+    <textarea id="own-places" rows="3" style="width:100%;margin-top:6px" placeholder="a lighthouse">${esc((S.settings.places || []).join("\n"))}</textarea>
+    <div style="margin-top:6px"><button class="btn small ghost" id="own-places-save">Save places</button></div>` : ""}
     <div style="margin-top:20px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small gold" id="rescan">Scan for new files now</button><button class="btn small ghost" id="auto-scenes-all">Find scenes for new films</button><button class="btn small ghost" id="sclose">Close</button></div>
     <p style="margin-top:18px;font-size:12.5px">Foyer scans by itself every 15 minutes. Versions are ranked: your pick, then playable, then the original sound in the film's language, then picture. Settings file: ~/.config/foyer/foyer.ini</p>`);
   $("#sclose").onclick = closeModal;
+  if ($("#own-places-save")) $("#own-places-save").onclick = async () => {
+    try {
+      const r = await api("/api/shelves", { action: "places", places: $("#own-places").value.split("\n") });
+      S.settings.places = r.places; toast(r.places.length ? `${r.places.length} place${r.places.length === 1 ? "" : "s"} of your own; the shelves are made again in a minute or two` : "No places of your own");
+    } catch (e) { toast("Couldn't save: " + e.message); }
+  };
   $("#rescan").onclick = () => { closeModal(); rescan(); };
   $("#auto-scenes-all").onclick = async () => {
     try {
@@ -1948,6 +1969,29 @@ async function themesHtml() {
   return R.saved.map((t, n) => `<section class="row theme"><div class="row-head"><h2>${esc(t.q)}</h2><span class="why">${t.error ? esc(t.error) : `${t.moments.length} moments${t.weak ? " · no scene matches well now" : ""}`}</span>
       <span class="grow"></span>${t.moments.length ? `<button class="btn small ghost" data-theme-reel="${n}">＋ Make these a reel</button>` : ""}<button class="btn small ghost" data-theme-forget="${esc(t.q)}">Let go</button></div>
     <div class="rail-wrap"><button class="rail-btn l" aria-label="Scroll left">‹</button><div class="rail">${t.moments.map(themeCard).join("")}</div><button class="rail-btn r" aria-label="Scroll right">›</button></div></section>`).join("");
+}
+// ---- shelves by place: each place searched across every film's thumbnails in the background (scenesearch.py)
+const shelfWhy = (sh) => `${sh.n} film${sh.n === 1 ? "" : "s"} · about ${sh.minutes} min there`;
+function shelfRow(sh, n, buttons = true) {
+  return `<section class="row theme"><div class="row-head"><h2>${esc(sh.name)}</h2><span class="why">${shelfWhy(sh)}</span><span class="grow"></span>
+      ${buttons ? `<button class="btn small" data-shelf-play="${esc(sh.name)}" title="Each film's moment here, one after another, with a card naming the film">▶ Play as a tour</button>
+      <button class="btn small ghost" data-shelf-reel="${n}">＋ Make these a reel</button>` : `<a class="more" href="#/showcase?tab=places">All places ›</a>`}</div>
+    <div class="rail-wrap"><button class="rail-btn l" aria-label="Scroll left">‹</button><div class="rail">${sh.films.map(themeCard).join("")}</div><button class="rail-btn r" aria-label="Scroll right">›</button></div></section>`;
+}
+async function placesHtml() {
+  if (!S.labels.scenesearch) return `<div class="empty">Places come from scene search's vectors, once it is installed (<code>bash tools/scenesearch/install.sh</code>).</div>`;
+  const R = await api("/api/shelves");
+  S.shelves = R.shelves;
+  if (!R.shelves.length) return `<div class="empty">${R.waiting ? "The shelves are made in scene search's next background round." : "No place has enough films yet."}</div>`;
+  return R.shelves.map((sh, n) => shelfRow(sh, n)).join("") + `<p class="lanes-note">A film is on a place's shelf when at least ${R.min} of its thumbnails (about a minute) look like the place to the scene-search model, and it brings its best moment there. ${R.few.length ? `Too few films for a shelf: ${R.few.map(esc).join(", ")}. ` : ""}Add places of your own in Settings.${R.waiting ? " The films or the places have changed: these shelves are made again in the next background round." : ""}</p>`;
+}
+async function homePlaces() {
+  const box = $("#home-places"); if (!box || !S.labels.scenesearch) return;
+  let R; try { R = await api("/api/shelves"); } catch { return; }
+  if (!$("#home-places") || !R.shelves.length) return;
+  const day = Math.floor(Date.now() / 86400000), k = R.shelves.length;            // two places, a different two each day
+  const pick = [...new Set([day % k, (day + 1) % k])].map((i) => R.shelves[i]);
+  box.innerHTML = pick.map((sh) => shelfRow(sh, 0, false)).join("");
 }
 function wireFind() {
   const f = $("#find"); if (!f) return;

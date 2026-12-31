@@ -6,7 +6,12 @@ becomes a vector in the same space, and the nearest thumbnails are the answer: m
 No film is read for this, and a search never touches the network: the vectors are in the data folder (scenesearch/, one
 half-precision file per film), next to a full-precision copy for the off-disk copy. What a search can find is what
 seekthumbs has thumbnails for; the step between them (20 s by default) is how precise a moment can be. The letterbox (from
-the picture lane) is cropped off before a thumbnail is embedded, and the end credits are left out of searches."""
+the picture lane) is cropped off before a thumbnail is embedded, and the end credits are left out of searches.
+
+Shelves by place: a set of places (PLACES, and the author's own), each a description or two searched across every film's
+thumbnails in the background round. A film is on a place's shelf when at least SHELF_MIN thumbnails (about a minute) score
+SHELF_AT or more; each film on it brings its best moment."""
+import hashlib
 import json
 import os
 import re
@@ -33,6 +38,33 @@ TOP = 40
 SAVED_MAX = 24                      # searches kept as Showcase rows
 ROW = 12                            # moments in one such row
 COPY_INCLUDE = ["--include", "/index.json", "--include", "/full/*.npy"]
+# Shelves by place. The score is the model's (SigLIP 2's sigmoid), as Find a scene's; on the author's 101 films, 99% of
+# thumbnails score under 0.005 for a place and 99.9% under 0.09, and 0.05 with three thumbnails made shelves that read
+# right by eye (README, Status). A place may have several descriptions: a thumbnail's score is its best over them, since
+# a bare word ("mountains", "a courtroom") found nothing where a fuller one did.
+SHELF_AT = 0.05
+SHELF_MIN = 3                       # thumbnails, so about a minute at the usual 20 s
+SHELF_FILMS = 2                     # a place with fewer films than this isn't shown as a shelf
+SHELF_ROW = 12                      # films on a shelf's row (and its tour)
+PLACES_MAX = 16                     # the author's own places
+PLACES = [
+    ("Desert", ["a desert", "a desert with sand dunes"]),
+    ("Snow and ice", ["snow and ice", "a frozen landscape covered in snow and ice", "a snowy landscape"]),
+    ("The open sea", ["the ocean", "a ship on the ocean"]),
+    ("Underwater", ["underwater"]),
+    ("Space", ["a spacecraft in space", "the earth seen from space"]),
+    ("Jungle", ["a jungle"]),
+    ("Forest", ["a forest"]),
+    ("Mountains", ["a mountain range", "snowy mountain peaks"]),
+    ("A big city at night", ["a big city at night", "a city skyline at night"]),
+    ("A small town", ["a quiet small town with houses"]),
+    ("Rain", ["heavy rain", "a rainy street at night"]),
+    ("A palace or a castle", ["inside a palace", "a castle"]),
+    ("A battlefield", ["a battlefield"]),
+    ("Inside a spaceship", ["inside a spaceship"]),
+    ("A courtroom", ["a courtroom trial"]),
+    ("A moving train", ["on a moving train", "inside a train carriage"]),
+]
 
 
 class SearchError(Exception):
@@ -266,6 +298,11 @@ class SceneSearch:
             self.rearc()
         except (OSError, ValueError, KeyError) as e:
             self.state["error"] = f"credits and arcs: {e}"
+        try:
+            if not self._busy():
+                self.reshelve()
+        except (SearchError, OSError, ValueError, KeyError) as e:
+            self.state["error"] = f"shelves: {e}"
         self.state["last"] = int(time.time())
         return done
 
@@ -460,6 +497,83 @@ class SceneSearch:
         for q in [q for q in self._rows if q not in self.saved()]:
             del self._rows[q]
         return out
+
+    # ------------------------------------------------------------ shelves by place
+    def places(self):
+        """[(name, [descriptions])]: PLACES, then the author's own (each its own name and description)."""
+        own = [" ".join(p.split())[:120] for p in self.cat.store.s["settings"].get("places") or [] if isinstance(p, str) and p.strip()]
+        names = {n.casefold() for n, _ in PLACES}
+        return [(n, list(d)) for n, d in PLACES] + [(p, [p]) for p in own if p.casefold() not in names]
+
+    def set_places(self, texts):
+        """The author's own places (a list of descriptions); the same words twice are one place."""
+        out, seen = [], set()
+        for t in texts or []:
+            t = " ".join(str(t).split())[:120]
+            if t and t.casefold() not in seen:
+                seen.add(t.casefold())
+                out.append(t)
+        if len(out) > PLACES_MAX:
+            raise ValueError(f"at most {PLACES_MAX} places of your own")
+        self.cat.store.set_setting("places", out)
+        return out
+
+    def shelves_path(self):
+        return os.path.join(self.dir, "shelves.json")
+
+    def _shelf_sig(self):
+        films = self.index["films"]
+        what = [self.model, SHELF_AT, SHELF_MIN, self.places(), sorted([k, films[k].get("made"), films[k].get("first")] for k, *_ in self._files())]
+        return hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()
+
+    def _shelves_file(self):
+        try:
+            with open(self.shelves_path()) as f:
+                j = json.load(f)
+            return j if isinstance(j.get("shelves"), list) else None
+        except (OSError, ValueError):
+            return None
+
+    def reshelve(self):
+        """Search every place across the library's thumbnails, when the films or the places have changed since the last
+        time. In the background round only. True when the shelves were made again."""
+        sig, j = self._shelf_sig(), self._shelves_file()
+        files = self._files()
+        if (j and j.get("sig") == sig) or not files:
+            return False
+        got = self.ask({"op": "shelves", "places": self.places(), "files": files, "at": SHELF_AT, "min": SHELF_MIN}, timeout=900)
+        tmp = self.shelves_path() + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"sig": sig, "made": int(time.time()), "films": len(files), "secs": got.get("secs"), "shelves": got["shelves"]}, f,
+                      separators=(",", ":"))
+        os.replace(tmp, self.shelves_path())
+        return True
+
+    def shelves(self):
+        """{"shelves": [{"name", "films": [moment + "thumbs", "minutes"], "n", "minutes"}], "few": [names], "made", "waiting"}.
+        Shelves with fewer than SHELF_FILMS films are named in "few" instead. waiting: the films or the places changed
+        since these were made (the next background round makes them again)."""
+        j = self._shelves_file()
+        if not j:
+            return {"shelves": [], "few": [], "made": None, "waiting": bool(self._files()), "at": SHELF_AT, "min": SHELF_MIN}
+        films, out, few = self.index["films"], [], []
+        order = {n.casefold(): i for i, (n, _) in enumerate(self.places())}
+        for sh in sorted(j["shelves"], key=lambda s: order.get(s["name"].casefold(), 99)):
+            if sh["name"].casefold() not in order:
+                continue                                    # a place of your own that you took away
+            items = []
+            for key, n, i, score, first in sh["films"]:
+                f = films.get(key)
+                if not f or not self.cat.titles.get(f.get("tid")):
+                    continue
+                m = self._moments({"hits": [[key, i, score, first]]})
+                if m:
+                    items.append(dict(m[0], thumbs=n, minutes=round(n * float(f["interval"]) / 60, 1)))
+            if len(items) < SHELF_FILMS:
+                few.append(sh["name"])
+                continue
+            out.append({"name": sh["name"], "films": items[:SHELF_ROW], "n": len(items), "minutes": round(sum(x["minutes"] for x in items))})
+        return {"shelves": out, "few": few, "made": j.get("made"), "waiting": j.get("sig") != self._shelf_sig(), "at": SHELF_AT, "min": SHELF_MIN}
 
     def bench(self, n=200):
         """Time the model on the first film's thumbnails, for choosing between the models."""

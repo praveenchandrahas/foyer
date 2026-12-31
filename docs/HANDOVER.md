@@ -225,7 +225,13 @@ All three use the scene-search vectors (section 1–2), so build them after scen
 taste map also uses story shapes (section 8). One PR each, merged when CI is green, tested with the stand-in helper
 like scene search, then checked on the real library and written up honestly in the README's Status.
 
-### Shelves by place
+### Shelves by place (done 31 Dec)
+Built: `SceneSearch.places/reshelve/shelves`, the helper's `shelves` op, `GET/POST /api/shelves`, Showcase › Places,
+two rotating rows on Home, your own places in Settings, and a shelf played as a tour (`Playback.shelf`, cards in mpv's
+picture). Numbers in the README's Status. Left: play a shelf's tour on the rig; the courtroom shelf is the weakest
+(2 of its 5 films wrong), worth a better description if the author cares for it.
+
+The brief, as given:
 - A set of places, each a short description searched across every film's thumbnails: desert, snow and ice, the open
   sea, underwater, space, jungle, forest, mountains, a big city at night, a small town, rain, a palace or castle, a
   battlefield, a spaceship's interior, a courtroom, a moving train. The author can add their own on Settings.
