@@ -775,7 +775,7 @@ body.booth-on .top, body.booth-on .np, body.booth-on .who-panel { display: none 
 .find-try { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; max-width: 1100px; }
 .find-try .chip { height: 30px; padding: 0 12px; font-size: 13px; background: transparent; cursor: pointer; }
 .find-try .chip.on { background: var(--gold2); color: #1a1205; }
-#find-sub, #find-out .lanes-note { margin-left: 0; }
+#find-sub, #find-out .lanes-note, #mood-sub { margin-left: 0; }
 #find-out { margin-bottom: 18px; }
 #find-out .ask-list { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .find-off { margin-bottom: 14px; }
@@ -798,3 +798,18 @@ svg.shape-arcs { cursor: pointer; }
 .shape-group .group-title { display: flex; align-items: center; gap: 12px; }
 .shape-group .group-title .why { color: var(--dim); font-size: 13px; font-weight: 500; }
 .shape-film { flex: none; display: grid; gap: 6px; justify-items: center; }
+
+/* a mood for tonight */
+.mood .find { margin-top: 4px; }
+.mood-w { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.mood-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(520px, 1fr)); gap: 14px; margin-top: 12px; }
+.mood-film { display: flex; gap: 14px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.02); }
+.mood-poster { position: relative; flex: none; width: 92px; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; background: #111; }
+.mood-poster img { width: 100%; height: 100%; object-fit: cover; }
+.mood-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.mood-body .t { font-weight: 600; color: var(--text); }
+.mood-body .s { font-size: 12.5px; color: var(--muted); }
+.mood-why { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.mood-why .art { position: relative; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; cursor: pointer; background: #111; }
+.mood-why .art img { width: 100%; height: 100%; object-fit: cover; }
+.mood-act { display: flex; gap: 6px; flex-wrap: wrap; }

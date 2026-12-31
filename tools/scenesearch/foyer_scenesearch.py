@@ -21,6 +21,11 @@ One JSON object per line on stdin and stdout:
                                            it differs from the one before (1 - cosine, the film's average taken off both);
                                            null for a thumbnail that couldn't be read, and for the first one's pace
   {"op": "bench", "pack", "offsets", "lengths", "n"} -> {"ok", "model", "n", "secs", "per_s", "rss_mb"}
+  {"op": "mood", "text", "files", "share", "least", "why"}
+                                        -> {"ok", "films": [[key, value, [index, ...]]], "secs"}   every film's likeness to
+                                           the description: the mean cosine of its best `share` of thumbnails (at least
+                                           `least` of them), so one matching scene doesn't decide it; and its `why` best
+                                           thumbnails, a few minutes apart
   {"op": "shelves", "places": [[name, [description, ...]]], "files", "at", "min"}
                                         -> {"ok", "shelves": [{"name", "films": [[key, count, index, score, first]]}], "secs"}
                                            per place, the films with at least `min` thumbnails scoring `at` or more (a
@@ -337,6 +342,41 @@ def like(req):
     return {"ok": True, "hits": hits, "best": hits[0][2] if hits else None, "weak": False, "secs": round(time.time() - t0, 3)}
 
 
+APART = 9                           # a mood's thumbnails that show why are at least this many apart (three minutes at 20 s)
+
+
+def mood(req):
+    t0 = time.time()
+    q = model().text(str(req["text"])[:300])
+    share, least, why = float(req.get("share") or 0.05), int(req.get("least") or 3), int(req.get("why") or 3)
+    out = []
+    for key, path, upto, *more in req["files"]:
+        first = int(more[1]) if len(more) > 1 and more[1] else 0
+        try:
+            a = load(path)
+        except (OSError, ValueError):
+            continue
+        if a.shape[1] != q.shape[0]:
+            continue
+        c = a[: int(upto) if upto is not None else len(a)] @ q
+        c[np.linalg.norm(a[: len(c)], axis=1) < 0.5] = -9.0
+        c[:first] = -9.0
+        good = c[c > -9.0]
+        if len(good) < least:
+            continue
+        k = max(least, int(round(len(good) * share)))
+        value = float(np.mean(np.sort(good)[::-1][:k]))
+        picks = []
+        for i in np.argsort(-c):
+            if c[i] <= -9.0 or len(picks) >= why:
+                break
+            if all(abs(int(i) - p) >= APART for p in picks):
+                picks.append(int(i))
+        out.append([key, round(value, 4), picks])
+    out.sort(key=lambda f: -f[1])
+    return {"ok": True, "films": out, "secs": round(time.time() - t0, 3)}
+
+
 def shelves(req):
     t0 = time.time()
     m = model()
@@ -390,7 +430,7 @@ def bench(req):
 
 def main():
     ops = {"hello": lambda r: {"ok": True, "model": model().name, "dim": int(model().text("hello").shape[0])},
-           "embed": embed, "half": half, "credits": credits, "arcs": arcs, "search": search, "like": like, "bench": bench, "shelves": shelves}
+           "embed": embed, "half": half, "credits": credits, "arcs": arcs, "search": search, "like": like, "bench": bench, "shelves": shelves, "mood": mood}
     while True:
         ready, _, _ = select.select([sys.stdin], [], [], IDLE_S)
         if not ready:

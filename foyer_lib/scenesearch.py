@@ -22,7 +22,7 @@ import tempfile
 import threading
 import time
 
-from . import ask, picture
+from . import ask, mood as moodlib, picture
 
 HELPER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "scenesearch", "foyer_scenesearch.py")
 KINDS = ("film", "concert")
@@ -497,6 +497,47 @@ class SceneSearch:
         for q in [q for q in self._rows if q not in self.saved()]:
             del self._rows[q]
         return out
+
+    # ------------------------------------------------------------ a mood for tonight
+    def mood(self, text, watched=False, n=12):
+        """Films for a description (mood.py): {"query", "asked", "films": [{"tid", "title", "year", "minutes", "watched", "score",
+        "parts", "why": [moments]}], "flat", "left_out": {"watched", "runtime"}, "looked"}. Unwatched films only unless
+        `watched`."""
+        text = " ".join((text or "").split())[:300]
+        if not text:
+            raise ValueError("say what you're in the mood for")
+        asked = moodlib.parse(text)
+        files = self._files()
+        if not files:
+            return {"query": text, "asked": asked, "films": [], "flat": True, "left_out": {"watched": 0, "runtime": 0}, "looked": 0}
+        j = self.ask({"op": "mood", "text": asked["text"], "files": files, "share": moodlib.SHARE, "least": moodlib.LEAST, "why": moodlib.WHY})
+        index, films, left = self.index["films"], [], {"watched": 0, "runtime": 0}
+        values = sorted(v for _, v, _ in j["films"])
+        flat = not values or values[-1] - values[(len(values) - 1) // 2] < moodlib.FLAT
+        for key, value, picks in j["films"]:
+            f = index.get(key) or {}
+            t = self.cat.titles.get(f.get("tid"))
+            if not t:
+                continue
+            rels = t.get("releases") or []
+            mins = round(((t.get("meta") or {}).get("runtime") or 0) or max([r.get("dur") or 0 for r in rels] or [0]) / 60) or None
+            if mins and ((asked["max"] and mins > asked["max"]) or (asked["min"] and mins < asked["min"])):
+                left["runtime"] += 1
+                continue
+            seen = any((r.get("hist") or {}).get("watched") for r in rels)
+            if seen and not watched:
+                left["watched"] += 1
+                continue
+            lv = moodlib.levels((self.cat.lane.get(self.cat.score_key(t)) or {}).get("rows"), f.get("upto"))
+            films.append({"key": key, "likeness": value, "picks": picks, "minutes": mins, "watched": seen,
+                          "bright": lv[0] if lv else None, "colour": lv[1] if lv else None})
+        out = []
+        for x in moodlib.rank(films, asked["traits"])[:n]:
+            why = self._moments({"hits": [[x["key"], i, x["likeness"], i] for i in x["picks"]]})
+            f = index[x["key"]]
+            out.append({"tid": f["tid"], "title": f.get("title"), "year": f.get("year"), "minutes": x["minutes"], "watched": x["watched"],
+                        "score": x["score"], "parts": x["parts"], "likeness": x["likeness"], "why": why})
+        return {"query": text, "asked": asked, "films": out, "flat": flat, "left_out": left, "looked": len(j["films"])}
 
     # ------------------------------------------------------------ shelves by place
     def places(self):
