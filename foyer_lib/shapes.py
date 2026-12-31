@@ -384,7 +384,7 @@ class Shapes:
     def nights(self):
         """The shapes of the films watched, by night of the week: {"rows": [{"id", "name", "nights": [Monday ..
         Sunday]}] for the shapes watched, "films": evenings counted, "without": evenings with a film that has no shape
-        yet}. A film watched twice in one night counts once."""
+        yet, or is no longer in the library}. A film watched twice in one night counts once; demos and episodes don't count."""
         evenings = {}
         for tid, at in self.watched():
             lt = time.localtime(at - NIGHT_FROM_H * 3600)
@@ -393,7 +393,9 @@ class Shapes:
         without = 0
         for (tid, _), wd in evenings.items():
             t = self.cat.titles.get(tid)
-            f = self.feeling(t) if t and t["kind"] in KINDS else None
+            if t and t["kind"] not in KINDS:                    # a demo or an episode: not an evening's film
+                continue
+            f = self.feeling(t) if t else None
             if not f or not f[1]:
                 without += 1
                 continue
