@@ -1073,21 +1073,24 @@ async function vTitle(r) {
       <p class="overview">${esc(m.overview || sm.tg || "")}</p>
       <div class="btns">${primary}${secondary}${other}${prog}${wl}${watched}${trailer}</div>${gone}${resumes}${going ? playsAs.replace("Plays:", "Best version:") : playsAs}
       <div style="margin-top:14px">${fix}</div></div>`;
-  let html = `<div class="detail-hero"><div class="bg" style="background-image:url('${esc(bg)}')"></div>
-    <div class="detail-body">${poster ? `<div class="detail-poster"><img src="${esc(poster)}" alt=""></div>` : ""}${info}</div></div>`;
-  if (d.lanes) html += `<div class="section" id="score"><h2>Score<span class="why" id="lanes-why">where the sound sat across the film, and what the picture did</span><a class="h2-link" href="#/room?id=${id}">See it in the room ›</a></h2>
+  // the score, its story shape and songs come under the scenes
+  let score = "";
+  if (d.lanes) score += `<div class="section" id="score"><h2>Score<span class="why" id="lanes-why">where the sound sat across the film, and what the picture did</span><a class="h2-link" href="#/room?id=${id}">See it in the room ›</a></h2>
     <div class="lanes" id="lanes"><div class="lanes-names" aria-hidden="true"><div class="ln-mix"><span style="color:#a08cff">Ceiling</span><span style="color:#3fb8af">Surrounds</span><span style="color:#e8a33d">Screen</span></div><span class="ln-sub" style="color:#f0605a">Sub</span><div class="ln-pic"><span style="color:#f3c77e">Lit</span><span style="color:#fff6e5">Brightness</span><span style="color:#8ea0ff">Near black</span></div><span class="ln-colour" style="color:#e9b8ff">Colourful</span></div>
     <div class="lanes-plot"><canvas id="lanes-cv" tabindex="0" role="img" aria-label="The film's score: where the sound sat, between screen, surrounds and ceiling, the sub, and the picture: how much is near black, its colour, brightness and colourfulness. Arrow keys move along it, Enter plays from there."></canvas><div class="lanes-tip" id="lanes-tip" hidden></div></div></div>
     <p class="lanes-note" id="lanes-note"></p></div>`;
-  if (d.lanes && !d.seasons) html += `<div class="section" id="shape" hidden></div>`;
-  if (["film", "concert"].includes(d.kind)) html += `<div class="section" id="songs" hidden></div>`;
+  if (d.lanes && !d.seasons) score += `<div class="section" id="shape" hidden></div>`;
+  if (["film", "concert"].includes(d.kind)) score += `<div class="section" id="songs" hidden></div>`;
+  let html = `<div class="detail-hero"><div class="bg" style="background-image:url('${esc(bg)}')"></div>
+    <div class="detail-body">${poster ? `<div class="detail-poster"><img src="${esc(poster)}" alt=""></div>` : ""}${info}</div></div>`;
   if (d.seasons && d.scenes?.length) html += `<div class="section" id="scenes"><h2>Scenes<span class="why">the episodes' showpiece moments — play starts right there</span></h2>
     <div class="rail-wrap"><div class="rail" style="padding-left:0">${d.scenes.map((x) => sceneCard(x, { edit: true, film: false })).join("")}</div></div>
     <div class="btns" style="margin-top:12px"><button class="btn small ghost" data-scene-auto="${d.summary.id}">✦ Auto-find scenes</button></div></div>`;
   else if (d.seasons) html += `<div class="section" id="scenes"><h2>Scenes<span class="why">check your scene book for this series</span></h2>
     <div class="btns"><button class="btn small ghost" data-scene-auto="${d.summary.id}">✦ Auto-find scenes</button></div></div>`;
-  if (d.seasons) html += seasonsHtml(d, r.q.s);
+  if (d.seasons) html += score + seasonsHtml(d, r.q.s);
   if (["film", "concert"].includes(d.kind) && rels.length) html += scenesHtml(d, best || rels[0]);
+  if (!d.seasons) html += score;
   if (d.faces) html += inSceneHtml(d);
   if (d.clips?.length) html += `<div class="section"><h2>Reference clips<span class="why">from your Movie-Demos</span></h2><div class="rail-wrap"><div class="rail" style="padding-left:0">${d.clips.map((c) => wideCard(c, { sub: c.fmt })).join("")}</div></div></div>`;
   if (d.showing) html += showingHtml(d.showing, sm.rt || m.runtime);
