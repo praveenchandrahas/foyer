@@ -27,6 +27,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from . import cues as cuelib
 from . import shapes
 from .scenesearch import safe
 
@@ -37,6 +38,7 @@ EVERY_S = 30 * 60
 RETRY_S = 24 * 3600                # a film that found nothing is tried again a day later
 EXTRACT_MAX_S = 3 * 3600           # an ffmpeg copy that takes longer than this is given up (and tried again a day later)
 MIN_CUES = 50                      # fewer lines than this is not a film's dialogue (a forced track, a sign or two)
+CUES_V = 1                         # the cue parser's version: tallies from an older one are made again
 
 
 class OpenSubtitlesError(Exception):
@@ -169,6 +171,7 @@ class Subs:
         self.lock = threading.Lock()
         self.state = {"busy": None, "error": None, "last": None}
         self.index = self._load()
+        self._parsed = {}
 
     # ------------------------------------------------------------ what is kept
     def _path(self):
@@ -205,8 +208,39 @@ class Subs:
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(text)
         os.replace(tmp, os.path.join(self.dir, name))
-        self.index["films"][key] = dict(how, file=name, cues=cues_in(text), at=int(time.time()))
+        self.index["films"][key] = dict(how, file=name, cues=cues_in(text), at=int(time.time()), **self._tally(text))
         self._save()
+
+    @staticmethod
+    def _tally(text):
+        return {"tally": cuelib.tally(cuelib.parse(text)), "tally_v": CUES_V}
+
+    def cues(self, key):
+        """A film's subtitles split into speech, speakers, sounds, music and songs (foyer_lib/cues.py), or None.
+        The kept file is the record; this is read from it again when it changes."""
+        p = self.file(key)
+        if not p:
+            return None
+        sig = (p, os.path.getmtime(p), os.path.getsize(p))
+        hit = self._parsed.get(key)
+        if not hit or hit[0] != sig:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                hit = (sig, cuelib.parse(f.read()))
+            self._parsed = {**{k: v for k, v in list(self._parsed.items())[-7:]}, key: hit}       # the last few films
+        return hit[1]
+
+    def retally(self):
+        """Count the cues of kept files that were counted by an older parser, or not at all. Number counted."""
+        n = 0
+        for key, e in list(self.index["films"].items()):
+            p = self.file(key)
+            if p and e.get("tally_v") != CUES_V:
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    e.update(self._tally(f.read()))
+                n += 1
+        if n:
+            self._save()
+        return n
 
     def _failed(self, key, why, **more):
         e = self.index["films"].setdefault(key, {})
@@ -357,6 +391,7 @@ class Subs:
         if prober:                                      # films read before subtitle formats were kept: read again, at the back
             prober.want([r for _, r in films], subs=True)
         with self.lock:
+            self.retally()
             # the cheap ones first: files beside the films, then OpenSubtitles, then the long copies out of the files
             order = {"beside": 0, "opensubtitles": 1, "inside": 2}
             todo = []
@@ -395,7 +430,16 @@ class Subs:
             if e.get("file"):
                 by[e["src"]] = by.get(e["src"], 0) + 1
         q = self.index["quota"]
-        return {"have": by, "failed": sum(1 for e in self.index["films"].values() if e.get("error")),
+        n = {"films": 0, "sdh": 0}
+        for e in self.index["films"].values():
+            t = e.get("tally") if e.get("file") else None
+            if t:
+                n["films"] += 1
+                n["sdh"] += bool(t.get("sounds") or t.get("speakers"))
+                for k, v in t.items():
+                    n[k] = n.get(k, 0) + v
+        n["recognised"] = sum(n.get(k, 0) for k in ("speakers", "sounds", "music", "manner"))
+        return {"have": by, "cues": n, "failed": sum(1 for e in self.index["films"].values() if e.get("error")),
                 "opensubtitles": {"set": bool(self.os), "login": bool(self.os and self.os.user and self.os.pw),
                                   "remaining": q.get("remaining"), "reset": q.get("reset")},
                 "hours": self.hours, **self.state}

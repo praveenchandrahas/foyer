@@ -252,7 +252,11 @@ Most of the author's library has SDH subtitles (for the deaf and hard of hearing
 of the rest. Besides dialogue they are a timed log of what is heard: `[thunder rumbles]`, `[tense music]`,
 `[♪ "Song" by Artist ♪]`, `JOHN: ...`. Section 8, Part 3 collects the subtitles; this section puts the cues to use.
 
-**First, a cue parser** (in Foyer, standard library only): for each film's subtitle file, split every line into
+**Done 31 Dec: the cue parser** (`foyer_lib/cues.py`; counts in the README's Status: on the first 20 films' files,
+9,491 cues recognised, 1 unknown). Kept files are counted as they arrive; `Subs.cues(key)` gives a film's split
+subtitles. Count again on all the films once their subtitles are in (the text tracks wait for a fast line).
+The brief, as given:
+ for each film's subtitle file, split every line into
 dialogue, speaker label (`JOHN:`, `[Man on radio]`), sound cue (`[...]` or `(...)` that isn't a speaker), and music
 (`♪` lines, `[music playing]`, `[tense music]`), each with its start and end time. Store them with the film's shape
 data; keep the raw text. Cues are English; write the parser for the usual SDH conventions and count, on the 102 films,

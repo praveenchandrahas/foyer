@@ -130,6 +130,29 @@ class Collect(unittest.TestCase):
         self.assertEqual(self.one(s, "a"), "skipped")                      # kept already
         self.assertEqual(self.new().status()["have"], {"beside": 1})       # and remembered
 
+    def test_the_cues_are_counted_kept_and_read_from_the_kept_file(self):
+        with open(os.path.join(self.lib, "a.en.sdh.srt"), "w") as f:
+            f.write(SRT + "121\n00:03:00,000 --> 00:03:02,000\n[thunder rumbles]\nJOHN: Inside!\n\n")
+        self.plans["a"]["beside"] = [os.path.join(self.lib, "a.en.sdh.srt")]
+        s = self.new()
+        self.assertEqual(self.one(s, "a"), "kept")
+        e = s.index["films"]["tmdb-movie-11"]
+        self.assertEqual((e["tally"]["subtitles"], e["tally"]["sounds"], e["tally"]["speakers"], e["tally_v"]), (121, 1, 1, subs.CUES_V))
+        c = s.cues("tmdb-movie-11")[-1]
+        self.assertEqual((c["at"], c["sounds"], c["speakers"], c["speech"]), (180.0, ["thunder rumbles"], ["John"], "Inside!"))
+        self.assertIs(s.cues("tmdb-movie-11"), s.cues("tmdb-movie-11"))      # read once while the file stays the same
+        self.assertIsNone(s.cues("tmdb-movie-12"))
+        n = self.new().status()["cues"]
+        self.assertEqual((n["films"], n["sdh"], n["recognised"], n["unknown"]), (1, 1, 2, 0))
+        # a file counted by an older parser (or kept before there was one) is counted again in the next round
+        del e["tally"], e["tally_v"]
+        s._save()
+        s2 = self.new()
+        self.assertEqual(s2.status()["cues"]["films"], 0)
+        self.assertEqual(s2.retally(), 1)
+        self.assertEqual(self.new().status()["cues"]["sounds"], 1)
+        self.assertEqual(s2.retally(), 0)
+
     def test_a_text_track_is_copied_out_in_its_hours_only(self):
         self.plans["b"]["inside"] = [{"sid": 1, "lang": "fre", "title": ""}, {"sid": 3, "lang": "eng", "title": "English"},
                                      {"sid": 4, "lang": "eng", "title": "SDH", "sdh": True}]
