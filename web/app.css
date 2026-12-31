@@ -733,6 +733,15 @@ body.booth-on .top, body.booth-on .np, body.booth-on .who-panel { display: none 
 .bt-next .l { font-weight: 700; color: var(--amber2); }
 .bt-next .c { font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 700; color: var(--amber2); }
 .bt-next .tx { grid-column: 2 / 4; color: var(--amberdim); font-size: 12.5px; }
+.bt-cue { margin: 0 0 22px; display: grid; gap: 6px; }
+.bt-cue .cue-now { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 10px 12px; border-radius: 10px;
+  background: var(--amberbg); border: 1px solid transparent; }
+.bt-cue .cue-now.soon { border-color: var(--amber2); background: rgba(242,194,122,.14); }
+.bt-cue .cue-now b { color: var(--amber2); font-size: 17px; }
+.bt-cue .cue-now span { font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 700; color: var(--amber2); white-space: nowrap; }
+.bt-cue .cue-then { display: flex; justify-content: space-between; gap: 10px; padding: 0 12px; color: var(--amberdim); font-size: 13px; font-variant-numeric: tabular-nums; }
+.bt-cue .music b, .bt-cue .cue-then.music span:first-child { font-style: italic; }
+.bt-cue p.none, .bt-cue p.src { color: var(--amberdim); font-size: 13px; margin: 2px 0; }
 .bt-peaks { display: grid; gap: 6px; }
 .bt-peaks div { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; border-bottom: 1px solid rgba(217,163,90,.08); padding-bottom: 4px; }
 .bt-peaks span { color: var(--amberdim); }

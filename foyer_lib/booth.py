@@ -5,11 +5,17 @@ the film's notable moments, worked out once from what was measured, so the page 
 A moment is a stretch of the film that stands out against the rest of that same film: the ceiling well above its usual
 level, the sub well above its usual level, a sudden rise after a quiet stretch, a long near-black stretch of picture (the
 projector's weak spot). Each is found from the levels the film page draws (render.levels_for: a recorded score, else the
-rendered levels) and from the picture lane, never guessed: a film with neither has no moments, and the page says so."""
+rendered levels) and from the picture lane, never guessed: a film with neither has no moments, and the page says so.
+
+Beside them, the heads-up: the film's next sound or music cue from its kept SDH subtitles ("tires screeching" in 8 s).
+Cues only, never what is said or sung, so it gives no lines away; and not the noises people make (grunts, sighs, gasps,
+"speaking Russian"), which would bury the sounds the room plays. On the 36 films' kept files that keeps 4,349 of 10,654
+sound and music cues, a median of 114 a film."""
 import os
+import re
 import threading
 
-from . import ask, lanes, render, score
+from . import ask, cues as cuelib, lanes, render, score
 
 TOP_PCT = 0.95                      # a stretch is "well above its usual level" in the loudest 5 % of the film's seconds ...
 CEIL_MIN_DB = -45.0                 # ... and at least this loud (a ceiling that only whispers has no moments)
@@ -19,6 +25,43 @@ APART_S = 45                        # moments of one kind at least this far apar
 JUMP_DB = 18.0                      # a rise: this much above the loudest of the 10 s before
 DARK_MIN_S = 60
 MAX_EACH = 40                       # at most this many moments of each kind
+CUE_GAP_S = 4                       # cues closer than this to the one before are folded into it
+CUE_SAME_S = 30                     # the same cue again within this is left out ("[beeping]" every few seconds)
+# The noises people make, by stem: a cue made only of these (and the words around them) is no heads-up.
+BODY = re.compile(r"^(grunt|sigh|pant|chuckl|groan|gasp|breath|laugh|exhal|inhal|scoff|whisper|yelp|sniff|throat|clear|sob|cr(y|ie)|chok|"
+                  r"think|speak|murmur|mutter|giggl|snicker|snort|hum|whimper|moan|kiss|swallow|gulp|stammer|stutter|cough|sneez|yawn|"
+                  r"yell|scream|shout|grumbl|exclaim|whoop|wince|strain|stifl|retch|vomit|spit|smack)")
+CROWD = {"people", "crowd", "crowds", "audience", "children", "men", "women", "soldiers", "everyone"}       # a crowd's noise is a sound
+FILLER = {"softly", "heavily", "deeply", "loudly", "quietly", "sharply", "nervously", "both", "all", "he", "she", "they", "continues",
+          "continuing", "in", "and", "his", "her", "their", "lips", "mouth", "throat", "clears", "clearing", "inaudible", "on", "over", "recording", "radio", "phone", "tv", "intercom"}
+
+
+def heads_up(cs):
+    """A film's split subtitles (foyer_lib/cues.py) -> [{"at", "kind": "sound" | "music", "text"}]: the cues a heads-up
+    counts down to. A cue of a name and a noise ("Cooper sighs") is a noise; "all cheering" is not. A one-word cue counts only when it names a sound ("explosions", "beeping"): a capitalised name before
+    a line ("[Miles] Okay") is read as a sound by the parser, and single verbs in -s are mostly people's noises."""
+    out = []
+    for c in cs or []:
+        named = [g["title"].lower() for g in c["songs"]]           # a named song stands for the music cue that named it
+        found = [("sound", x) for x in c["sounds"]]
+        found += [("music", "“%s”%s" % (g["title"], " by " + g["artist"] if g.get("artist") else "")) for g in c["songs"]]
+        found += [("music", x) for x in c["music"] if not any(t in x for t in named)]
+        for kind, text in found:
+            words = re.findall(r"[a-z']+", text.lower())
+            if kind == "sound":
+                noise = [bool(BODY.match(w)) or w in FILLER or (w.endswith("ly") and len(w) > 4) for w in words]
+                # people's noises, also with a name in front ("cooper sighs", "mann grunting"); "how it reaches us" alone
+                if not words or words[0] in ("speaking", "speaks") or all(noise) or (len(words) > 1 and all(noise[1:]) and words[0] not in CROWD):
+                    continue
+                if len(words) == 1 and not (words[0] in cuelib.SOUNDS or words[0].rstrip("s") in cuelib.SOUNDS
+                                            or (words[0].endswith("ing") and len(words[0]) > 5)):
+                    continue
+            if out and c["at"] - out[-1]["at"] < CUE_GAP_S:
+                continue
+            if any(o["text"] == text and c["at"] - o["at"] < CUE_SAME_S for o in out[-6:]):
+                continue
+            out.append({"at": c["at"], "kind": kind, "text": text})
+    return out
 
 
 def _pct(vals, p):
@@ -138,7 +181,11 @@ class Booth:
     def _stamp(self, key):
         d = self.cat.cfg["data_dir"]
         out = []
-        for p in (score.path(d, key), render.path(d, key), self.cat.lane.path(key)):
+        subs = getattr(self.cat, "subs", None)
+        for p in (score.path(d, key), render.path(d, key), self.cat.lane.path(key), subs.file(key) if subs else None):
+            if p is None:
+                out.append(None)
+                continue
             try:
                 out.append(os.stat(p).st_mtime)
             except OSError:
@@ -146,7 +193,7 @@ class Booth:
         return tuple(out)
 
     def for_title(self, tid):
-        """{"tid", "title", "moments", "source", "picture"} or None for a title that isn't in the library."""
+        """{"tid", "title", "moments", "source", "picture", "cues"} or None for a title that isn't in the library."""
         t = self.cat.titles.get(tid)
         if not t:
             return None
@@ -160,6 +207,8 @@ class Booth:
         pic = self.cat.lane.get(key) if t["kind"] in ("film", "concert") else None
         m = t.get("meta") or {}
         out = {"tid": tid, "title": m.get("title") or t.get("title"), "moments": moments(levels, pic, self.cat.credits_index(key, pic) if pic else None), "source": source, "picture": bool(pic)}
+        subs = getattr(self.cat, "subs", None)
+        out["cues"] = heads_up(subs.cues(key)) if subs and t["kind"] in ("film", "concert", "episode") else []
         with self.lock:
             self.cache[key] = (stamp, out)
         return out

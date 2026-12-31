@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from foyer_lib import booth, score, server  # noqa: E402
+from foyer_lib import booth, cues, score, server  # noqa: E402
 
 CH = ["FL", "FR", "TFL", "TFR", "FC", "LFE", "SL", "SR"]
 
@@ -75,6 +75,32 @@ class Moments(unittest.TestCase):
         self.assertEqual(booth.moments({"rows": {}}, {"interval": 20.0, "rows": []}), [])
 
 
+def srt(*subs):
+    return "\n".join(f"{i + 1}\n00:{a // 60:02d}:{a % 60:02d},000 --> 00:{a // 60:02d}:{a % 60 + 1:02d},500\n{t}\n" for i, (a, t) in enumerate(subs))
+
+
+class HeadsUp(unittest.TestCase):
+    def test_sounds_and_music_but_never_what_is_said_or_sung(self):
+        got = booth.heads_up(cues.parse(srt((10, "[helicopter approaching]\nGet down!"), (20, "♪ Never let me go ♪"),
+                                            (30, "[tense music playing]"), (40, '[♪ "Sweet Thing" by Van Morrison playing ♪]'))))
+        self.assertEqual(got, [{"at": 10.0, "kind": "sound", "text": "helicopter approaching"},
+                               {"at": 30.0, "kind": "music", "text": "tense music playing"},
+                               {"at": 40.0, "kind": "music", "text": "“Sweet Thing” by Van Morrison"}])
+        self.assertNotIn("Get down", json.dumps(got))
+        self.assertNotIn("Never let me go", json.dumps(got))
+
+    def test_not_the_noises_people_make_nor_a_name_read_as_a_sound(self):
+        got = booth.heads_up(cues.parse(srt((10, "[grunts]"), (20, "[both breathing heavily]"), (30, "[Miles] Okay, let's go."),
+                                            (40, "[speaking Russian]"), (50, "[clears throat]"), (60, "[explosions]"), (70, "[beeping]"),
+                                            (80, "[Cooper sighs]"), (90, "[Tom speaks indistinctly]"), (100, "[people screaming]"),
+                                            (110, "[all cheering]"), (120, "[on recording]"))))
+        self.assertEqual([c["text"] for c in got], ["explosions", "beeping", "people screaming", "all cheering"])
+
+    def test_cues_close_together_or_repeated_are_folded(self):
+        got = booth.heads_up(cues.parse(srt((10, "[beeping]"), (12, "[alarm blaring]"), (20, "[beeping]"), (45, "[beeping]"))))
+        self.assertEqual([(c["at"], c["text"]) for c in got], [(10.0, "beeping"), (45.0, "beeping")])
+
+
 class ForTitle(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -88,6 +114,9 @@ class ForTitle(unittest.TestCase):
         cat.lane.get = lambda key: self.lanes.get(key)
         cat.lane.path = lambda key: os.path.join(self.dir, "pictures", key + ".json")
         cat.player.now = {"playing": True, "id": "a" * 12, "title": "Glasswing", "pos": 95.5, "dur": 3000, "paused": False, "path": "/secret/path.mkv"}
+        self.srt = None
+        cat.subs.file = lambda key: self.srt if key == "k-" + "a" * 12 else None
+        cat.subs.cues = lambda key: cues.parse(open(self.srt).read()) if self.srt and key == "k-" + "a" * 12 else None
         self.booth = booth.Booth(cat)
 
     def save(self, s):
@@ -110,6 +139,14 @@ class ForTitle(unittest.TestCase):
         self.save(film(ceil=[(100, 110), (900, 920)]))
         os.utime(p, (time.time() + 5, time.time() + 5))
         self.assertEqual(len(self.booth.for_title("a" * 12)["moments"]), 2)
+
+    def test_the_heads_up_comes_from_the_subtitles_and_follows_a_new_file(self):
+        self.assertEqual(self.booth.for_title("a" * 12)["cues"], [])
+        self.srt = os.path.join(self.dir, "glasswing.srt")
+        with open(self.srt, "w") as f:
+            f.write("1\n00:01:00,000 --> 00:01:02,000\n[helicopter approaching]\nGet down!\n")
+        os.utime(self.srt, (time.time() + 5, time.time() + 5))
+        self.assertEqual(self.booth.for_title("a" * 12)["cues"], [{"at": 60.0, "kind": "sound", "text": "helicopter approaching"}])
 
     def test_nothing_playing_has_no_film(self):
         self.cat.player.now = {"playing": False}
