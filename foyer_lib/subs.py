@@ -40,6 +40,8 @@ RETRY_S = 24 * 3600                # a film that found nothing is tried again a 
 EXTRACT_MAX_S = 3 * 3600           # an ffmpeg copy that takes longer than this is given up (and tried again a day later)
 MIN_CUES = 50                      # fewer lines than this is not a film's dialogue (a forced track, a sign or two)
 CUES_V = 2                         # the cue parser's version: tallies from an older one are made again
+PAST_END_S = 30                    # a file from OpenSubtitles with a line starting this long after the copy ends is for a
+                                   # longer cut: on 31 Dec Spider-Man 2's was the 2.1 extended cut's (8 min past the end)
 COVER_MIN = 0.8                    # a file from OpenSubtitles whose last line comes before this share of the film (up to the
                                    # credits) is another film's or another cut's: on 31 Dec one for TMDB film 840 was a TV episode
 
@@ -296,15 +298,40 @@ class Subs:
             return None
         return round(max(b for _, b, _ in lines) / a["secs"], 3)
 
+    def _secs(self, r):
+        """How long a copy runs, as the catalogue or the prober knows it; None when not known."""
+        get = getattr(getattr(self.cat, "prober", None), "get", None)
+        return r.get("dur") or ((get(r) or {}).get("dur") if get else None) or None
+
+    def past_end(self, r, text):
+        """How long after a copy ends a subtitle file's last line starts, in seconds (negative: before); None if not known.
+        A line may be held past the end (a song over the credits), so it is when the line starts that counts."""
+        secs, lines = self._secs(r), cuelib.read(text)
+        return round(max(a for a, _, _ in lines) - secs) if secs and lines else None
+
     def recheck(self, films):
         """Files kept from OpenSubtitles before their reach was checked: one that falls short of the film is dropped,
         its file refused, and the film asked about again. Number dropped."""
         n, changed = 0, False
-        for t, _ in films:
+        for t, r in films:
             key = self.cat.score_key(t)
             e = self.index["films"].get(key) or {}
             p = self.file(key)
-            if not p or e.get("src") != "opensubtitles" or e.get("cover") is not None:
+            if not p or e.get("src") != "opensubtitles":
+                continue
+            if "past" not in e:                         # kept before the longer-cut check: checked once
+                rel = next((x for x in t.get("releases") or [] if x.get("id") == e.get("release")), r)
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    past = self.past_end(rel, f.read())
+                if past is not None:
+                    e["past"], changed = past, True
+                    if past > PAST_END_S:
+                        self._failed(key, f"the file from OpenSubtitles ({e.get('what')}) runs {past} s past the end of this copy: "
+                                          "it is for a longer cut", refused=list(e.get("refused") or []) + [e.get("file_id")])
+                        e["tried"] = 0
+                        n += 1
+                        continue
+            if e.get("cover") is not None:
                 continue
             with open(p, encoding="utf-8", errors="replace") as f:
                 c = self.cover(t, f.read())
@@ -455,8 +482,14 @@ class Subs:
                 self._failed(key, f"the file from OpenSubtitles ({best['release']}) reached only {round(c * 100)}% of the film",
                              release=r["id"], refused=refused + [best["file_id"]])
                 return "failed"
+            past = self.past_end(r, text)
+            if past is not None and past > PAST_END_S:
+                self._failed(key, f"the file from OpenSubtitles ({best['release']}) runs {past} s past the end of this copy: it is for a longer cut",
+                             release=r["id"], refused=refused + [best["file_id"]])
+                return "failed"
             self._keep(key, text, ".srt", src="opensubtitles", what=best["release"], file_id=best["file_id"], release=r["id"],
-                       sdh=best["sdh"], fps=best["fps"], cover=c, **({"refused": refused} if refused else {}))
+                       sdh=best["sdh"], fps=best["fps"], cover=c, **({"past": past} if past is not None else {}),
+                       **({"refused": refused} if refused else {}))
             return "kept"
         return "skipped"
 

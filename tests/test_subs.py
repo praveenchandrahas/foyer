@@ -247,6 +247,39 @@ class Collect(unittest.TestCase):
         self.assertEqual(self.one(s, "c"), "kept")                          # asked again at once, for the other file
         self.assertEqual(s.index["films"]["tmdb-movie-33"]["file_id"], 9)
 
+    def test_a_file_for_a_longer_cut_is_refused_and_another_asked_for(self):
+        self.plans["c"]["pictures"] = 1
+        self.titles["c"]["releases"][0]["dur"] = 20                       # the file's last line starts at 59 s: 39 s past the end
+        fake = FakeOS([item(sdh=True, fid=7), item(fid=9)])
+        s = self.new(opensubtitles_key="K", opensubtitles_user="u", opensubtitles_password="p")
+        s.os.urlopen = fake
+        self.assertEqual(self.one(s, "c"), "failed")
+        e = s.index["films"]["tmdb-movie-33"]
+        self.assertEqual((e["refused"], s.file("tmdb-movie-33")), ([7], None))
+        self.assertIn("runs 39 s past the end of this copy", e["error"])
+        e["tried"] = 0
+        self.titles["c"]["releases"][0]["dur"] = 40                       # 19 s past: a line held over the end is fine
+        self.assertEqual(self.one(s, "c"), "kept")
+        self.assertEqual((s.index["films"]["tmdb-movie-33"]["file_id"], s.index["films"]["tmdb-movie-33"]["past"]), (9, 19))
+
+    def test_a_kept_file_for_a_longer_cut_is_dropped_when_rechecked_once(self):
+        self.plans["c"]["pictures"] = 1
+        fake = FakeOS([item(sdh=True, fid=7), item(fid=9)])
+        s = self.new(opensubtitles_key="K", opensubtitles_user="u", opensubtitles_password="p")
+        s.os.urlopen = fake
+        self.assertEqual(self.one(s, "c"), "kept")                         # the copy's length wasn't known then
+        self.assertNotIn("past", s.index["films"]["tmdb-movie-33"])
+        films = [(t, t["releases"][0]) for t in self.titles.values()]
+        self.assertEqual(s.recheck(films), 0)
+        self.titles["c"]["releases"][0]["dur"] = 20
+        self.assertEqual(s.recheck(films), 1)
+        e = s.index["films"]["tmdb-movie-33"]
+        self.assertEqual((e["refused"], e["tried"], e["past"], s.file("tmdb-movie-33")), ([7], 0, 39, None))
+        self.titles["c"]["releases"][0]["dur"] = 3600
+        self.assertEqual(self.one(s, "c"), "kept")
+        self.assertEqual(s.recheck(films), 0)
+        self.assertEqual(s.index["films"]["tmdb-movie-33"]["past"], -3541)
+
     def test_a_file_found_wrong_by_its_reader_is_refused_and_another_fetched(self):
         self.plans["c"]["pictures"] = 1
         fake = FakeOS([item(sdh=True, fid=7), item(fid=9)])
