@@ -110,10 +110,11 @@ def bracket(content, before_speech):
     return "unknown", c
 
 
-def song(text):
-    """{"title", "artist"} when a music cue names a song ("Song" by Artist), else None."""
+def song(text, sung=False):
+    """{"title", "artist"} when a music cue names a song ("Song" by Artist), else None. In a sung line (sung=True) a
+    quote names a song only with its artist or a word like "playing": ♪ With a loud "Hurray!" ♪ is a lyric."""
     m = SONG.search(text.replace("♪", " ").replace("♫", " ").strip())
-    if not m:
+    if not m or (sung and not m.group(2) and not re.search(r"[\"”]\s+\w", m.group(0))):
         return None
     return {"title": m.group(1).strip(), "artist": (m.group(2) or "").strip(" .♪") or None}
 
@@ -135,11 +136,11 @@ def split(start, end, text):
                 c = " ".join(c.replace("♪", " ").replace("♫", " ").split()).strip(" .!-")
                 if c:
                     out["music"].append(c.lower())
-            for c in inner + ([body] if body else []):
-                s = song(c)
+            for c, sung in [(c, False) for c in inner] + ([(body, True)] if body else []):
+                s = song(c, sung)
                 if s and s not in out["songs"]:
                     out["songs"].append(s)
-            if body and not song(body):
+            if body and not song(body, True):
                 out["lyrics"].append(body)
             continue
         line = re.sub(r"^-\s*", "", line)
@@ -178,6 +179,42 @@ def split(start, end, text):
 def parse(text):
     """A subtitle file's text as a list of split subtitles, in time order."""
     return [split(a, b, t) for a, b, t in read(text)]
+
+
+SONG_GAP_S = 30                     # sung lines or song cues this close together are one stretch of song
+NOT_SUNG = re.compile(r"\b(bird|birds|tulkun|whales?|crickets|frogs?|wolves|notes|sing-song|voice)\b")
+SONG_CUE = re.compile(r"\bsong\b|\bsinging\b|\bsings\b|\bsing\b")
+SONG_ENDS = re.compile(r"\b(ends|ended|stops|stopped|fades|fading|cuts off|continues|continuing|resumes)\b")
+
+
+def songs(cues):
+    """Where a film's subtitles say a song is heard: [{"at", "to", "song": {"title", "artist"} | None, "cue": the music
+    cue that describes it ("'70s funk rock song playing") | None, "first": its first sung line | None, "lines"}].
+    A stretch is a song named in a cue, a cue of a song or of singing (not a bird's, nor "in a sing-song voice"), or two
+    or more sung lines; sung lines and such cues closer than SONG_GAP_S belong to one stretch. Only what the subtitles
+    say: an unnamed song stays unnamed."""
+    out, cur = [], None
+    for c in cues or []:
+        cue = next((m for m in c["music"] if SONG_CUE.search(m) and not NOT_SUNG.search(m) and not SONG_ENDS.search(m)), None)
+        if not (c["songs"] or c["lyrics"] or cue):
+            continue
+        if cur and c["at"] - cur["to"] > SONG_GAP_S:
+            out.append(cur)
+            cur = None
+        if cur and c["songs"] and cur["song"] and c["songs"][0] != cur["song"]:
+            out.append(cur)                 # another song named: a new stretch
+            cur = None
+        if not cur:
+            cur = {"at": c["at"], "to": c["to"], "song": None, "cue": None, "first": None, "lines": 0}
+        cur["to"] = max(cur["to"], c["to"])
+        cur["song"] = cur["song"] or (c["songs"][0] if c["songs"] else None)
+        cur["cue"] = cur["cue"] or cue
+        if c["lyrics"]:
+            cur["first"] = cur["first"] or c["lyrics"][0]
+            cur["lines"] += 1
+    if cur:
+        out.append(cur)
+    return [x for x in out if x["song"] or x["cue"] or x["lines"] >= 2]
 
 
 def tally(cues):

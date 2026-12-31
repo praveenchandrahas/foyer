@@ -852,3 +852,11 @@ svg.taste { height: auto; }
 .taste-fy-item { display: flex; gap: 10px; align-items: center; color: var(--muted); font-size: 12.5px; text-decoration: none; }
 .taste-fy-item img { width: 46px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 5px; flex: none; background: #111; }
 .taste-fy-item b { color: var(--text); display: block; font-size: 13.5px; }
+
+/* the film page's songs, from its SDH subtitles */
+.songs { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-width: 760px; }
+.song-go { display: flex; gap: 12px; align-items: baseline; width: 100%; text-align: left; background: none; border: 0; color: inherit; font: inherit;
+  padding: 6px 10px; border-radius: 8px; cursor: pointer; }
+.song-go:hover, .song-go:focus-visible { background: rgba(255,255,255,.06); }
+.song-go .t { font-variant-numeric: tabular-nums; color: var(--gold); min-width: 4.5em; }
+.song-go .dim:last-child { margin-left: auto; white-space: nowrap; }

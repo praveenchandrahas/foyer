@@ -1,11 +1,15 @@
 """Subtitles split into what is said and what is heard (SDH conventions)."""
+import json
 import os
 import sys
+import threading
 import unittest
+from http.server import ThreadingHTTPServer
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from foyer_lib import cues  # noqa: E402
+from foyer_lib import cues, server  # noqa: E402
 
 SRT = """\ufeff1
 00:00:01,000 --> 00:00:03,500
@@ -140,3 +144,56 @@ class Splitting(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def srt(*subs):
+    return "\n".join(f"{i + 1}\n00:{a // 60:02d}:{a % 60:02d},000 --> 00:{a // 60:02d}:{a % 60:02d},900\n{t}\n" for i, (a, t) in enumerate(subs))
+
+
+class Songs(unittest.TestCase):
+    def test_a_quote_inside_a_sung_line_is_a_lyric_not_a_song(self):
+        c = cues.parse(srt((1, '♪ With a loud "Hurray!" ♪'), (5, '♪ "Heroes" by David Bowie ♪'), (9, '[♪ "Low Tide" playing ♪]')))
+        self.assertEqual([x["songs"] for x in c], [[], [{"title": "Heroes", "artist": "David Bowie"}], [{"title": "Low Tide", "artist": None}]])
+        self.assertEqual(c[0]["lyrics"], ['With a loud "Hurray!"'])
+
+    def test_stretches_of_song_named_described_or_sung(self):
+        got = cues.songs(cues.parse(srt(
+            (10, '[♪ "Paint It Black" by The Rolling Stones playing ♪]'), (14, "♪ I see a red door ♪"), (18, "♪ and I want it painted black ♪"),
+            (100, "[country song playing]"), (101, "[song ends]"),
+            (200, "♪ Ooh, baby ♪"), (215, "♪ I love your way ♪"),
+            (400, "♪ only one line ♪"),
+            (500, "[bird singing]"), (510, "[in sing-song voice] Hello there."),
+            (600, "[tense music playing]"))))
+        self.assertEqual([(x["at"], x["song"], x["cue"], x["first"], x["lines"]) for x in got], [
+            (10.0, {"title": "Paint It Black", "artist": "The Rolling Stones"}, None, "I see a red door", 2),
+            (100.0, None, "country song playing", None, 0),
+            (200.0, None, None, "Ooh, baby", 2)])
+        self.assertEqual(got[0]["to"], 18.9)
+
+    def test_another_named_song_starts_a_new_stretch(self):
+        got = cues.songs(cues.parse(srt((10, '[♪ "One" by A playing ♪]'), (20, '[♪ "Two" by B playing ♪]'))))
+        self.assertEqual([x["song"]["title"] for x in got], ["One", "Two"])
+
+
+class Route(unittest.TestCase):
+    def test_a_films_songs(self):
+        cat = mock.Mock(cfg={"port": 0, "bind": "127.0.0.1"})
+        cat.titles = {"b" * 12: {"id": "b" * 12, "meta": {"runtime": 6000}}}
+        cat.score_key = lambda t: "k-" + t["id"]
+        cat.subs.songs = lambda key: [{"at": 10.0}] if key == "k-" + "b" * 12 else None
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(cat))
+        cat.cfg["port"] = srv.server_port
+        srv.RequestHandlerClass = server.make_handler(cat)
+        th = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)
+        th.start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close(), th.join()))
+        import http.client
+        for path, code, want in (("/api/songs/" + "b" * 12, 200, {"songs": [{"at": 10.0}]}), ("/api/songs/" + "c" * 12, 404, None)):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=10)
+            c.request("GET", path)
+            r = c.getresponse()
+            got = json.loads(r.read())
+            c.close()
+            self.assertEqual(r.status, code, path)
+            if want:
+                self.assertEqual(got, want)

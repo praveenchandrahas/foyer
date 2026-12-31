@@ -39,7 +39,7 @@ EVERY_S = 30 * 60
 RETRY_S = 24 * 3600                # a film that found nothing is tried again a day later
 EXTRACT_MAX_S = 3 * 3600           # an ffmpeg copy that takes longer than this is given up (and tried again a day later)
 MIN_CUES = 50                      # fewer lines than this is not a film's dialogue (a forced track, a sign or two)
-CUES_V = 1                         # the cue parser's version: tallies from an older one are made again
+CUES_V = 2                         # the cue parser's version: tallies from an older one are made again
 COVER_MIN = 0.8                    # a file from OpenSubtitles whose last line comes before this share of the film (up to the
                                    # credits) is another film's or another cut's: on 31 Dec one for TMDB film 840 was a TV episode
 
@@ -237,6 +237,11 @@ class Subs:
                 hit = (sig, cuelib.parse(f.read()))
             self._parsed = {**{k: v for k, v in list(self._parsed.items())[-7:]}, key: hit}       # the last few films
         return hit[1]
+
+    def songs(self, key):
+        """Where a film's subtitles say a song is heard (cues.songs), or None without a kept subtitle file."""
+        cs = self.cues(key)
+        return None if cs is None else cuelib.songs(cs)
 
     def heard(self, key):
         """What a film's subtitles say is heard (mood.heard: the sound and music cues by stem), or None without SDH
