@@ -3,13 +3,14 @@ Gemini later, with the same instructions word for word) answers how things stand
 film, and where its five turning points fall; Foyer checks each answer and files it.
 
   shapes/to-read/<film>.json   a packet: the film's dialogue and sound cues in POINTS equal slices of the time from the
-                               first frame to the start of the end credits, and its Wikipedia plot when there is one;
+                               first frame to the start of the end credits, its Wikipedia plot when there is one, and
+                               its screenplay's scene headings and action, placed on the slices, when one was kept;
   shapes/to-read/HOW-TO-READ.md   the instructions and the exact answer format;
   shapes/read/<film>.json      the reader's answer, written there by the reader;
   shapes/stories.json          the answers that passed the checks, by film.
 
 A packet is made for a film with arcs and a kept subtitle file whose inputs (the subtitle file, the plot's revision,
-the film's length before the credits, the instructions' version) differ from those of its filed answer. An answer
+the screenplay, the film's length before the credits, the instructions' version) differ from those of its filed answer. An answer
 counts only for the inputs it was made from: when they change, the film waits to be read again. The turning points
 are those of Papalampidi, Keller, Frermann and Lapata, "Movie Plot Analysis via Turning Point Identification" (EMNLP
 2019, doi:10.18653/v1/D19-1180)."""
@@ -24,7 +25,9 @@ from . import shapes
 from .scenesearch import safe
 
 POINTS = shapes.POINTS
-READ_V = 1                          # the instructions' version: answers to older ones are read again
+READ_V = 1                          # the instructions' version: answers to older ones are read again. The screenplay's
+                                    # paragraph (31 Dec) didn't change it: it is about a part only new packets have, and a
+                                    # film's packet changes (its inputs) when its screenplay comes
 TURNS = (("opportunity", "Opportunity", "the introductory event after the setup that starts the story moving"),
          ("change_of_plans", "Change of plans", "the main goal is defined; the main character's plans change"),
          ("point_of_no_return", "Point of no return", "the main character commits fully to the goal; there's no going back"),
@@ -40,6 +43,11 @@ slice's start and end in seconds), and the plot section of its English Wikipedia
 Subtitles may lead or lag the picture by a little, and a subtitle file made for another cut may drift by a few slices
 towards the end. Square brackets and parentheses in the lines are sound cues (`[thunder rumbles]`, `(GUNSHOTS)`),
 names before a colon are who speaks, and `♪` marks music.
+
+When the film's screenplay was found (`script_from` says where), each slice also has `script`: the scene headings and
+action of the screenplay's scenes placed in that slice by matching their dialogue to the subtitles (the dialogue
+itself is left out: the subtitles have it). A screenplay is a draft: scenes may have been cut, moved or changed for the
+film, and scenes without dialogue are placed between their neighbours, so where the two disagree, trust the subtitles.
 
 Read the whole packet, the plot first, then every slice. Then answer two things.
 
@@ -180,7 +188,9 @@ class Story:
         if not (self.cat.subs.file(key) and a and a.get("secs")):
             return None
         pl = self.cat.plots.get(key) if getattr(self.cat, "plots", None) else None
-        sig = json.dumps([READ_V, POINTS, e.get("file"), e.get("at"), e.get("cues"), a["secs"], pl and pl.get("revid")])
+        sc = self.cat.scripts.get(key) if getattr(self.cat, "scripts", None) else None
+        sig = json.dumps([READ_V, POINTS, e.get("file"), e.get("at"), e.get("cues"), a["secs"], pl and pl.get("revid")]
+                         + ([sc["url"], sc["at"]] if sc else []))                # a film without one keeps its fingerprint
         return hashlib.sha1(sig.encode()).hexdigest()[:16], a["secs"]
 
     def packet(self, t):
@@ -194,11 +204,18 @@ class Story:
         m = t.get("meta") or {}
         pl = self.cat.plots.get(key) if getattr(self.cat, "plots", None) else None
         step = secs / POINTS
-        return {"key": key, "inputs": sig, "instructions": READ_V, "title": m.get("title") or t.get("title"), "year": m.get("year"),
+        sc = self.cat.scripts.get(key) if getattr(self.cat, "scripts", None) else None
+        scenes = self.cat.scripts.scenes(key, cues, secs, POINTS) if sc else None
+        out = {"key": key, "inputs": sig, "instructions": READ_V, "title": m.get("title") or t.get("title"), "year": m.get("year"),
                 "secs": secs, "points": POINTS,
                 "plot": pl["plot"] if pl else None, "plot_from": f"{pl['url']} (revision {pl['revid']}, CC BY-SA)" if pl else None,
+                "script_from": f"{sc['site']}: {sc['url']} (holds {sc['overlap']:.0%} of the subtitles' runs of four words)" if scenes else None,
                 "slices": [{"i": i, "from": round(i * step), "to": round((i + 1) * step), "lines": ls}
                            for i, ls in enumerate(slice_lines(cues, secs))]}
+        if scenes:
+            for s, lines in zip(out["slices"], scenes):
+                s["script"] = lines
+        return out
 
     def packets(self):
         """Write a packet for every film waiting to be read (and the instructions); take away packets of films whose

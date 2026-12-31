@@ -8,8 +8,8 @@
   foyer serve      run the server in this terminal
   foyer scan       scan the library once and print what was found
   foyer scenes     queue new titles for automatic scene discovery
-  foyer shapes subtitles         story shapes: the subtitles and plots kept for reading, and from where
-  foyer shapes fetch             collect subtitles and plots now
+  foyer shapes subtitles         story shapes: the subtitles, plots and screenplays kept for reading
+  foyer shapes fetch             collect subtitles, plots and screenplays now
   foyer shapes packets           write the story's reading packets (shapes/to-read/) for the films waiting
   foyer shapes import            check the readers' answers (shapes/read/) and file them
   foyer shapes refuse-subs FILM  a film's subtitle file from OpenSubtitles is wrong: fetch another
@@ -167,7 +167,7 @@ def main(argv):
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.load(r)
         if sub == "fetch":
-            print("Collecting subtitles and plots now." if act("subs-now").get("ok") else "Foyer refused.")
+            print("Collecting subtitles, plots and screenplays now." if act("subs-now").get("ok") else "Foyer refused.")
             return 0
         if sub == "packets":
             n = act("packets", 300)
@@ -232,6 +232,11 @@ def main(argv):
         print(f"Plots from Wikipedia: {pl.get('have', 0)} kept ({pl.get('words', 0)} words)"
               + ("; without one: " + ", ".join(f"{n} {w}" for w, n in sorted((pl.get("without") or {}).items(), key=lambda kv: -kv[1])) if pl.get("without") else "")
               + (f". {pl['busy']}" if pl.get("busy") else (f". Last error: {pl['error']}" if pl.get("error") else ".")))
+        sc = c.get("scripts") or {}
+        print(f"Screenplays: {sc.get('have', 0)} kept" + (" (" + ", ".join(f"{n} from {s}" for s, n in sorted((sc.get("by") or {}).items())) + ")" if sc.get("by") else "")
+              + ("; without one: " + ", ".join(f"{n} {w}" for w, n in sorted((sc.get("without") or {}).items(), key=lambda kv: -kv[1])) if sc.get("without") else "")
+              + ("" if sc.get("pdftotext", True) else "; Script Slug skipped: pdftotext isn't installed (poppler-utils)")
+              + (f". {sc['busy']}" if sc.get("busy") else (f". Last error: {sc['error']}" if sc.get("error") else ".")))
     elif cmd == "scenesearch":
         if not up(cfg):
             print("Foyer is not running. Start it with: foyer start", file=sys.stderr)

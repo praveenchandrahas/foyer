@@ -134,15 +134,18 @@ the end, weakly. Seen in Chrome on the real library on 31 Dec: it draws; loudnes
    Way Home, whose TMDB id two Wikidata items carry, is found through TMDB once it answers. The brief, as given:
    TMDB `external_ids` → Wikidata → the English Wikipedia article → its "Plot" section (the
    MediaWiki API; a User-Agent naming Foyer). Kept with the film's shape file.
-3. **Screenplays:** for films that have one on IMSDb, Script Slug or Daily Script, found by title and year, and
+3. **Screenplays (built 31 Dec, `foyer_lib/scripts.py`; numbers in the README's Status):** for films that have one on
+   IMSDb, Script Slug or Daily Script, found by title and year, and
    accepted only when its dialogue clearly overlaps the film's subtitles (else it's another film or too far a draft).
    For the author's own use: kept on this computer only, never in the `backup_to` copy, never in the repo or tests.
+   Their scenes are placed on the packets' slices (`slices[i].script`). Left: the films read before then that now
+   have a screenplay wait to be read again.
 4. **The readers: Gemini's free tier, then Claude Desktop.** Foyer makes a reading packet per film; Gemini reads what
    its free quota allows each day, and a Claude Desktop session reads the rest.
    **Built 31 Dec (`foyer_lib/story.py`): the packets, HOW-TO-READ.md, `foyer shapes import` and its checks.** The author
    chose Claude as the reader for now (31 Dec); the Gemini job waits for §9. **Read 31 Dec: the 19 films with
    subtitles (all filed); the story arc and turning points are on the film's page and in the shapes.** Numbers in the
-   README's Status. Not built yet: the score arc in the packets (no audio pass yet), the screenplay (step 3), the
+   README's Status. Not built yet: the score arc in the packets (no audio pass yet), the
    comparison of the two readers (needs Gemini). Ask the author whether the story shapes fit films they know (step 5).
    John Wick's OpenSubtitles file had its opening scenes timed at the end (not a duplicate: no simple check finds
    it); it was refused with `foyer shapes refuse-subs` on 31 Dec, so the film is read again once another file comes.

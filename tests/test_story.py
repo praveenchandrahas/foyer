@@ -107,6 +107,20 @@ class Packets(unittest.TestCase):
         self.assertIn("revision 7", pk["plot_from"])
         self.assertEqual(self.s.packets()["written"], 0)                  # unchanged: not written again
 
+    def test_a_screenplay_s_scenes_go_in_the_packet_and_only_its_film_is_read_again(self):
+        before = self.s.inputs_of("tmdb-movie-1")[0]
+        self.cat.scripts = types.SimpleNamespace(get=lambda k: None, scenes=lambda *a: None)
+        self.assertEqual(self.s.inputs_of("tmdb-movie-1")[0], before)                  # none found: the filed reading stands
+        got = {"source": "imsdb", "site": "IMSDb", "url": "https://imsdb.com/scripts/Interstellar.html", "overlap": 0.3, "at": 5}
+        self.cat.scripts = types.SimpleNamespace(get=lambda k: got, scenes=lambda k, cs, secs, n: [["EXT. FARM - DAY: Dust."] if i == 3 else [] for i in range(n)])
+        self.assertNotEqual(self.s.inputs_of("tmdb-movie-1")[0], before)
+        self.s.packets()
+        pk = self.read("tmdb-movie-1.json")
+        self.assertEqual(pk["slices"][3]["script"], ["EXT. FARM - DAY: Dust."])
+        self.assertEqual(pk["slices"][4]["script"], [])
+        self.assertIn("IMSDb: https://imsdb.com/scripts/Interstellar.html (holds 30%", pk["script_from"])
+        self.assertIn("`script`", story.HOW_TO)
+
     def test_an_answer_is_filed_and_the_packet_taken_away_until_the_inputs_change(self):
         self.s.packets()
         pk = self.read("tmdb-movie-1.json")
