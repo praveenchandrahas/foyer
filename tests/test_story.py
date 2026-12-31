@@ -136,7 +136,7 @@ class Packets(unittest.TestCase):
                          ("Cooper", "claude:claude-opus-5-5", True, 90))
         self.assertEqual(self.s.import_(), {"filed": [], "refused": {}})                     # the answer left there isn't a problem
         self.assertEqual(self.s.packets(), {"written": 0, "waiting": 0, "read": 1, "not_ready": 1})
-        self.assertEqual(self.s.status(), {"read": {"claude": 1}, "current": 1, "waiting": 0, "to_read": self.s.to_read})
+        self.assertEqual(self.s.status(), {"read": {"claude": 1}, "current": 1, "waiting": 0, "to_read": self.s.to_read, "gemini": None})
         self.plot = dict(self.plot, revid=8)                              # the article was edited: read again
         self.assertFalse(self.s.get("tmdb-movie-1")["current"])
         self.assertEqual(self.s.packets()["written"], 1)

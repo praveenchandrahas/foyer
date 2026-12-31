@@ -534,7 +534,8 @@ class Subs:
                     self.run()
                 except Exception as e:                  # the job must say why, never die
                     self.state["error"] = f"{type(e).__name__}: {e}"
-            for job in (getattr(self.cat, "plots", None), getattr(self.cat, "scripts", None)):   # plots, screenplays: small, so on any line
+            for job in (getattr(self.cat, "plots", None), getattr(self.cat, "scripts", None),     # plots, screenplays: small, so on any line
+                        getattr(self.cat, "reader", None)):                                    # then Gemini reads what waits
                 if job and not self._busy():
                     try:
                         job.run()

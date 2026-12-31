@@ -221,6 +221,10 @@ budget alert at $10.
    project the Gemini key belongs to. Check in AI Studio how much the plan gives each month and when the credits
    expire; tell the author. Don't add a card or spend beyond the credits without their say-so: set a budget alert at
    the credit amount on that billing account.
+   **Done 31 Dec:** the author joined the Developer Program and claimed the credits (₹924.42, about $10, a month), added the
+   prepay, and linked project Foyer SDHT; its spend cap is ₹900 a month. **Built 31 Dec** (`foyer_lib/gemreader.py`,
+   `shapes_gemini_tier`, `foyer shapes try-gemini`); the key is in `~/.config/foyer/gemini.key`. Left: the comparison of
+   the two readers on all 36, and what a full reading costs.
 2. **What changes:** with billing linked, the key's project leaves the free tier: much higher rate limits, and Google
    no longer uses the inputs to improve its products. So the story reader (section 8, Part 3) can read all waiting
    films in one go instead of about 20 a day, and Claude Desktop becomes the fallback only for errors. Update the

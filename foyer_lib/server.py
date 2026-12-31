@@ -490,6 +490,13 @@ def make_handler(cat):
                         return self.send_json(dict(cat.story.packets(), to_read=cat.story.to_read))
                     if b.get("action") == "import":            # the readers' answers (shapes/read/), checked and filed
                         return self.send_json(cat.story.import_())
+                    if b.get("action") == "try-gemini":        # Gemini reads one film without filing it
+                        try:
+                            return self.send_json(cat.reader.try_one(str(b.get("key") or "")))
+                        except ValueError as e:
+                            return self.send_json({"error": str(e)}, 404)
+                        except Exception as e:              # the reader's errors (no key, limits, the network) are said
+                            return self.send_json({"error": f"{type(e).__name__}: {e}"}, 502)
                     if b.get("action") == "refuse-subs":       # a film's subtitle file is wrong: another is fetched
                         key = str(b.get("key") or "")
                         if not cat.subs.refuse(key, str(b.get("why") or "wrong file")):
