@@ -101,7 +101,7 @@ PLACES = [
     ("A palace or a castle", ["inside a palace", "a castle"]),
     ("A battlefield", ["a battlefield"]),
     ("Inside a spaceship", ["inside a spaceship"]),
-    ("A courtroom", ["a courtroom trial"]),
+    ("A courtroom or a hearing", ["a courtroom trial", "a witness at a table with a microphone facing a committee"]),
     ("A moving train", ["on a moving train", "inside a train carriage"]),
 ]
 
