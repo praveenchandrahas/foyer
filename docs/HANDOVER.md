@@ -190,6 +190,13 @@ the end, weakly. Seen in Chrome on the real library on 31 Dec: it draws; loudnes
 The author asked to be reminded to use these, and to do it from this session. Do it with them, step by step; the
 claiming and billing steps are theirs to click, in their browser.
 
+**The author's plan is Google AI Pro, not Ultra** (they said so on 31 Dec). By Google's Developer Program pages as of
+31 Dec 2026, Pro gives **$10 a month** in Google Cloud credits (Ultra $40 to $100), each month's credits lasting a year
+from when they're granted. To draw them down on the Gemini API, a Cloud billing account needs a **$5 prepaid balance**
+first; that payment is the author's to make, or not. $10 a month should cover the story reader with a Flash model
+(102 films' subtitles are a few million tokens), but measure the first full reading and say what it cost. Set the
+budget alert at $10.
+
 1. **Claim:** in Google AI Studio (signed in with the Google account that holds the Google AI plan), claim the
    monthly Google Cloud credits from the Google Developer Program and link them to a Cloud billing account on the
    project the Gemini key belongs to. Check in AI Studio how much the plan gives each month and when the credits
