@@ -1461,7 +1461,7 @@ function tasteMap(T) {
      <p class="viz-none">Each film is the average of its thumbnails as the scene-search model sees them (with what all films share taken off), joined with the shape of its Feeling arc where it has one (${T.shaped || 0} of them), laid out in two dimensions by t-SNE: near means alike, but the distance between far groups means little. The groups are found by k-means and named by the words, from a fixed list, that lean most towards each. Hover for the film; click to open it.${T.waiting ? " The films have changed since this was drawn: it is drawn again in the next background round." : ""}</p>${fy}`, { wide: true });
 }
 // ---- story shapes: a film's arcs and its shape (on its page), and the library grouped by shape
-const STORY = [["tension", "Tension", "var(--red, #f0605a)"], ["story", "Story", "var(--gold)"], ["feeling", "Feeling", "var(--gold)"], ["pace", "Pace", "var(--blue)"]];
+const STORY = [["tension", "Tension", "var(--red, #f0605a)"], ["cues", "Tense cues heard", "var(--red, #f0605a)"], ["story", "Story", "var(--gold)"], ["feeling", "Feeling", "var(--gold)"], ["pace", "Pace", "var(--blue)"]];
 const TURNS = [["opportunity", "Opportunity"], ["change_of_plans", "Change of plans"], ["point_of_no_return", "Point of no return"], ["major_setback", "Major setback"], ["climax", "Climax"]];
 const zs = (a) => { const m = a.reduce((x, y) => x + y, 0) / a.length, sd = Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / a.length) || 1; return a.map((v) => (v - m) / sd); };
 const smoothed = (a, w) => a.map((_, i) => { const p = a.slice(Math.max(0, i - w), i + w + 1); return p.reduce((x, y) => x + y, 0) / p.length; });
@@ -1476,6 +1476,8 @@ async function initShape(id) {
   const box = $("#shape"); if (!box || a.error) return;
   const st = a.story;
   if (st) a = { ...a, story: st.arc };
+  const tc = a.tension_cues;
+  if (tc) a = { ...a, cues: tc.counts };
   const have = STORY.filter(([k]) => a[k]);
   if (!have.length) return;
   const arcs = Object.fromEntries(have.map(([k]) => [k, k === "tension" ? smoothed(a[k], 2) : smoothed(zs(a[k]), k === "feeling" ? 5 : k === "story" ? 1 : 2)]));
@@ -1483,8 +1485,8 @@ async function initShape(id) {
   const W = 960, H = 240, L = 44, R = 12, T = 12, B = 30, n = a.points, lim = 2.6;
   const x = (i) => L + (i + 0.5) / n * (W - L - R), y = (v) => T + (1 - (Math.max(-lim, Math.min(lim, v)) + lim) / (2 * lim)) * (H - T - B);
   const grid = [-2, 0, 2].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="${v ? "avg-grid" : "avg-zero"}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" class="avg-tick">${v > 0 ? "+" : ""}${v}</text>`).join("");
-  const faint = (k) => k === "pace" || (k === "feeling" && st);
-  const lines = have.map(([k, name, col]) => `<path d="${arcs[k].map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("")}" fill="none" stroke="${col}" stroke-width="${faint(k) ? 1.4 : k === "story" ? 2.8 : 2.2}" stroke-linejoin="round" opacity="${faint(k) ? .6 : 1}"${k === "feeling" && st ? ' stroke-dasharray="4 4"' : ""}><title>${label(k, name)}</title></path>`).join("");
+  const faint = (k) => k === "pace" || k === "cues" || (k === "feeling" && st);
+  const lines = have.map(([k, name, col]) => `<path d="${arcs[k].map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("")}" fill="none" stroke="${col}" stroke-width="${faint(k) ? 1.4 : k === "story" ? 2.8 : 2.2}" stroke-linejoin="round" opacity="${faint(k) ? .6 : 1}"${k === "feeling" && st ? ' stroke-dasharray="4 4"' : k === "cues" ? ' stroke-dasharray="1.5 3.5"' : ""}><title>${label(k, name)}</title></path>`).join("");
   const tsec = (s) => Math.round((s + 0.5) / n * a.secs);
   const marks = st ? TURNS.map(([k, nm], j) => { const p = st.turning_points[k]; const xx = x(p.slice).toFixed(1);
     return `<g class="turn"><line x1="${xx}" x2="${xx}" y1="${T}" y2="${H - B}" class="turn-line"/><circle cx="${xx}" cy="${T + 8}" r="8" class="turn-dot"/><text x="${xx}" y="${T + 12}" text-anchor="middle" class="turn-n">${j + 1}</text><title>${nm} (${fmtTime(tsec(p.slice))}): ${p.line}</title></g>`; }).join("") : "";
@@ -1498,9 +1500,9 @@ async function initShape(id) {
   const like = (a.like || []).length ? `<p class="shape-like">Shaped like this: ${a.like.map((f) => `<a href="#/t/${f.tid}">${esc(f.title)}${f.year ? ` (${f.year})` : ""}</a>`).join(" · ")}</p>` : "";
   box.hidden = false;
   box.innerHTML = `<h2>Shape<span class="why">how the film rises and falls, from its first frame to the end credits</span></h2>${name}
-    <div class="avg-key">${have.map(([k, nm, col]) => `<span><i style="background:${col}${faint(k) ? ";opacity:.6" : ""}"></i>${label(k, nm)}</span>`).join("")}${st ? `<span><i class="turn-key"></i>turning points</span>` : ""}</div>
+    <div class="avg-key">${have.map(([k, nm, col]) => `<span><i class="${k === "cues" ? "key-dots" : ""}" style="background:${col}${faint(k) ? ";opacity:.6" : ""}"></i>${label(k, nm)}</span>`).join("")}${st ? `<span><i class="turn-key"></i>turning points</span>` : ""}</div>
     <svg class="avg shape-arcs" id="shape-svg" viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="The film's ${st ? "story, " : ""}tension, feeling and pace over its running time. Click to play from that point.">${grid}${marks}${lines}${xl}</svg>${turns}${like}
-    <p class="lanes-note">Each line is against the film's own average (in its standard deviations). Tension is ${a.tension_of.map((k) => of[k]).join(" + ")}${a.tension_of.includes("loud") ? "" : " (no sound lane for this film yet, so loudness isn't in it)"}. ${st ? "Feeling of the pictures" : "Feeling"} is how the preview thumbnails look to the scene-search model, between joyful or warm and grim or frightening: the picture only, not the story. Pace is how much each thumbnail differs from the one before. Click the drawing to play from that point.</p>`;
+    <p class="lanes-note">Each line is against the film's own average (in its standard deviations). Tension is ${a.tension_of.map((k) => of[k]).join(" + ")}${a.tension_of.includes("loud") ? "" : " (no sound lane for this film yet, so loudness isn't in it)"}.${tc ? ` The dotted line counts the subtitles' tense cues ([tense music], [screaming], [gunfire], [sirens wailing]…; ${tc.n} of them), a second opinion beside Tension, not mixed into it${tc.r !== null ? `: here the two move together by ${tc.r.toFixed(2)} (1 is in step, 0 unrelated, below 0 opposed)` : ""}.` : ""} ${st ? "Feeling of the pictures" : "Feeling"} is how the preview thumbnails look to the scene-search model, between joyful or warm and grim or frightening: the picture only, not the story. Pace is how much each thumbnail differs from the one before. Click the drawing to play from that point.</p>`;
   // The Shapes page links here with ?at=shape; the film page's own jump to it came before this section was filled.
   if (new URLSearchParams(location.hash.split("?")[1] || "").get("at") === "shape") box.scrollIntoView({ block: "start" });
   box.querySelectorAll(".turn-go").forEach((b) => b.addEventListener("click", () => { const sec = +b.dataset.at; play(id, { at: sec, label: `From ${fmtTime(sec)}` }); }));

@@ -317,7 +317,8 @@ Then, one PR each (merged when CI is green):
 4. **Story shapes:** the cues go to the reader with the dialogue (already the plan); keep them in the packets.
 5. **Tension and score arcs, cross-checked:** cues such as `[tense music]`, `[ominous music]`, `[screaming]`,
    `[gunshots]` as a second opinion beside loudness and CLAP's mood. Report agreement; don't overwrite one with the
-   other.
+   other. **Built 31 Dec for the tension arc** (`shapes.tense_counts`, `Shapes.tension_cues/tension_check`, the
+   dotted line on the film page; numbers in the README's Status). Left: CLAP's mood, once it runs (fast line).
 6. **A mood for tonight:** cue words count toward a film's match ("cosy and rainy" matches `[rain pattering]` and
    `[fire crackling]`), alongside the thumbnails.
 7. **Who's talking:** speaker labels give character names for lines, including voices off screen. Match the names to

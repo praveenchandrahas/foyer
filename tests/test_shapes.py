@@ -289,6 +289,27 @@ class Story(Average):
         self.assertEqual((n["films"], n["without"]), (4, 1))
 
 
+    def test_the_subtitles_tense_cues_as_a_second_opinion_on_tension(self):
+        q = lambda at, sounds=(), music=(): {"at": at, "sounds": list(sounds), "music": list(music)}
+        got = shapes.tense_counts([q(5, ["gunfire"]), q(6, ["laughs"]), q(7, music=["tense music playing"]), q(15, ["tires screeching"]),
+                                   q(25, ["sighs"]), q(95, ["people screaming", "sirens wailing"]), q(150, ["explosion"])], 100, n=10)
+        self.assertEqual(got, [2, 1, 0, 0, 0, 0, 0, 0, 0, 1])                 # laughs and sighs aren't; after the end isn't counted
+        a = self.sh.arcs(self.titles["f0"])                                   # loud at the end
+        sm = shapes.smooth(a["tension"], 2)
+        peak = sm.index(max(sm))
+        late = [q(a["secs"] * (peak - 3 + i / 10) / 100, ["gunshots"]) for i in range(60)]     # around its tensest moment
+        heard = {"f0": late, "f1": late[:5]}
+        self.cat.subs = types.SimpleNamespace(cues=lambda key: heard.get(key))
+        c = self.sh.tension_cues(self.titles["f0"])
+        self.assertEqual((c["n"], len(c["counts"])), (60, 100))
+        self.assertGreater(c["r"], 0.3)                                       # the cues come where it is tense
+        self.assertIsNone(self.sh.tension_cues(self.titles["f1"]))            # five: too few to say
+        self.assertIsNone(self.sh.tension_cues(self.titles["f2"]))            # no subtitles
+        self.assertIsNotNone(self.sh.for_title("f0")["tension_cues"])
+        chk = self.sh.tension_check()
+        self.assertEqual((chk["films"], chk["by"][0]["tid"], chk["by"][0]["loud"], chk["loud"], chk["quiet"]), (1, "f0", True, c["r"], None))
+
+
 class OnThePicture(unittest.TestCase):
     """The film's arc in mpv's own picture (script-message foyer-shape)."""
     def test_the_drawing(self):
