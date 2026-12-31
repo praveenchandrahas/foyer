@@ -139,6 +139,10 @@ the end, weakly. Seen in Chrome on the real library on 31 Dec: it draws; loudnes
    For the author's own use: kept on this computer only, never in the `backup_to` copy, never in the repo or tests.
 4. **The readers: Gemini's free tier, then Claude Desktop.** Foyer makes a reading packet per film; Gemini reads what
    its free quota allows each day, and a Claude Desktop session reads the rest.
+   **Built 31 Dec (`foyer_lib/story.py`): the packets, HOW-TO-READ.md, `foyer shapes import` and its checks.** The author
+   chose Claude as the reader for now (31 Dec); the Gemini job waits for §9. Not built yet: the score arc in the
+   packets (no audio pass yet), the screenplay (step 3), the story arc and turning points on the film's page, the
+   comparison of the two readers.
    - `foyer shapes packets` writes `shapes/to-read/<key>.json` for every film whose inputs are ready and changed since
      its last reading: the 100 slices, each with its subtitle lines (SDH cues kept) and its score-arc value, the
      Wikipedia plot, and the screenplay's scenes placed on the slices by dialogue matching. Beside them,
