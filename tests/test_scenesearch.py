@@ -9,13 +9,14 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from foyer_lib import catalog, scenesearch, server  # noqa: E402
+from foyer_lib import catalog, mood, scenesearch, server  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REAL = os.path.join(os.path.dirname(HERE), "tools", "scenesearch", "foyer_scenesearch.py")
@@ -428,6 +429,28 @@ class Foyer(unittest.TestCase):
         self.assertEqual((by["f2"]["parts"], by["f1"]["parts"]), ({"picture": 0.0, "bright": 1.0}, {"picture": 1.0, "bright": 0.0}))
         with self.assertRaises(ValueError):
             self.ss.mood("   ")
+
+    def test_what_the_subtitles_say_is_heard_counts_towards_a_mood(self):
+        self.ss.run()
+        self.cat.titles["f1"]["meta"]["runtime"] = self.cat.titles["f2"]["meta"]["runtime"] = 120
+        with open(self.mood_file, "w") as f:
+            json.dump([["tmdb-movie-1", 0.12, [10]], ["tmdb-movie-2", 0.11, [5]]], f)
+        cues = {"tmdb-movie-2": [{"at": 60.0, "sounds": ["rain pattering"], "music": []}, {"at": 90.0, "sounds": ["fire crackling"], "music": []},
+                                 {"at": 95.0, "sounds": ["rain pattering"], "music": []}],
+                "tmdb-movie-1": [{"at": 30.0, "sounds": ["gunfire"], "music": []}]}
+        self.cat.subs = types.SimpleNamespace(heard=lambda k: mood.heard(cues[k]) if k in cues else None)
+        got = self.ss.mood("something cosy and rainy", watched=True)
+        self.assertEqual([f["tid"] for f in got["films"]], ["f1", "f2"])                    # of two, the likeness leads (mood.py)
+        f2 = got["films"][1]
+        self.assertEqual((f2["heard"], f2["heard_cues"], f2["parts"]["heard"]), (1.5, [[60, "rain pattering"], [90, "fire crackling"]], 1.0))
+        self.assertEqual((got["asked"]["heard"], got["heard_films"]), (True, 2))
+        self.assertEqual(self.ss.mood("epic battles", watched=True)["films"][0]["heard_cues"], [[30, "gunfire"]])   # battles: gunfire
+        got = self.ss.mood("quiet and sad", watched=True)                                   # nothing heard matches: no part
+        self.assertNotIn("heard", got["films"][0]["parts"])
+        self.assertFalse(got["asked"]["heard"])
+        cues.pop("tmdb-movie-1")                                                             # no SDH subtitles: neither for nor against
+        got = self.ss.mood("rain", watched=True)
+        self.assertEqual({f["tid"]: f["parts"]["heard"] for f in got["films"]}, {"f1": 0.5, "f2": 1.0})
 
     def test_the_taste_map_is_made_in_the_round_and_suggests_films_near_the_loved_ones(self):
         self.assertEqual(self.ss.taste()["films"], [])

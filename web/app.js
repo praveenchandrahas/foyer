@@ -1999,10 +1999,11 @@ function moodCard(f) {
   const len = f.minutes ? ` · ${Math.floor(f.minutes / 60)}h ${f.minutes % 60}m` : "";
   const why = f.why.map((x) => { const args = esc(JSON.stringify({ release: x.release, at: x.start, label: `${x.title}: ${fmtTime(x.at)}` }));
     return `<div class="art" data-play="${x.tid}" data-args='${args}' title="Play from ${fmtTime(x.start)}">${imgTag(`/thumb/${x.release}-${x.at}.jpg`, x.title)}<div class="tags"><span class="badge gold">${fmtTime(x.at)}</span></div></div>`; }).join("");
-  const asked = Object.keys(f.parts).filter((k) => k !== "picture");
+  const asked = Object.keys(f.parts).filter((k) => k !== "picture" && k !== "heard");
+  const heard = f.heard_cues && f.heard_cues.length ? `<div class="mood-heard">Heard: ${f.heard_cues.map(([at, t]) => `<span title="at ${fmtTime(at)}">[${esc(t)}]</span>`).join(" ")}${f.heard > 0 ? ` <span class="dim">· ${f.heard} an hour</span>` : ""}</div>` : "";
   return `<div class="mood-film"><a class="mood-poster" href="#/t/${f.tid}">${ph(s, f.title)}${imgTag(img(s.p) || "", f.title)}</a>
     <div class="mood-body"><a class="t" href="#/t/${f.tid}">${esc(f.title)}</a><div class="s">${f.year || ""}${len}${f.watched ? " · watched" : ""}${asked.length ? ` · ${asked.map((k) => `${k === "bright" ? "brightness" : "colour"} ${Math.round(f.parts[k] * 100)}%`).join(", ")}` : ""}</div>
-      <div class="mood-why">${why}</div>
+      ${heard}<div class="mood-why">${why}</div>
       <div class="mood-act"><button class="btn small" data-play="${f.tid}">${PLAY}Play</button><button class="btn small ghost" data-wl="${f.tid}">${s.wl ? CHECK : PLUS}My List</button><button class="btn small ghost" data-programme="${f.tid}">Programme</button></div></div></div>`;
 }
 function showMood(R) {
@@ -2010,7 +2011,8 @@ function showMood(R) {
   const a = R.asked, said = [a.max ? `under ${a.max} min` : "", a.min ? `over ${a.min} min` : "",
     ...Object.entries(a.traits).map(([k, v]) => (k === "bright" ? (v > 0 ? "bright" : "dark") : (v > 0 ? "colourful" : "muted")))].filter(Boolean);
   const left = [R.left_out.watched ? `${R.left_out.watched} watched left out` : "", R.left_out.runtime ? `${R.left_out.runtime} too long or short` : ""].filter(Boolean);
-  sub.textContent = `${R.films.length ? `${R.films.length} of ${R.looked} films` : "Nothing fits"}${said.length ? ` · asked of the picture and the clock: ${said.join(", ")}` : ""}${left.length ? ` · ${left.join(", ")}` : ""}${R.flat ? " · the pictures hardly tell the films apart on this: a weak answer" : ""}`;
+  if (a.heard) said.push(`listened for in the subtitles' sound cues (${R.heard_films} films have them)`);
+  sub.textContent = `${R.films.length ? `${R.films.length} of ${R.looked} films` : "Nothing fits"}${said.length ? ` · asked of the picture, the clock and the sound: ${said.join(", ")}` : ""}${left.length ? ` · ${left.join(", ")}` : ""}${R.flat ? " · the pictures hardly tell the films apart on this: a weak answer" : ""}`;
   out.innerHTML = `<div class="mood-grid">${R.films.map(moodCard).join("")}</div>`;
 }
 function wireMood() {

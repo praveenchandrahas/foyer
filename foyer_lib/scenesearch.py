@@ -553,6 +553,8 @@ class SceneSearch:
             return {"query": text, "asked": asked, "films": [], "flat": True, "left_out": {"watched": 0, "runtime": 0}, "looked": 0}
         j = self.ask({"op": "mood", "text": asked["text"], "files": files, "share": moodlib.SHARE, "least": moodlib.LEAST, "why": moodlib.WHY})
         index, films, left = self.index["films"], [], {"watched": 0, "runtime": 0}
+        stems = moodlib.heard_stems(asked["text"])
+        subs = getattr(self.cat, "subs", None)
         values = sorted(v for _, v, _ in j["films"])
         flat = not values or values[-1] - values[(len(values) - 1) // 2] < moodlib.FLAT
         for key, value, picks in j["films"]:
@@ -570,15 +572,21 @@ class SceneSearch:
                 left["watched"] += 1
                 continue
             lv = moodlib.levels((self.cat.lane.get(self.cat.score_key(t)) or {}).get("rows"), f.get("upto"))
+            rate, examples = moodlib.hits(subs.heard(key), stems, mins) if subs and stems else (None, [])
             films.append({"key": key, "likeness": value, "picks": picks, "minutes": mins, "watched": seen,
-                          "bright": lv[0] if lv else None, "colour": lv[1] if lv else None})
+                          "bright": lv[0] if lv else None, "colour": lv[1] if lv else None, "heard": rate, "heard_cues": examples})
+        traits = dict(asked["traits"])
+        if any(x["heard"] for x in films):                 # some film's subtitles hold what was asked to be heard
+            traits["heard"] = 1
         out = []
-        for x in moodlib.rank(films, asked["traits"])[:n]:
+        for x in moodlib.rank(films, traits)[:n]:
             why = self._moments({"hits": [[x["key"], i, x["likeness"], i] for i in x["picks"]]})
             f = index[x["key"]]
             out.append({"tid": f["tid"], "title": f.get("title"), "year": f.get("year"), "minutes": x["minutes"], "watched": x["watched"],
-                        "score": x["score"], "parts": x["parts"], "likeness": x["likeness"], "why": why})
-        return {"query": text, "asked": asked, "films": out, "flat": flat, "left_out": left, "looked": len(j["films"])}
+                        "score": x["score"], "parts": x["parts"], "likeness": x["likeness"], "why": why,
+                        "heard": x["heard"], "heard_cues": x["heard_cues"] if "heard" in traits else []})
+        return {"query": text, "asked": dict(asked, heard="heard" in traits), "films": out, "flat": flat, "left_out": left,
+                "looked": len(j["films"]), "heard_films": sum(1 for x in films if x["heard"] is not None)}
 
     # ------------------------------------------------------------ a map of your taste
     def taste_path(self):
