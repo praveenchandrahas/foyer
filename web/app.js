@@ -1240,7 +1240,9 @@ const vizTip = document.createElement("div"); vizTip.id = "viz-tip"; vizTip.hidd
 function showTip(el, x, y) {
   const v = document.createElement("b"), l = document.createElement("span");
   v.textContent = el.dataset.tv; l.textContent = el.dataset.tl;
-  vizTip.replaceChildren(v, l); vizTip.hidden = false;
+  if (el.dataset.ti) { const im = document.createElement("img"); im.src = el.dataset.ti; im.alt = ""; im.className = "tip-img"; vizTip.replaceChildren(im, v, l); }
+  else vizTip.replaceChildren(v, l);
+  vizTip.hidden = false;
   const w = vizTip.offsetWidth, h = vizTip.offsetHeight;
   vizTip.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, x - w / 2))}px`;
   vizTip.style.top = `${y - h - 14 < 8 ? y + 18 : y - h - 14}px`;
@@ -1400,10 +1402,11 @@ async function vInsights() {
   view.innerHTML = `<div class="page insights"><div class="page-head"><h1>Insights</h1><span class="sub">Your library and your watching, drawn</span></div>
     <div class="vtiles">${glanceTiles(lib, w)}</div>
     <h2 class="group-title">Watching</h2><div class="vgrid">${watching}</div>
-    <div id="avg-film"></div>
+    <div id="avg-film"></div><div id="taste-map"></div>
     <h2 class="group-title">The library</h2><div class="vgrid">${library}</div>
     <h2 class="group-title">The disk</h2><div class="vgrid">${disk}</div></div>`;
   S.growth = points; drawGrowth();
+  if (S.labels.scenesearch) api("/api/taste").then((T) => { const box = $("#taste-map"); if (box && T.films.length) box.innerHTML = `<div class="vgrid">${tasteMap(T)}</div>`; }).catch(() => {});
   api("/api/shapes/average").then((a) => { const box = $("#avg-film"); if (box && a.films) box.innerHTML = `<h2 class="group-title">The shape of your films</h2><div class="vgrid">${averageFilm(a)}</div><a class="more" href="#/shapes">Your films by the shape of their story ›</a>`; }).catch(() => {});
 }
 // ---- the library's average film: each film's arc against its own average, averaged over the library, on Cutting's four acts
@@ -1431,6 +1434,21 @@ function averageFilm(a) {
   return vizCard("Your library's average film", "each film against its own average, then all of them together, from the first frame to the end credits",
     `${key}<svg class="avg" viewBox="0 0 ${W} ${H}" role="img" aria-label="The average film's brightness, colourfulness and loudness over its running time, in four acts">${acts}${ticks}${lines}${xl}</svg>${say}
      <p class="viz-none">A line above zero means films are, at that point, brighter (or more colourful, or louder) than they are on average; the scale is each film's own standard deviations. The four acts are equal quarters, as in Cutting's study of about 180 films (2016), which found brightness dipping through the middle and rising towards the end. Loudness is only of films with a recorded or rendered sound lane.${have.some(([k]) => few(k)) ? ` A line from fewer than ${AVG_FEW} films is drawn smoothed (each point with the three either side), since so few films' own jumps would hide the shape; the table's numbers aren't smoothed.` : ""}</p>${table}`, { wide: true });
+}
+// ---- a map of your taste: every film a dot, near the films its pictures and story shape are like (scenesearch.py)
+function tasteMap(T) {
+  const W = 960, H = 560, P = 26, x = (v) => P + v * (W - 2 * P), y = (v) => P + v * (H - 2 * P);
+  const dots = T.films.map((f) => { const s = S.byId.get(f.tid) || {};
+    const r = f.plays ? 5 + 2 * Math.min(f.plays, 4) : 4.5;
+    return `<a href="#/t/${f.tid}"><circle cx="${x(f.x).toFixed(1)}" cy="${y(f.y).toFixed(1)}" r="${r}" class="taste-dot${f.watched ? " w" : ""}" tabindex="0" ${tipAttrs(`${f.title}${f.year ? ` (${f.year})` : ""}`, f.watched ? `watched${f.plays > 1 ? `, ${f.plays} long sittings` : ""}` : "not watched")} data-ti="${esc(img(s.p, "w154") || "")}"/></a>`; }).join("");
+  const labels = T.groups.filter((g) => g.words?.length && g.x != null).map((g) => `<text x="${x(g.x).toFixed(1)}" y="${(y(g.y) - 14).toFixed(1)}" text-anchor="middle" class="taste-label">${esc(g.words.join(" · "))}</text>`).join("");
+  const fy = T.foryou.length ? `<div class="taste-foryou"><h3>For you</h3><div class="taste-fy">${T.foryou.map((f) => { const s = S.byId.get(f.tid) || { id: f.tid, t: f.title };
+      return `<a class="taste-fy-item" href="#/t/${f.tid}">${imgTag(img(s.p, "w154") || "", f.title)}<span><b>${esc(f.title)}</b>${f.year || ""}<br>near ${esc(f.near.title)}</span></a>`; }).join("")}</div></div>`
+    : `<p class="viz-none">For you: ${T.loved ? "every film near the ones you've watched is watched already." : "nothing yet. Suggestions come from the films you've watched to the end (and watched again), and none has been yet."}</p>`;
+  return vizCard("A map of your taste", `${T.films.length} films, each near the ones its pictures and story shape are like`,
+    `<div class="avg-key"><span><i style="background:var(--gold)"></i>watched (bigger: watched more)</span><span><i style="background:#7f8aa3"></i>not watched</span></div>
+     <svg class="avg taste" viewBox="0 0 ${W} ${H}" role="img" aria-label="Every film with thumbnails as a dot, placed near the films it is like">${labels}${dots}</svg>
+     <p class="viz-none">Each film is the average of its thumbnails as the scene-search model sees them (with what all films share taken off), joined with the shape of its Feeling arc where it has one (${T.shaped || 0} of them), laid out in two dimensions by t-SNE: near means alike, but the distance between far groups means little. The groups are found by k-means and named by the words, from a fixed list, that lean most towards each. Hover for the film; click to open it.${T.waiting ? " The films have changed since this was drawn: it is drawn again in the next background round." : ""}</p>${fy}`, { wide: true });
 }
 // ---- story shapes: a film's arcs and its shape (on its page), and the library grouped by shape
 const STORY = [["tension", "Tension", "var(--red, #f0605a)"], ["feeling", "Feeling", "var(--gold)"], ["pace", "Pace", "var(--blue)"]];

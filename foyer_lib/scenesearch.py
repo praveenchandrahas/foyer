@@ -22,7 +22,7 @@ import tempfile
 import threading
 import time
 
-from . import ask, mood as moodlib, picture
+from . import ask, mood as moodlib, picture, playlog, shapes
 
 HELPER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "scenesearch", "foyer_scenesearch.py")
 KINDS = ("film", "concert")
@@ -47,6 +47,44 @@ SHELF_MIN = 3                       # thumbnails, so about a minute at the usual
 SHELF_FILMS = 2                     # a place with fewer films than this isn't shown as a shelf
 SHELF_ROW = 12                      # films on a shelf's row (and its tour)
 PLACES_MAX = 16                     # the author's own places
+# The map of your taste: each film's vector is its pictures (the library's mean taken off) joined with its story shape
+# (the Feeling arc, smoothed, in TASTE_POINTS points) at TASTE_EXTRA_W of the weight; groups are named from TASTE_WORDS.
+TASTE_POINTS = 20
+TASTE_EXTRA_W = 0.5
+LOVED_SITTING_S = 1200              # a sitting this long with a film counts towards having watched it again
+FOR_YOU = 12
+TASTE_WORDS = [
+    ["action", "an action scene"],
+    ["war", "a scene from a war film"],
+    ["science fiction", "a science fiction scene"],
+    ["fantasy", "a fantasy scene"],
+    ["animation", "an animated cartoon"],
+    ["superhero", "a superhero in costume"],
+    ["crime", "a crime scene with police"],
+    ["horror", "a horror scene"],
+    ["comedy", "a funny comedy scene"],
+    ["romance", "a romantic scene"],
+    ["nature documentary", "a nature documentary"],
+    ["historical epic", "a historical epic with ancient armies"],
+    ["disaster", "a natural disaster"],
+    ["thriller", "a tense thriller scene"],
+    ["sport", "a sports match"],
+    ["Indian epic", "an Indian epic film"],
+    ["space", "outer space"],
+    ["desert", "a desert"],
+    ["the sea", "the ocean"],
+    ["jungle", "a jungle"],
+    ["city at night", "a city at night"],
+    ["battlefield", "a battlefield"],
+    ["spaceships", "inside a spaceship"],
+    ["cars", "a car chase"],
+    ["offices", "people talking in an office"],
+    ["dark", "a dark scene"],
+    ["bright", "a bright sunny scene"],
+    ["colourful", "a colourful scene"],
+    ["eerie", "an eerie scene"],
+    ["epic", "an epic scene"],
+]
 PLACES = [
     ("Desert", ["a desert", "a desert with sand dunes"]),
     ("Snow and ice", ["snow and ice", "a frozen landscape covered in snow and ice", "a snowy landscape"]),
@@ -301,8 +339,10 @@ class SceneSearch:
         try:
             if not self._busy():
                 self.reshelve()
+            if not self._busy():
+                self.retaste()
         except (SearchError, OSError, ValueError, KeyError) as e:
-            self.state["error"] = f"shelves: {e}"
+            self.state["error"] = f"shelves and the taste map: {e}"
         self.state["last"] = int(time.time())
         return done
 
@@ -538,6 +578,87 @@ class SceneSearch:
             out.append({"tid": f["tid"], "title": f.get("title"), "year": f.get("year"), "minutes": x["minutes"], "watched": x["watched"],
                         "score": x["score"], "parts": x["parts"], "likeness": x["likeness"], "why": why})
         return {"query": text, "asked": asked, "films": out, "flat": flat, "left_out": left, "looked": len(j["films"])}
+
+    # ------------------------------------------------------------ a map of your taste
+    def taste_path(self):
+        return os.path.join(self.dir, "taste.json")
+
+    def _story(self, key):
+        """A film's story shape for the map: its Feeling arc before the credits, smoothed, in TASTE_POINTS points, against
+        its own average. None without one."""
+        a, f = self.arcs(key), self.index["films"].get(key) or {}
+        if not a:
+            return None
+        v = [x for x in (a.get("feeling") or [])[int(f.get("first") or 0): f.get("upto")] if x is not None]
+        if len(v) <= TASTE_POINTS:
+            return None
+        return [round(x, 4) for x in shapes.zscores(shapes.resample(shapes.smooth(v, 5), TASTE_POINTS))]
+
+    def _taste_sig(self):
+        films = self.index["films"]
+        what = [self.model, TASTE_EXTRA_W, TASTE_POINTS, TASTE_WORDS,
+                sorted([k, films[k].get("made"), films[k].get("first"), self._story(k) is not None] for k, *_ in self._files())]
+        return hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()
+
+    def _taste_file(self):
+        try:
+            with open(self.taste_path()) as f:
+                j = json.load(f)
+            return j if isinstance(j.get("films"), list) else None
+        except (OSError, ValueError):
+            return None
+
+    def retaste(self):
+        """Lay the library out again when its films or their story shapes have changed. In the background round only."""
+        sig, j, files = self._taste_sig(), self._taste_file(), self._files()
+        if (j and j.get("sig") == sig) or len(files) < 3:
+            return False
+        extra = {k: v for k, *_ in files if (v := self._story(k))}
+        got = self.ask({"op": "taste", "files": files, "extra": extra, "extra_w": TASTE_EXTRA_W, "vocab": TASTE_WORDS, "seed": 1}, timeout=900)
+        tmp = self.taste_path() + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"sig": sig, "made": int(time.time()), "shaped": len(extra), "secs": got.get("secs"), "films": got["films"],
+                       "groups": got["groups"], "near": got["near"]}, f, separators=(",", ":"))
+        os.replace(tmp, self.taste_path())
+        return True
+
+    def taste(self):
+        """{"films": [{"tid", "title", "year", "x", "y", "group", "watched", "plays"}], "groups", "foryou": [{"tid", "title",
+        "year", "near": {"tid", "title"}, "likeness"}], "loved", "made", "waiting"}. Loved: films watched to the end, and
+        more for each further long sitting in the play log; for you: unwatched films nearest to them."""
+        j = self._taste_file()
+        if not j:
+            return {"films": [], "groups": [], "foryou": [], "loved": 0, "made": None, "waiting": len(self._files()) >= 3}
+        index = self.index["films"]
+        sittings = {}
+        for r in playlog.read(self.cfg["data_dir"]):
+            if not r.get("scene") and r.get("id") and r["secs"] >= LOVED_SITTING_S:
+                sittings[r["id"]] = sittings.get(r["id"], 0) + 1
+        films, love = [], {}
+        for key, x, y, g in j["films"]:
+            f = index.get(key) or {}
+            t = self.cat.titles.get(f.get("tid"))
+            if not t:
+                continue
+            seen = any((r.get("hist") or {}).get("watched") for r in t.get("releases") or [])
+            plays = max(sittings.get(t["id"], 0), int(seen))
+            films.append({"key": key, "tid": t["id"], "title": f.get("title"), "year": f.get("year"), "x": x, "y": y, "group": g,
+                          "watched": seen, "plays": plays})
+            if seen or plays:
+                love[key] = plays
+        by = {f["key"]: f for f in films}
+        best = {}
+        for key, w in love.items():
+            for other, cos in j["near"].get(key) or []:
+                o = by.get(other)
+                if o and not o["watched"] and other not in love and cos > best.get(other, (-9, None))[0]:
+                    best[other] = (cos, key)
+        foryou = [{"tid": by[k]["tid"], "title": by[k]["title"], "year": by[k]["year"], "likeness": round(c, 3),
+                   "near": {"tid": by[n]["tid"], "title": by[n]["title"]}} for k, (c, n) in sorted(best.items(), key=lambda kv: -kv[1][0])][:FOR_YOU]
+        for f in films:
+            del f["key"]
+        return {"films": films, "groups": j["groups"], "foryou": foryou, "loved": len(love), "made": j.get("made"),
+                "waiting": j.get("sig") != self._taste_sig(), "shaped": j.get("shaped")}
 
     # ------------------------------------------------------------ shelves by place
     def places(self):

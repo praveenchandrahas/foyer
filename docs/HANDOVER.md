@@ -256,7 +256,13 @@ The brief, as given:
 - Answers are films, with three thumbnails each that show why. Unwatched films first, with a switch to include
   watched ones. Play, add to My List, or start a programme from an answer.
 
-### A map of your taste
+### A map of your taste (done 31 Dec)
+Built: the helper's `taste` op (t-SNE and k-means in numpy: scikit-learn and UMAP aren't in the helper's venv, and a
+few hundred films don't need them), `SceneSearch.retaste/taste`, `GET /api/taste`, the card on Insights with For you.
+Numbers in the README's Status. Left: the score arc joins the vector when the audio pass makes it; For you waits for
+watched films (one so far); the groups are loose, the neighbours good.
+
+The brief, as given:
 - One vector per film: the mean of its thumbnail vectors, minus the library's mean (so what every film shares
   doesn't dominate), joined with its story shape and score arc when they exist. Laid out in 2D in the helper (UMAP if
   it installs cleanly in the helper's venv, else t-SNE from scikit-learn), cached and redone when films change.

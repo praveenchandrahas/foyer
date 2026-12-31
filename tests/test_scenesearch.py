@@ -164,6 +164,27 @@ class RealHelper(unittest.TestCase):
         self.assertTrue(all(abs(x - y) >= 9 for x in picks for y in picks if x != y))   # a few minutes apart
         self.assertTrue(all(p < 20 for p in picks))
 
+    def test_the_taste_map_puts_alike_films_together_and_names_their_groups(self):
+        red, blue, redder, bluer = (220, 30, 30), (30, 30, 220), (250, 10, 10), (10, 10, 250)
+        files = []
+        for name, c in (("r1", red), ("r2", redder), ("r3", red), ("b1", blue), ("b2", bluer), ("b3", blue)):
+            _, path, _ = self.film(name, [c] * 6)
+            files.append([name, path, None, 0, 0])
+        r = self.ask({"op": "taste", "files": files, "extra": {"r1": [1, -1, 1]}, "extra_w": 0.5,
+                      "vocab": [["reds", "something red"], ["blues", "something blue"]], "seed": 1})
+        g = {k: grp for k, x, y, grp in r["films"]}
+        self.assertEqual(len({g["r1"], g["r2"], g["r3"]}), 1)
+        self.assertEqual(len({g["b1"], g["b2"], g["b3"]}), 1)
+        self.assertNotEqual(g["r1"], g["b1"])
+        self.assertTrue(all(0 <= x <= 1 and 0 <= y <= 1 for _, x, y, _ in r["films"]))
+        self.assertEqual(r["groups"][g["r1"]]["words"], ["reds"])
+        self.assertEqual(r["groups"][g["b1"]]["words"], ["blues"])
+        self.assertEqual({k for k, _ in r["near"]["r2"][:2]}, {"r1", "r3"})          # its nearest are the other reds
+        again = self.ask({"op": "taste", "files": files, "extra": {"r1": [1, -1, 1]}, "extra_w": 0.5, "vocab": [], "seed": 1})
+        self.assertEqual(again["films"], r["films"])                                   # the same layout for the same films
+        two = self.ask({"op": "taste", "files": files[:2], "vocab": []})
+        self.assertEqual(len(two["films"]), 2)
+
     def test_the_letterbox_is_cropped_off(self):
         _, a, _ = self.film("a", [(220, 20, 20)], bars=60)
         _, b, _ = self.film("b", [(220, 20, 20)], bars=0)
@@ -408,6 +429,39 @@ class Foyer(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ss.mood("   ")
 
+    def test_the_taste_map_is_made_in_the_round_and_suggests_films_near_the_loved_ones(self):
+        self.assertEqual(self.ss.taste()["films"], [])
+        self.cat.titles["f3"]["releases"] = [{"id": "rf3"}]
+        key3 = self.cat.score_key(self.cat.titles["f3"])
+        self.cat.lanes[key3] = {"bars": [3, 3], "rows": [[100, 100, 100, 400, 30, 0]] * 50}
+        self.cat.sources["f3"] = ({"id": "rf3"}, {"offsets": list(range(60)), "lengths": [1] * 60, "interval": 20.0, "made": 7}, "/x.pack")
+        self.ss.run()
+        req = self.requests("taste")[0]
+        self.assertEqual((len(req["files"]), req["extra_w"], req["vocab"][0][0]), (3, scenesearch.TASTE_EXTRA_W, "action"))
+        self.assertEqual(req["extra"], {})                                              # the stand-in's arcs are too short for a shape
+        T = self.new().taste()
+        self.assertEqual((len(T["films"]), T["loved"], T["foryou"], T["waiting"]), (3, 0, [], False))
+        self.ss.run()
+        self.assertEqual(len(self.requests("taste")), 1)                               # nothing changed: not laid out again
+        # watched to the end, and sat with twice more: loved, and the unwatched films nearest to it are for you
+        self.cat.titles["f1"]["releases"] = [{"id": "rf1", "hist": {"watched": True}}]
+        from foyer_lib import playlog
+        for _ in range(2):
+            playlog.append(self.cat.cfg["data_dir"], {"at": 1, "secs": 3000, "id": "f1", "title": "Film 1", "kind": "film"})
+        playlog.append(self.cat.cfg["data_dir"], {"at": 2, "secs": 3000, "id": "f2", "title": "Film 2", "kind": "film", "scene": True})
+        T = self.ss.taste()
+        by = {f["tid"]: f for f in T["films"]}
+        self.assertEqual((by["f1"]["watched"], by["f1"]["plays"], by["f2"]["plays"], T["loved"]), (True, 2, 0, 1))
+        self.assertEqual([(f["tid"], f["near"]["tid"]) for f in T["foryou"]], [("f2", "f1"), ("f3", "f1")])
+        self.assertEqual(T["groups"][0]["words"], ["action"])
+        # a film's story shape arriving lays the map out again
+        with open(self.ss.arcs_path("tmdb-movie-1"), "w") as f:
+            json.dump({"feeling": [0.01 * (i % 7) for i in range(300)], "pace": [], "n": 300, "made": self.ss.index["films"]["tmdb-movie-1"]["made"],
+                       "model": "siglip2"}, f)
+        self.assertTrue(self.ss.taste()["waiting"])
+        self.ss.run()
+        self.assertEqual(len(self.requests("taste")[-1]["extra"]["tmdb-movie-1"]), scenesearch.TASTE_POINTS)
+
     def test_status_bench_and_not_installed(self):
         self.ss.run()
         st = self.ss.status()
@@ -558,6 +612,8 @@ class Routes(unittest.TestCase):
         cat.finder.keep.assert_called_with("rain", True)
         ask("POST", "/api/scenesearch", {"action": "forget", "q": "rain"}, **{"X-Foyer": "1"})
         cat.finder.keep.assert_called_with("rain", False)
+        cat.finder.taste.return_value = {"films": [], "foryou": []}
+        self.assertEqual(ask("GET", "/api/taste")[1], {"films": [], "foryou": []})
         cat.finder.mood.return_value = {"films": []}
         self.assertEqual(ask("GET", "/api/mood?q=quiet%20and%20sad&watched=1")[1], {"films": []})
         cat.finder.mood.assert_called_with("quiet and sad", watched=True)
