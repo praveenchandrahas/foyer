@@ -21,6 +21,11 @@ One JSON object per line on stdin and stdout:
                                            it differs from the one before (1 - cosine, the film's average taken off both);
                                            null for a thumbnail that couldn't be read, and for the first one's pace
   {"op": "bench", "pack", "offsets", "lengths", "n"} -> {"ok", "model", "n", "secs", "per_s", "rss_mb"}
+  {"op": "shelves", "places": [[name, [description, ...]]], "files", "at", "min"}
+                                        -> {"ok", "shelves": [{"name", "films": [[key, count, index, score, first]]}], "secs"}
+                                           per place, the films with at least `min` thumbnails scoring `at` or more (a
+                                           thumbnail's score is its best over the place's descriptions): how many, the best
+                                           one's index and score, and where its scene began; most first
 
 Credits are found by the picture: a thumbnail is credits when the model gives CREDITS_AT or more to one of the CREDITS
 descriptions (white text on a plain dark ground). The end credits are the run of such thumbnails that reaches the film's
@@ -332,6 +337,36 @@ def like(req):
     return {"ok": True, "hits": hits, "best": hits[0][2] if hits else None, "weak": False, "secs": round(time.time() - t0, 3)}
 
 
+def shelves(req):
+    t0 = time.time()
+    m = model()
+    at, least = float(req.get("at") or 0.05), int(req.get("min") or 3)
+    places = [(str(name), [m.text(str(d)[:300]) for d in descs][:8]) for name, descs in req["places"]]
+    out = [{"name": name, "films": []} for name, _ in places]
+    for key, path, upto, *more in req["files"]:
+        back = int(more[0]) if more and more[0] else 0
+        first = int(more[1]) if len(more) > 1 and more[1] else 0
+        try:
+            a = load(path)
+        except (OSError, ValueError):
+            continue
+        a = a[: int(upto) if upto is not None else len(a)]
+        bad = np.linalg.norm(a, axis=1) < 0.5
+        bad[:first] = True                                           # the opening titles
+        for k, (_, qs) in enumerate(places):
+            if not qs or a.shape[1] != qs[0].shape[0]:
+                continue
+            sc = np.max([m.score(a @ q) for q in qs], axis=0)
+            sc[bad] = 0.0
+            n = int((sc >= at).sum())
+            if n >= least:
+                i = int(np.argmax(sc))
+                out[k]["films"].append([key, n, i, round(float(sc[i]), 4), scene_start(load(path), i, back)])
+    for sh in out:
+        sh["films"].sort(key=lambda f: (-f[1], -f[3]))
+    return {"ok": True, "shelves": out, "secs": round(time.time() - t0, 3)}
+
+
 def bench(req):
     t0 = time.time()
     m = model()
@@ -355,7 +390,7 @@ def bench(req):
 
 def main():
     ops = {"hello": lambda r: {"ok": True, "model": model().name, "dim": int(model().text("hello").shape[0])},
-           "embed": embed, "half": half, "credits": credits, "arcs": arcs, "search": search, "like": like, "bench": bench}
+           "embed": embed, "half": half, "credits": credits, "arcs": arcs, "search": search, "like": like, "bench": bench, "shelves": shelves}
     while True:
         ready, _, _ = select.select([sys.stdin], [], [], IDLE_S)
         if not ready:

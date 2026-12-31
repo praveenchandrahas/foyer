@@ -138,6 +138,19 @@ class RealHelper(unittest.TestCase):
         self.assertLess(p[1], 0.05)                                            # the same picture again: no change
         self.assertGreater(p[2], 1.0)                                          # a cut to its opposite
 
+    def test_a_place_shelves_the_films_with_enough_of_it(self):
+        red, blue, grey = (220, 20, 20), (20, 20, 220), (120, 120, 120)
+        _, a, _ = self.film("a", [red, red, grey, red, red, grey, red, grey])      # five red thumbnails before the credits
+        _, b, _ = self.film("b", [red, red, blue, blue, blue, blue])               # only two red ones
+        _, c, _ = self.film("c", [red, red, red, red, blue, blue])                 # four, but the first three are its titles
+        r = self.ask({"op": "shelves", "places": [["Red", ["something red"]], ["Blue", ["something blue", "something green"]]],
+                      "files": [["A", a, 7, 0, 0], ["B", b, None, 0, 0], ["C", c, None, 0, 3]], "at": 0.9, "min": 3})   # grey is 0.68 to the stand-in
+        red_, blue_ = r["shelves"]
+        self.assertEqual((red_["name"], [f[:2] for f in red_["films"]]), ("Red", [["A", 5]]))
+        self.assertIn(red_["films"][0][2], (0, 1, 3, 4, 6))
+        self.assertGreater(red_["films"][0][3], 0.9)
+        self.assertEqual([f[:2] for f in blue_["films"]], [["B", 4]])             # its best over the two descriptions
+
     def test_the_letterbox_is_cropped_off(self):
         _, a, _ = self.film("a", [(220, 20, 20)], bars=60)
         _, b, _ = self.film("b", [(220, 20, 20)], bars=0)
@@ -180,7 +193,8 @@ class Foyer(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = tmp.name
         self.log, self.hits = os.path.join(self.tmp, "log"), os.path.join(self.tmp, "hits.json")
-        env = mock.patch.dict(os.environ, {"FAKE_SS_LOG": self.log, "FAKE_HITS": self.hits})
+        self.shelf_file = os.path.join(self.tmp, "shelves.json")
+        env = mock.patch.dict(os.environ, {"FAKE_SS_LOG": self.log, "FAKE_HITS": self.hits, "FAKE_SHELVES": self.shelf_file})
         env.start()
         self.addCleanup(env.stop)
         self.cat = Cat(self.tmp)
@@ -317,6 +331,42 @@ class Foyer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "let one go"):
             self.ss.keep("one too many")
         self.ss.keep("theme 3")                                                                  # one already kept is not one more
+
+    def test_shelves_by_place_are_made_in_the_round_and_again_when_something_changes(self):
+        with open(self.shelf_file, "w") as f:
+            json.dump({"Desert": [["tmdb-movie-1", 9, 40, 0.3, 38], ["tmdb-movie-2", 3, 10, 0.07, 10]],
+                       "Rain": [["tmdb-movie-2", 4, 12, 0.2, 12]], "a lighthouse": [["tmdb-movie-1", 3, 5, 0.1, 5], ["tmdb-movie-2", 5, 6, 0.1, 6]]}, f)
+        self.assertEqual(self.ss.shelves()["shelves"], [])
+        self.ss.run()
+        req = self.requests("shelves")[0]
+        self.assertEqual((req["at"], req["min"], len(req["places"]), req["places"][0]), (scenesearch.SHELF_AT, scenesearch.SHELF_MIN,
+                                                                                           len(scenesearch.PLACES), ["Desert", ["a desert", "a desert with sand dunes"]]))
+        self.assertEqual(sorted(f[0] for f in req["files"]), ["tmdb-movie-1", "tmdb-movie-2"])     # the demo isn't on a shelf
+        got = self.new().shelves()                                                                # kept on the disk
+        self.assertFalse(got["waiting"])
+        (desert,) = got["shelves"]
+        self.assertEqual((desert["name"], desert["n"], desert["minutes"]), ("Desert", 2, 4))     # 12 thumbnails of 20 s
+        m = desert["films"][0]
+        self.assertEqual((m["tid"], m["at"], m["thumbs"], m["minutes"], m["scene"]), ("f1", 810, 9, 3.0, True))
+        self.assertIn("Rain", got["few"])                                                          # one film is not a shelf
+        self.ss.run()
+        self.assertEqual(len(self.requests("shelves")), 1)                                         # nothing changed: not asked again
+        # a place of your own: asked for in the next round, shown after the given ones
+        self.assertEqual(self.ss.set_places(["  a lighthouse ", "A Lighthouse", "Desert", ""]), ["a lighthouse", "Desert"])
+        self.assertTrue(self.ss.shelves()["waiting"])
+        self.ss.run()
+        self.assertEqual(self.requests("shelves")[-1]["places"][-1], ["a lighthouse", ["a lighthouse"]])
+        self.assertEqual(len(self.requests("shelves")[-1]["places"]), len(scenesearch.PLACES) + 1)  # "Desert" is one of the given ones
+        self.assertEqual([s["name"] for s in self.ss.shelves()["shelves"]], ["Desert", "a lighthouse"])
+        self.ss.set_places([])
+        self.assertEqual([s["name"] for s in self.ss.shelves()["shelves"]], ["Desert"])          # taken away: not shown
+        with self.assertRaisesRegex(ValueError, "at most"):
+            self.ss.set_places([f"place {i}" for i in range(scenesearch.PLACES_MAX + 1)])
+        # a film playing: the round stops, and the shelves wait
+        self.ss.set_places(["a busy market"])
+        self.cat.player.now = {"playing": True}
+        self.ss.run()
+        self.assertEqual(len(self.requests("shelves")), 2)
 
     def test_status_bench_and_not_installed(self):
         self.ss.run()
@@ -468,6 +518,17 @@ class Routes(unittest.TestCase):
         cat.finder.keep.assert_called_with("rain", True)
         ask("POST", "/api/scenesearch", {"action": "forget", "q": "rain"}, **{"X-Foyer": "1"})
         cat.finder.keep.assert_called_with("rain", False)
+        cat.finder.shelves.return_value = {"shelves": [], "few": []}
+        self.assertEqual(ask("GET", "/api/shelves")[1], {"shelves": [], "few": []})
+        cat.finder.set_places.return_value = ["a lighthouse"]
+        self.assertEqual(ask("POST", "/api/shelves", {"action": "places", "places": ["a lighthouse"]}, **{"X-Foyer": "1"})[1], {"ok": True, "places": ["a lighthouse"]})
+        cat.finder.set_places.side_effect = ValueError("at most 16 places of your own")
+        self.assertEqual(ask("POST", "/api/shelves", {"action": "places", "places": []}, **{"X-Foyer": "1"})[0], 400)
+        cat.playback.shelf.return_value = {"n": 3}
+        self.assertEqual(ask("POST", "/api/shelves", {"action": "play", "name": "Desert", "job": "j1"}, **{"X-Foyer": "1"})[1], {"n": 3})
+        cat.playback.shelf.assert_called_with("Desert", "j1")
+        self.assertEqual(ask("POST", "/api/shelves", {"action": "nope"}, **{"X-Foyer": "1"})[0], 400)
+        self.assertEqual(ask("POST", "/api/shelves", {"action": "play", "name": "Desert"})[0], 403)       # no X-Foyer header
         self.assertEqual(ask("POST", "/api/scenesearch", {"action": "keep", "q": "rain"})[0], 403)      # no header, no change
         cat.finder.keep.side_effect = ValueError("say what to look for")
         self.assertEqual(ask("POST", "/api/scenesearch", {"action": "keep", "q": ""}, **{"X-Foyer": "1"})[0], 400)

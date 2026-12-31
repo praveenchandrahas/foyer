@@ -207,6 +207,8 @@ def make_handler(cat):
                     if q.get("saved"):
                         return self.send_json({"saved": cat.finder.rows()})
                     return self.send_json(cat.finder.status())
+                if p == "/api/shelves":
+                    return self.send_json(cat.finder.shelves())
                 if p == "/api/shapes/average":
                     return self.send_json(cat.shapes.average())
                 if p == "/api/shapes":
@@ -452,6 +454,18 @@ def make_handler(cat):
                     return self.send_json({"ok": True, "test": v})
                 if p == "/api/tour":
                     return self.send_json(cat.playback.tour(b.get("job")))
+                if p == "/api/shelves":
+                    if b.get("action") == "play":
+                        return self.send_json(cat.playback.shelf(b.get("name"), b.get("job")))
+                    if b.get("action") != "places":
+                        return self.send_json({"error": "unknown action"}, 400)
+                    try:
+                        own = cat.finder.set_places(b.get("places") or [])
+                    except ValueError as e:
+                        return self.send_json({"error": str(e)}, 400)
+                    cat.assemble()
+                    cat.finder.wake.set()                   # the shelves are made again in the round this starts
+                    return self.send_json({"ok": True, "places": own})
                 if p == "/api/shapes":
                     if not self.local():
                         return self.send_json({"error": "only from this computer"}, 403)

@@ -189,6 +189,20 @@ class Playing(unittest.TestCase):
         with self.assertRaisesRegex(CantPlay, "Nothing found for Ann Lead"):
             self.cat.playback.follow(10)
 
+    def test_a_shelf_by_place_plays_as_a_tour_with_a_card_per_film(self):
+        r1, r3 = self.one["releases"][0], self.three["releases"][0]
+        films = [{"tid": self.three["id"], "title": "Film Three", "year": 2003, "release": r3["id"], "start": 400, "at": 410, "end": 440},
+                 {"tid": self.one["id"], "title": "Film One", "year": None, "release": r1["id"], "start": 95, "at": 100, "end": 130}]
+        self.cat.finder = mock.Mock(**{"shelves.return_value": {"shelves": [{"name": "Desert", "films": films, "n": 2, "minutes": 3}]}})
+        out = self.cat.playback.shelf("desert")
+        args, first, info, files, cues = self.launched[0]
+        self.assertEqual((first, info["shelf"], out["n"]), (r3["path"], True, 2))
+        self.assertIn("--osd-playing-msg=Desert  ·  1 of 2  ·  Film Three (2003)", args)
+        self.assertIn("--osd-playing-msg=Desert  ·  2 of 2  ·  Film One", args)
+        self.assertIn("--start=400", args)
+        with self.assertRaisesRegex(CantPlay, "no shelf called 'Rain'"):
+            self.cat.playback.shelf("Rain")
+
     def test_nothing_to_tour_says_why(self):
         with self.plan([]), self.assertRaisesRegex(CantPlay, "nothing to tour"):
             self.cat.playback.tour()
