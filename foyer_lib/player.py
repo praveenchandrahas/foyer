@@ -128,6 +128,7 @@ class Player:
         self.cur = None                     # {"path", "pos", "dur", "saved"}
         self.on_mark = None                 # on_mark(path, pos, info): a key pressed in mpv (script-message foyer-mark)
         self.on_faces = None                # on_faces(): who's on screen, asked from mpv (script-message foyer-faces)
+        self.on_shape = None                # on_shape(): the film's arc on the picture, asked from mpv (script-message foyer-shape)
         self.relayed = lambda url: None     # relayed(url) -> the library path behind one of Foyer's own /dav/ addresses
         self.proc, self.linked = None, 0    # what launch() started, and when the socket last answered
         self.trouble = None                 # {"at", "path", "pos", "aid", "how", "msg"}: a film that stopped arriving midway
@@ -463,6 +464,10 @@ class Player:
                     if j.get("event") == "client-message" and (j.get("args") or [None])[0] == "foyer-faces":
                         if self.on_faces:
                             threading.Thread(target=self.on_faces, daemon=True).start()
+                        continue
+                    if j.get("event") == "client-message" and (j.get("args") or [None])[0] == "foyer-shape":
+                        if self.on_shape:
+                            threading.Thread(target=self.on_shape, daemon=True).start()
                         continue
                     if j.get("event") == "client-message" and (j.get("args") or [None])[0] == "foyer-go-on":
                         if self.on_go_on and self.trouble:

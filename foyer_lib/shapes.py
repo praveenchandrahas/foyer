@@ -108,6 +108,48 @@ def name_shape(arc):
             "how": SHAPES[best[0]][1] if clear else None, "clear": clear, "near": near}
 
 
+OSD_RES = (1280, 720)               # the overlay's own coordinates; mpv scales them to the picture
+OSD_BOX = (150, 495, 1130, 690)     # left, top, right, bottom: across the lower part of the picture
+OSD_S = 8                           # seconds it stays
+
+
+def _ass(text):
+    return str(text).replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", " ")
+
+
+def osd(arc, at=None, turns=None, label=""):
+    """ASS events (for mpv's osd-overlay, at OSD_RES) drawing a film's arc across the lower part of the picture: a dark
+    box, the line, a yellow marker at `at` (the share of the way to the credits, or None), and the turning points
+    numbered on the line (turns: [slice, ...] in order)."""
+    l, t, r, b = OSD_BOX
+    pl, pt, pr, pb = l + 20, t + 40, r - 20, b - 15
+    lo, hi = min(arc), max(arc)
+    n = len(arc)
+    x = lambda i: pl + (pr - pl) * i / max(1, n - 1)
+    y = lambda v: (pt + pb) / 2 if hi - lo < 1e-9 else pb - (pb - pt) * (v - lo) / (hi - lo)
+    f = lambda v: f"{v:.0f}"
+    head = "{\\an7\\pos(0,0)\\bord0\\shad0\\p1"
+    ev = [head + f"\\1c&H000000&\\1a&H50&}}m {l} {t} l {r} {t} l {r} {b} l {l} {b}{{\\p0}}",
+          f"{{\\an7\\pos({l + 18},{t + 8})\\fs24\\bord1.5\\shad0\\1c&HFFFFFF&\\3c&H000000&}}{_ass(label)}"]
+    quads = []                                                  # each step a quad as wide across as along: steep ones too
+    for i in range(n - 1):
+        x0, y0, x1, y1 = x(i), y(arc[i]), x(i + 1), y(arc[i + 1])
+        d = math.hypot(x1 - x0, y1 - y0) or 1
+        nx, ny = -(y1 - y0) / d * 2, (x1 - x0) / d * 2
+        quads.append(f"m {f(x0 + nx)} {f(y0 + ny)} l {f(x1 + nx)} {f(y1 + ny)} {f(x1 - nx)} {f(y1 - ny)} {f(x0 - nx)} {f(y0 - ny)}")
+    ev.append(head + "\\1c&HFFFFFF&\\1a&H00&}" + " ".join(quads) + "{\\p0}")
+    for k, s in enumerate(turns or []):
+        if 0 <= s < n:
+            cx, cy = x(s), y(arc[s])
+            ev.append(head + f"\\1c&HFFC040&}}m {f(cx)} {f(cy - 7)} l {f(cx + 7)} {f(cy)} l {f(cx)} {f(cy + 7)} l {f(cx - 7)} {f(cy)}{{\\p0}}")
+            ev.append(f"{{\\an2\\pos({f(cx)},{f(cy - 9)})\\fs20\\bord1.5\\shad0\\1c&HFFC040&\\3c&H000000&}}{k + 1}")
+    if at is not None:
+        mx = pl + (pr - pl) * min(1.0, max(0.0, at))
+        ev.append(head + f"\\1c&H00E0FF&}}m {f(mx - 1.5)} {pt - 6} l {f(mx + 1.5)} {pt - 6} l {f(mx + 1.5)} {pb + 4} l {f(mx - 1.5)} {pb + 4}{{\\p0}}")
+        ev.append(f"{{\\an2\\pos({f(mx)},{pt - 8})\\fs18\\bord1.5\\shad0\\1c&H00E0FF&\\3c&H000000&}}now")
+    return "\n".join(ev)
+
+
 def loudness(s, end):
     """A score's (or rendered levels') loudness per second up to `end` seconds: dB of the power summed over the
     speakers, None for a second nothing was measured in."""
