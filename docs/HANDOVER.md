@@ -182,7 +182,9 @@ the end, weakly. Seen in Chrome on the real library on 31 Dec: it draws; loudnes
    author knows well, checked by them.
 
 ### Part 4: evenings and the projector
-- "An evening by shape" as a programme choice; on Insights, the shapes picked by night of the week.
+- "An evening by shape" as a programme choice; on Insights, the shapes picked by night of the week. **Built 31 Dec**
+  (`Shapes.evening`, `Shapes.nights`; the button on the Shapes page, the card on Insights): the shapes are those of
+  the films watched, by night, as the log has little else to go on.
 - In mpv, a key (`script-message foyer-shape`, bound in the author's input.conf) that draws the film's arc as an OSD
   overlay on the picture, with a marker for now and the turning points, for about 8 seconds. It must show on the
   projector, in mpv's own picture. **Built 31 Dec** (`shapes.osd`, `Catalog.shape_in_player`); left: the author binds a

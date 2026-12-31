@@ -253,6 +253,39 @@ class Story(Average):
         stories["f0"]["current"] = False                                  # read from other subtitles or plot: not used
         self.assertEqual((self.sh.for_title("f0")["shape"]["id"], self.sh.for_title("f0")["story"]), ("rags", None))
 
+    def test_an_evening_by_shape_and_the_shapes_by_night(self):
+        import time
+        at = lambda d, h: time.mktime((2026, 12, d, h, 0, 0, 0, 0, -1))           # local time; 28 Dec 2026 is a Monday
+        plays = [{"at": at(28, 21), "secs": 3000, "id": "f2"},                     # Monday night
+                 {"at": at(29, 1), "secs": 3000, "id": "f3"},                      # after midnight: still Monday night
+                 {"at": at(29, 2), "secs": 3000, "id": "f3"},                      # the same film the same night: once
+                 {"at": at(30, 21), "secs": 600, "id": "f4"},                      # ten minutes: a glance
+                 {"at": at(30, 22), "secs": 3000, "id": "f4", "scene": True},     # a scene isn't an evening
+                 {"at": at(31, 21), "secs": 3000, "id": "gone"}]                   # not in the library any more
+        with open(os.path.join(self.tmp.name, "plays.jsonl"), "w") as f:
+            f.write("".join(json.dumps(p) + "\n" for p in plays))
+        self.cat.by_path = {"/f1.mkv": {"id": "f1"}, "/f5.mkv": {"id": "f5"}}
+        hist = {"/f1.mkv": {"watched": True, "updated": at(26, 20)},            # a Saturday, before the log began
+                "/f5.mkv": {"watched": False, "updated": at(27, 20)}}
+        self.cat.store = types.SimpleNamespace(history=lambda: hist)
+        self.assertEqual(self.sh.evening("hole")["tid"], "f5")                    # of f2, f3, f5: never watched
+        hist["/f5.mkv"]["watched"] = True
+        e = self.sh.evening("hole")
+        self.assertEqual((e["tid"], e["shape"]), ("f5", "Man in a hole"))         # watched before the others were
+        hist["/f5.mkv"]["updated"] = at(29, 20)                                   # touched after the log began: the log decides
+        self.assertEqual(self.sh.evening("hole")["tid"], "f5")
+        plays.append({"at": at(31, 22), "secs": 3000, "id": "f5"})
+        with open(os.path.join(self.tmp.name, "plays.jsonl"), "a") as f:
+            f.write(json.dumps(plays[-1]) + "\n")
+        self.assertEqual(self.sh.evening("hole")["tid"], "f2")                    # now f2 is the longest ago
+        for bad in ("nope", "", None):
+            with self.assertRaises(ValueError):
+                self.sh.evening(bad)
+        n = self.sh.nights()
+        got = {r["id"]: r["nights"] for r in n["rows"]}
+        self.assertEqual(got, {"hole": [2, 0, 0, 1, 0, 0, 0], "tragedy": [0, 0, 0, 0, 0, 1, 0]})
+        self.assertEqual((n["films"], n["without"]), (4, 1))
+
 
 class OnThePicture(unittest.TestCase):
     """The film's arc in mpv's own picture (script-message foyer-shape)."""

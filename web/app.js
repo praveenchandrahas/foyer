@@ -1348,6 +1348,15 @@ function drawGrowth() {
   if (box && S.growth) box.innerHTML = growthChart(S.growth, Math.max(280, box.clientWidth));
 }
 let growthT; window.addEventListener("resize", () => { clearTimeout(growthT); growthT = setTimeout(drawGrowth, 150); });
+const NIGHTS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+function nightShapes(n) {
+  if (!n || !n.films) return `<p class="viz-none">This fills in as you watch films that have a shape${n && n.without ? ` (${n.without} evening${n.without === 1 ? "" : "s"} so far with films whose shape isn't known yet)` : ""}. A sitting of 20 minutes or more counts; after midnight counts for the night before.</p>`;
+  const max = Math.max(...n.rows.flatMap((r) => r.nights));
+  const grid = `<div class="vweek vnights"><span></span>${NIGHTS.map((d) => `<span class="x">${d}</span>`).join("")}
+    ${n.rows.map((r) => `<span class="y">${esc(r.name)}</span>${r.nights.map((v, i) => `<i class="${HEAT[v ? Math.max(1, Math.ceil((v / max) * 4)) : 0]}" ${tipAttrs(v ? `${v} film${v === 1 ? "" : "s"}` : "None", `${r.name} on a ${NIGHTS[i]}`)}${v ? ' tabindex="0"' : ""}></i>`).join("")}`).join("")}</div>`;
+  return grid + vizTable(["Shape", ...NIGHTS], n.rows.map((r) => [r.name, ...r.nights.map(String)]))
+    + `<p class="viz-none">${n.films} evening${n.films === 1 ? "" : "s"} with a film${n.without ? `; ${n.without} more with films whose shape isn't known yet` : ""}. The shape is the story's where it has been read, else the pictures'.</p>`;
+}
 async function vInsights() {
   if (lastPath !== "/insights") view.innerHTML = `<div class="page"><div class="page-head"><h1>Insights</h1><span class="sub">Counting…</span></div></div>`;
   let d; try { d = await api("/api/insights"); } catch (e) { view.innerHTML = `<div class="page"><div class="empty">${esc(e.message)}</div></div>`; return; }
@@ -1361,6 +1370,7 @@ async function vInsights() {
   const hours = weekHours(w.hours);
   const watching = vizCard("When you watch", "the last year, a column per week", calendar(w.days, w.log_since) + calTable, { wide: true })
     + vizCard("Hours of the week", "when the room is in use", hours || `<p class="viz-none">This fills in as you watch. Foyer ${w.log_since ? "began its play log" : "begins its play log with the next film you play"}; before that it only kept where each film stood.</p>`)
+    + vizCard("Shapes by night of the week", "the shape of each film you watched, by the night you watched it", nightShapes(w.nights))
     + vizCard("Most time spent with", "since the play log began", rankedBars(w.top.map((x) => ({ label: x.t, value: x.secs, href: x.id ? `#/t/${x.id}` : "", tip: `${x.t} · ${x.n} sitting${x.n === 1 ? "" : "s"}` })), fmtLong));
   // the library
   const added = S.items.filter((s) => ["film", "concert", "show"].includes(s.k) && s.add).map((s) => new Date(s.add * 1000)).sort((a, b) => a - b);
@@ -1506,7 +1516,7 @@ async function vShapes() {
   view.innerHTML = `<div class="page"><div class="page-head"><h1>Shapes</h1><span class="sub">Reading the arcs…</span></div></div>`;
   let d; try { d = await api("/api/shapes"); } catch (e) { view.innerHTML = `<div class="page"><div class="empty">${esc(e.message)}</div></div>`; return; }
   const n = d.shapes.reduce((x, g) => x + g.films.length, 0);
-  const groups = d.shapes.filter((g) => g.films.length).map((g) => `<section class="shape-group"><h2 class="group-title">${shapeGlyph(null, g.template, 72, 28)}${esc(g.name)}<span class="why">${esc(g.how)} · ${g.films.length} film${g.films.length === 1 ? "" : "s"}</span></h2>
+  const groups = d.shapes.filter((g) => g.films.length).map((g) => `<section class="shape-group"><h2 class="group-title">${shapeGlyph(null, g.template, 72, 28)}${esc(g.name)}<span class="why">${esc(g.how)} · ${g.films.length} film${g.films.length === 1 ? "" : "s"}</span>${g.id ? `<button class="btn small ghost evening-btn" data-evening="${g.id}" title="A programme: your reel, then the film of this shape you haven't watched for longest">An evening of this shape</button>` : ""}</h2>
     <div class="rail-wrap"><div class="rail" style="padding-left:0">${g.films.map((f) => { const s = S.byId.get(f.tid); return s ? `<div class="shape-film">${posterCard(s)}<a href="#/t/${f.tid}?at=shape" title="${esc(g.id ? `Distance ${f.distance} from the shape` : `Nearest: ${f.nearest}`)}">${shapeGlyph(f.arc, g.template)}</a></div>` : ""; }).join("")}</div></div></section>`).join("");
   view.innerHTML = `<div class="page shapes"><div class="page-head"><h1>Shapes</h1><span class="sub">${n ? `${n} films by how the feeling of their pictures rises and falls` : "Nothing to group yet"}</span></div>
     ${n ? groups : `<div class="empty">A film's shape comes from scene search's reading of its thumbnails${d.waiting ? `; ${d.waiting} film${d.waiting === 1 ? " is" : "s are"} waiting for the next background round` : ""}.</div>`}
@@ -1753,7 +1763,7 @@ async function settings() {
 
 // one listener for every click
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-programme],[data-faces-build],#np-faces,#np-mark,#reel-play,#reel-clear,[data-rig],[data-reel-move],[data-reel],[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a],.bt-ctl button[data-a]");
+  const t = e.target.closest("[data-evening],[data-programme],[data-faces-build],#np-faces,#np-mark,#reel-play,#reel-clear,[data-rig],[data-reel-move],[data-reel],[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a],.bt-ctl button[data-a]");
   if (!t) return;
   if (t.matches(".np button[data-a], .bt-ctl button[data-a]")) { e.preventDefault(); await control(t.dataset.a, t.dataset.v); return; }
   if (t.dataset.rig) { rigAct(JSON.parse(t.dataset.rig)); return; }
@@ -1762,6 +1772,8 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.reel) { e.preventDefault(); e.stopPropagation(); const id = t.dataset.reel, sid = t.dataset.sid || null;
     refreshAfter(async () => { const j = await api("/api/reel", { action: "toggle", id, sid });
       toast(j.reel.some((i) => i.t === id && (i.s || null) === sid) ? "Added to your reel (Showcase › Your reel)" : "Taken out of your reel"); }); return; }
+  if (t.dataset.evening) { const shape = t.dataset.evening;
+    follow("An evening by shape", "Picking the film of this shape you haven't watched for longest", "programme", (job) => api("/api/programme", { shape, job })); return; }
   if (t.dataset.programme) { const id = t.dataset.programme;
     follow("Programme", "Checking that the reel's files can be read", "programme", (job) => api("/api/programme", { id, job })); return; }
   if (t.id === "tour-play") { follow("Guest tour", "Choosing the stops from what was measured", "tour", (job) => api("/api/tour", { job })); return; }
