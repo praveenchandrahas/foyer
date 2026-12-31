@@ -12,6 +12,7 @@
   foyer shapes fetch             collect subtitles, plots and screenplays now
   foyer shapes packets           write the story's reading packets (shapes/to-read/) for the films waiting
   foyer shapes import            check the readers' answers (shapes/read/) and file them
+  foyer shapes try-gemini <film> Gemini reads one film without filing it, beside the story filed for it
   foyer shapes refuse-subs FILM  a film's subtitle file from OpenSubtitles is wrong: fetch another
   foyer scenesearch [now|bench]  find a scene: how far it has got, start its round now, or time the model
 """
@@ -180,6 +181,33 @@ def main(argv):
             for name, bad in n["refused"].items():
                 print(f"Not filed, {name}: " + "; ".join(bad))
             return 0 if not n["refused"] else 1
+        if sub == "try-gemini":
+            if len(argv) < 4:
+                print("foyer shapes try-gemini <film key, e.g. tmdb-movie-157336>: Gemini reads a film without filing it", file=sys.stderr)
+                return 1
+            req = urllib.request.Request(url(cfg) + "api/shapes", data=json.dumps({"action": "try-gemini", "key": argv[3]}).encode(),
+                                         headers={"Content-Type": "application/json", "X-Foyer": "1"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=1300) as r:
+                    t = json.load(r)
+            except urllib.error.HTTPError as e:
+                print(json.load(e).get("error"), file=sys.stderr)
+                return 1
+            a, old = t.get("answer") or {}, t.get("filed") or {}
+            print(f"{t['title']}, read by {a.get('reader')}: main character {a.get('main_character')}"
+                  + (f" (filed: {old.get('main_character')}, by {old.get('reader')})" if old else ""))
+            if t.get("problems"):
+                print("It would not be filed: " + "; ".join(t["problems"]))
+            from foyer_lib.story import TURNS
+            for k, name, _ in TURNS:
+                p = (a.get("turning_points") or {}).get(k) or {}
+                was = ((old.get("turning_points") or {}).get(k) or {}).get("slice")
+                print(f"  {name}: slice {p.get('slice')}" + (f" (filed: {was})" if was is not None else "") + f". {p.get('line', '')}")
+            if t.get("r") is not None:
+                print(f"The two arcs move together by {t['r']}.")
+            u = t.get("tokens") or {}
+            print(f"Tokens: {u.get('promptTokenCount', 0)} in, {u.get('candidatesTokenCount', 0)} out, {u.get('thoughtsTokenCount', 0)} thinking.")
+            return 0
         if sub == "refuse-subs":
             if len(argv) < 4:
                 print("foyer shapes refuse-subs <film key, e.g. tmdb-movie-245891> [why]", file=sys.stderr)
@@ -196,7 +224,7 @@ def main(argv):
             print(f"Refused {argv[3]}'s subtitle file; another is asked for when OpenSubtitles allows.")
             return 0
         if sub != "subtitles":
-            print("foyer shapes subtitles | foyer shapes fetch | foyer shapes packets | foyer shapes import | foyer shapes refuse-subs <film>", file=sys.stderr)
+            print("foyer shapes subtitles | foyer shapes fetch | foyer shapes packets | foyer shapes import | foyer shapes refuse-subs <film> | foyer shapes try-gemini <film>", file=sys.stderr)
             return 1
         with urllib.request.urlopen(url(cfg) + "api/shapes/subtitles", timeout=60) as r:
             c = json.load(r)
@@ -228,6 +256,14 @@ def main(argv):
         st = c.get("story") or {}
         print("Stories read: " + (", ".join(f"{n} by {r}" for r, n in sorted((st.get("read") or {}).items())) or "none yet")
               + f" ({st.get('current', 0)} current); {st.get('waiting', 0)} packets waiting (foyer shapes packets, then import).")
+        g = st.get("gemini") or {}
+        if g:
+            tok = g.get("tokens") or {}
+            print("Gemini reader: " + ("off (shapes_gemini_tier = free or paid in foyer.ini turns it on)" if g.get("tier") == "off" else
+                  f"{g['tier']} tier, {g['model']}" + ("" if g.get("key") else ", but no key is set")
+                  + f"; {g.get('filed', 0)} filed of {g.get('read', 0)} read" + (f", {g['today']} of {g['per_day']} today" if g.get("per_day") else "")
+                  + (f"; tokens so far: {tok.get('in', 0)} in, {tok.get('out', 0)} out, {tok.get('thinking', 0)} thinking" if tok else ""))
+                  + (f". {g['busy']}" if g.get("busy") else (f". Last error: {g['error']}" if g.get("error") else "")))
         pl = c.get("plots") or {}
         print(f"Plots from Wikipedia: {pl.get('have', 0)} kept ({pl.get('words', 0)} words)"
               + ("; without one: " + ", ".join(f"{n} {w}" for w, n in sorted((pl.get("without") or {}).items(), key=lambda kv: -kv[1])) if pl.get("without") else "")

@@ -311,4 +311,5 @@ class Story:
             waiting = sum(1 for n in os.listdir(self.to_read) if n.endswith(".json"))
         except OSError:
             waiting = 0
-        return {"read": by, "current": current, "waiting": waiting, "to_read": self.to_read}
+        r = getattr(self.cat, "reader", None)
+        return {"read": by, "current": current, "waiting": waiting, "to_read": self.to_read, "gemini": r.status() if r else None}

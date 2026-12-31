@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import ask, autoscene, blind, booth, browse, cachelimit, faces, follow, lab, lanes, names, offsite, picture, playlog, plots, probe, rank, render, rig, scan, scenesearch, score, scripts, seekpack, shapes, sources, story, subs, store, tickets, tmdb, webdav, where
+from . import ask, autoscene, blind, booth, browse, cachelimit, faces, follow, gemreader, lab, lanes, names, offsite, picture, playlog, plots, probe, rank, render, rig, scan, scenesearch, score, scripts, seekpack, shapes, sources, story, subs, store, tickets, tmdb, webdav, where
 from .playback import Playback
 from .store import is_moment
 from .player import Player, clock
@@ -94,6 +94,7 @@ class Catalog:
         self.plots = plots.Plots(cfg, self)
         self.scripts = scripts.Scripts(cfg, self)
         self.story = story.Story(cfg, self)
+        self.reader = gemreader.GeminiReader(cfg, self)
         self.recorder = score.Recorder(cfg, self.rig, self.player)
         self.faces = faces.Faces(cfg, self)
         self.lane = picture.Lane(cfg, self)
