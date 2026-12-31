@@ -523,6 +523,11 @@ def make_handler(cat):
                         return self.send_json(cat.playback.follow(int(b["pid"]), b.get("job")))
                     return self.send_json({"error": "unknown action"}, 400)
                 if p == "/api/programme":
+                    if b.get("shape"):                  # an evening by shape: the film of that shape not watched for longest
+                        try:
+                            b["id"] = cat.shapes.evening(str(b["shape"]))["tid"]
+                        except ValueError as e:
+                            return self.send_json({"error": str(e)}, 409)
                     return self.send_json(cat.playback.programme(b["id"], b.get("job")))
                 if p == "/api/lab":                     # start or stop Spatial-Lab; what it plays is driven from its own page
                     if not self.local():

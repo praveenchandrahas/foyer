@@ -16,7 +16,9 @@ import math
 import os
 import re
 
-from . import render, score
+import time
+
+from . import playlog, render, score
 
 KINDS = ("film", "concert")
 POINTS = 100
@@ -107,6 +109,9 @@ def name_shape(arc):
     return {"id": best[0] if clear else None, "name": SHAPES[best[0]][0] if clear else "No clear shape",
             "how": SHAPES[best[0]][1] if clear else None, "clear": clear, "near": near}
 
+
+WATCHED_S = 20 * 60                 # a sitting this long with a film counts as an evening with it
+NIGHT_FROM_H = 5                    # a sitting that starts before 5 in the morning belongs to the night before
 
 OSD_RES = (1280, 720)               # the overlay's own coordinates; mpv scales them to the picture
 OSD_BOX = (150, 495, 1130, 690)     # left, top, right, bottom: across the lower part of the picture
@@ -350,6 +355,51 @@ class Shapes:
             out.append({"id": k, "name": SHAPES[k][0] if k else "No clear shape", "how": SHAPES[k][1] if k else "two shapes fit about as well",
                         "template": [round(v, 2) for v in SHAPES[k][2]] if k else None, "films": films})
         return {"points": POINTS, "shapes": out, "waiting": waiting, "read": read}
+
+    # ------------------------------------------------------------ evenings
+    def watched(self):
+        """[(title id, when)] for each film watched: the play log's sittings of WATCHED_S or more, and before the log
+        began, the watch history's films marked watched (the day each was last touched)."""
+        log = playlog.read(self.cat.cfg["data_dir"])
+        out = [(r["id"], r["at"]) for r in log if r.get("id") and not r.get("scene") and r["secs"] >= WATCHED_S]
+        began = log[0]["at"] if log else None
+        for path, h in self.cat.store.history().items():
+            tid, at = (self.cat.by_path.get(path) or {}).get("id"), h.get("updated") or 0
+            if tid and h.get("watched") and at and not (began and at >= began):
+                out.append((tid, at))
+        return out
+
+    def evening(self, shape):
+        """The film for an evening of this shape: of the films that have it, the one not watched for longest (never
+        watched first), the best fit among equals. {"tid", "title", "shape", "watched"}; ValueError when there's none."""
+        g = next((g for g in self.by_shape()["shapes"] if shape and g["id"] == shape), None)
+        if not g or not g["films"]:
+            raise ValueError("no film in the library has that shape")
+        seen = {}
+        for tid, at in self.watched():
+            seen[tid] = max(seen.get(tid, 0), at)
+        f = min(enumerate(g["films"]), key=lambda kf: (seen.get(kf[1]["tid"], 0), kf[0]))[1]
+        return {"tid": f["tid"], "title": f["title"], "shape": g["name"], "watched": seen.get(f["tid"])}
+
+    def nights(self):
+        """The shapes of the films watched, by night of the week: {"rows": [{"id", "name", "nights": [Monday ..
+        Sunday]}] for the shapes watched, "films": evenings counted, "without": evenings with a film that has no shape
+        yet}. A film watched twice in one night counts once."""
+        evenings = {}
+        for tid, at in self.watched():
+            lt = time.localtime(at - NIGHT_FROM_H * 3600)
+            evenings[(tid, time.strftime("%Y-%m-%d", lt))] = lt.tm_wday
+        rows = {k: [0] * 7 for k in list(SHAPES) + [None]}
+        without = 0
+        for (tid, _), wd in evenings.items():
+            t = self.cat.titles.get(tid)
+            f = self.feeling(t) if t and t["kind"] in KINDS else None
+            if not f or not f[1]:
+                without += 1
+                continue
+            rows[f[1]["id"]][wd] += 1
+        return {"rows": [{"id": k, "name": SHAPES[k][0] if k else "No clear shape", "nights": v} for k, v in rows.items() if any(v)],
+                "films": sum(sum(v) for v in rows.values()), "without": without}
 
     # ------------------------------------------------------------ the library's average film
     def average(self):

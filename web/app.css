@@ -488,6 +488,10 @@ a.vbar:hover .vb-l { color: var(--text); }
 .vweek { display: grid; grid-template-columns: 34px repeat(24, minmax(8px, 1fr)); gap: 3px; align-items: center; font-size: 11px; color: var(--dim); }
 .vweek i { aspect-ratio: 1; max-height: 22px; width: 100%; }
 .vweek .x { text-align: left; }
+.vnights { grid-template-columns: max-content repeat(7, minmax(14px, 1fr)); }
+.vnights .y { padding-right: 6px; white-space: nowrap; }
+.vnights i { max-height: 26px; }
+.shape-group .evening-btn { margin-left: auto; }
 .vline { display: block; max-width: 100%; overflow: visible; }
 .vline .g { stroke: var(--line); stroke-width: 1; }
 .vline .t { fill: var(--dim); font-size: 11.5px; font-variant-numeric: tabular-nums; }

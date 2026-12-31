@@ -15,7 +15,10 @@ TOP = 10
 def build(cat, now=None):
     now = now or time.time()
     titles = list(cat.titles.values())
-    return {"library": _library(cat, titles), "watching": _watching(cat, titles, now)}
+    w = _watching(cat, titles, now)
+    sh = getattr(cat, "shapes", None)
+    w["nights"] = sh.nights() if sh else None
+    return {"library": _library(cat, titles), "watching": w}
 
 
 def _name(t):
