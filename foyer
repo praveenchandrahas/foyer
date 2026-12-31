@@ -232,6 +232,11 @@ def main(argv):
         print(f"Plots from Wikipedia: {pl.get('have', 0)} kept ({pl.get('words', 0)} words)"
               + ("; without one: " + ", ".join(f"{n} {w}" for w, n in sorted((pl.get("without") or {}).items(), key=lambda kv: -kv[1])) if pl.get("without") else "")
               + (f". {pl['busy']}" if pl.get("busy") else (f". Last error: {pl['error']}" if pl.get("error") else ".")))
+        te = c.get("tension") or {}
+        if te.get("films"):
+            print(f"Tension against the subtitles' tense cues: they move together by a median of {te['median']} over {te['films']} films"
+                  + (f" ({te['loud']} where the tension arc has loudness, {te['quiet']} on darkness and pace alone)" if te.get("loud") is not None and te.get("quiet") is not None else "")
+                  + f"; above 0.3 for {te['above_03']}, against each other for {te['against']}.")
         sc = c.get("scripts") or {}
         print(f"Screenplays: {sc.get('have', 0)} kept" + (" (" + ", ".join(f"{n} from {s}" for s, n in sorted((sc.get("by") or {}).items())) + ")" if sc.get("by") else "")
               + ("; without one: " + ", ".join(f"{n} {w}" for w, n in sorted((sc.get("without") or {}).items(), key=lambda kv: -kv[1])) if sc.get("without") else "")

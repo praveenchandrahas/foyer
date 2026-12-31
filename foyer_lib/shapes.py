@@ -15,6 +15,7 @@ import json
 import math
 import os
 import re
+import statistics
 
 import time
 
@@ -108,6 +109,23 @@ def name_shape(arc):
     clear = second[1] > 0 and best[1] / second[1] <= CLEAR
     return {"id": best[0] if clear else None, "name": SHAPES[best[0]][0] if clear else "No clear shape",
             "how": SHAPES[best[0]][1] if clear else None, "clear": clear, "near": near}
+
+
+TENSE = re.compile(r"\b(tense|suspense\w*|ominous|menacing|forebod\w*|eerie|dramatic|scream\w*|shriek\w*|yell\w*|shout\w*|grunt\w*"
+                   r"|gunshots?|gunfire|gun (?:cocks|clicks)|explo(?:sion|sions|des|ding)|blasts?|sirens?|alarms?|growl\w*|roar\w*"
+                   r"|snarl\w*|screech\w*|crash\w*|panting)\b")
+TENSE_MIN = 20                      # fewer tense cues than this in a film's subtitles: too few to draw or compare
+
+
+def tense_counts(cues, secs, n=POINTS):
+    """How many of the subtitles' sound and music cues in each of n equal slices of `secs` are tense ones ([tense music],
+    [screaming], [gunfire], [explosion], [sirens wailing], ...): [count, ...]."""
+    out = [0] * n
+    for c in cues or []:
+        at = float(c.get("at") or 0)
+        if 0 <= at < secs and any(TENSE.search(s.lower()) for s in (c.get("sounds") or []) + (c.get("music") or [])):
+            out[min(n - 1, int(at / secs * n))] += 1
+    return out
 
 
 WATCHED_S = 20 * 60                 # a sitting this long with a film counts as an evening with it
@@ -307,10 +325,46 @@ class Shapes:
             return None
         out = {k: a.get(k) for k in ("points", "secs", "bright", "colour", "loud", "sound", "pace", "feeling", "tension", "tension_of", "shape")}
         out["story"] = self.story(t)
+        out["tension_cues"] = self.tension_cues(t, a)
         if out["story"]:
             out["picture_shape"], out["shape"] = out["shape"], out["story"]["shape"]
         out["like"] = self.like(t) if self.feeling(t, a) else []
         return out
+
+    def tension_cues(self, t, a=None):
+        """A second opinion on the tension arc from the subtitles' tense cues: {"counts": per point, "n": all of them,
+        "r": how closely they move with the tension arc (correlation, both smoothed), or None}; None when the film's
+        subtitles have fewer than TENSE_MIN. Reported beside the arc, never mixed into it."""
+        subs = getattr(self.cat, "subs", None)
+        a = a or self.arcs(t)
+        if not (subs and a and a.get("secs") and a.get("tension")):
+            return None
+        counts = tense_counts(subs.cues(self.cat.score_key(t)), a["secs"])
+        if sum(counts) < TENSE_MIN:
+            return None
+        x, y = smooth(counts, 2), smooth(a["tension"], 2)
+        try:
+            r = round(statistics.correlation(x, y), 2)
+        except statistics.StatisticsError:                      # one of them doesn't move
+            r = None
+        return {"counts": counts, "n": sum(counts), "r": r}
+
+    def tension_check(self):
+        """How the tension arcs and the tense cues agree across the library: {"films", "median", "above_03", "against",
+        "loud": the median where the tension arc has loudness in it, "quiet": where it hasn't (darkness and pace only),
+        "by": [{"tid", "title", "r", "n", "loud"}] lowest first}."""
+        by = []
+        for t, _ in self.films():
+            a = self.arcs(t)
+            c = self.tension_cues(t, a) if a else None
+            if c and c["r"] is not None:
+                by.append({"tid": t["id"], "title": (t.get("meta") or {}).get("title") or t.get("title"), "r": c["r"], "n": c["n"],
+                           "loud": "loud" in (a.get("tension_of") or [])})
+        by.sort(key=lambda b: b["r"])
+        med = lambda rs: round(statistics.median(rs), 2) if rs else None
+        rs = [b["r"] for b in by]
+        return {"films": len(by), "median": med(rs), "above_03": sum(r > 0.3 for r in rs), "against": sum(r < 0 for r in rs),
+                "loud": med([b["r"] for b in by if b["loud"]]), "quiet": med([b["r"] for b in by if not b["loud"]]), "by": by}
 
     def _feelings(self):
         """{title id: (title, smoothed z-scored feeling arc, shape, "story" or "picture")} for every film that has one."""
