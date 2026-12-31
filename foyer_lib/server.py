@@ -227,7 +227,7 @@ def make_handler(cat):
                     d = cat.shapes.for_title(m.group(1))
                     return self.send_json(d) if d else self.send_json({"error": "no arcs for this title"}, 404)
                 if p == "/api/shapes/subtitles":
-                    return self.send_json(dict(cat.shapes.count(), kept=cat.subs.status()))
+                    return self.send_json(dict(cat.shapes.count(), kept=cat.subs.status(), plots=cat.plots.status()))
                 if p == "/api/follow":
                     if q.get("pid"):
                         return self.send_json(dict(cat.follow.result(int(q["pid"])), installed=cat.faces.installed()))
