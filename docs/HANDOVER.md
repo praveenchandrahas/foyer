@@ -238,8 +238,8 @@ like scene search, then checked on the real library and written up honestly in t
 ### Shelves by place (done 31 Dec)
 Built: `SceneSearch.places/reshelve/shelves`, the helper's `shelves` op, `GET/POST /api/shelves`, Showcase › Places,
 two rotating rows on Home, your own places in Settings, and a shelf played as a tour (`Playback.shelf`, cards in mpv's
-picture). Numbers in the README's Status. Left: play a shelf's tour on the rig; the courtroom shelf is the weakest
-(2 of its 5 films wrong), worth a better description if the author cares for it.
+picture). Numbers in the README's Status. Left: play a shelf's tour on the rig; the courtroom shelf (now "A courtroom or a hearing", 31 Dec, which added Contact) is the weakest
+(2 of its 7 films wrong, both from the courtroom words).
 
 The brief, as given:
 - A set of places, each a short description searched across every film's thumbnails: desert, snow and ice, the open
