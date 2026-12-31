@@ -36,6 +36,11 @@ while True:
         out = json.loads(os.environ.get("FAKE_CREDITS") or '{"ok": true, "start": null, "opening": 0}')
     elif req["op"] == "arcs":
         out = json.loads(os.environ.get("FAKE_ARCS") or '{"ok": true, "feeling": [0.1, -0.1], "pace": [null, 0.5], "n": 2}')
+    elif req["op"] == "taste":
+        keys = [f[0] for f in req["files"]]
+        out = {"ok": True, "films": [[k, i / max(1, len(keys) - 1), 0.5, i % 2] for i, k in enumerate(keys)],
+               "groups": [{"x": 0.2, "y": 0.5, "words": [req["vocab"][0][0]], "n": 1}, {"x": 0.8, "y": 0.5, "words": [], "n": 1}],
+               "near": {k: [[o, 0.9 - 0.1 * j] for j, o in enumerate(x for x in keys if x != k)] for k in keys}, "secs": 0.3}
     elif req["op"] == "mood":
         with open(os.environ["FAKE_MOOD"]) as f:
             films = json.load(f)                        # [[key, value, [index, ...]]]

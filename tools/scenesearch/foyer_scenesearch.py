@@ -26,6 +26,14 @@ One JSON object per line on stdin and stdout:
                                            the description: the mean cosine of its best `share` of thumbnails (at least
                                            `least` of them), so one matching scene doesn't decide it; and its `why` best
                                            thumbnails, a few minutes apart
+  {"op": "taste", "files", "extra": {key: [float, ...]}, "extra_w", "vocab": [[label, description]], "seed"}
+                                        -> {"ok", "films": [[key, x, y, group]], "groups": [{"x", "y", "words"}], "near":
+                                           {key: [[key, cosine], ...]}, "secs"}   a map of the library: one vector per film
+                                           (the mean of its thumbnails, the library's mean taken off, joined with `extra`,
+                                           its story shape, at `extra_w` of the weight), laid out in two dimensions by
+                                           t-SNE (numpy's own, below), grouped by k-means, each group named by the
+                                           `vocab` words whose text vectors lean most towards its centre; near: each
+                                           film's eight nearest
   {"op": "shelves", "places": [[name, [description, ...]]], "files", "at", "min"}
                                         -> {"ok", "shelves": [{"name", "films": [[key, count, index, score, first]]}], "secs"}
                                            per place, the films with at least `min` thumbnails scoring `at` or more (a
@@ -377,6 +385,128 @@ def mood(req):
     return {"ok": True, "films": out, "secs": round(time.time() - t0, 3)}
 
 
+def tsne(X, perplexity=15.0, iters=750, seed=1):
+    """t-SNE (van der Maaten and Hinton, 2008) in two dimensions, exact, for a few hundred points: numpy only, so the
+    helper needs nothing more than it has. Deterministic for a seed."""
+    n = len(X)
+    rng = np.random.default_rng(seed)
+    sq = (X * X).sum(1)
+    D = np.maximum(sq[:, None] + sq[None, :] - 2 * X @ X.T, 0.0)
+    P = np.zeros((n, n))
+    want = np.log(perplexity)
+    for i in range(n):
+        d = np.delete(D[i], i)
+        beta, lo, hi = 1.0, None, None
+        for _ in range(64):
+            p = np.exp(-(d - d.min()) * beta)
+            s = p.sum()
+            h = np.log(s) + beta * (d - d.min()) @ p / s
+            if abs(h - want) < 1e-5:
+                break
+            if h > want:
+                lo = beta
+                beta = beta * 2 if hi is None else (beta + hi) / 2
+            else:
+                hi = beta
+                beta = beta / 2 if lo is None else (beta + lo) / 2
+        P[i, np.arange(n) != i] = p / s
+    P = np.maximum((P + P.T) / (2 * n), 1e-12)
+    Y = rng.normal(0, 1e-4, (n, 2))
+    step, gains = np.zeros_like(Y), np.ones_like(Y)
+    for it in range(iters):
+        s2 = (Y * Y).sum(1)
+        num = 1.0 / (1.0 + s2[:, None] + s2[None, :] - 2 * Y @ Y.T)
+        np.fill_diagonal(num, 0.0)
+        Q = np.maximum(num / num.sum(), 1e-12)
+        W = ((P * (4.0 if it < 100 else 1.0)) - Q) * num          # early exaggeration for the first 100 steps
+        grad = 4 * (W.sum(1)[:, None] * Y - W @ Y)
+        same = (grad > 0) == (step > 0)
+        gains = np.maximum(np.where(same, gains * 0.8, gains + 0.2), 0.01)
+        step = (0.5 if it < 250 else 0.8) * step - 200.0 * gains * grad
+        Y = Y + step
+        Y = Y - Y.mean(0)
+    return Y
+
+
+def kmeans(X, k, seed=1, iters=60):
+    """Lloyd's k-means with k-means++ seeding; deterministic for a seed. The group of each row."""
+    rng = np.random.default_rng(seed)
+    C = [X[rng.integers(len(X))]]
+    for _ in range(1, k):
+        d = np.min([((X - c) ** 2).sum(1) for c in C], axis=0)
+        C.append(X[rng.choice(len(X), p=d / d.sum())] if d.sum() > 0 else X[rng.integers(len(X))])
+    C = np.array(C)
+    g = np.zeros(len(X), dtype=int)
+    for _ in range(iters):
+        g2 = np.argmin(((X[:, None, :] - C[None, :, :]) ** 2).sum(2), axis=1)
+        if (g2 == g).all() and _:
+            break
+        g = g2
+        for j in range(k):
+            if (g == j).any():
+                C[j] = X[g == j].mean(0)
+    return g
+
+
+def taste(req):
+    t0 = time.time()
+    keys, means = [], []
+    for key, path, upto, *more in req["files"]:
+        first = int(more[1]) if len(more) > 1 and more[1] else 0
+        try:
+            a = load(path)
+        except (OSError, ValueError):
+            continue
+        a = a[first: int(upto) if upto is not None else len(a)]
+        a = a[np.linalg.norm(a, axis=1) >= 0.5]
+        if len(a):
+            m = a.mean(0)
+            keys.append(key)
+            means.append(m / max(float(np.linalg.norm(m)), 1e-9))
+    n = len(keys)
+    if n < 3:
+        return {"ok": True, "films": [[k, 0.5, 0.5, 0] for k in keys], "groups": [], "near": {}, "secs": round(time.time() - t0, 3)}
+    M = np.array(means)
+    lib = M.mean(0)
+    pic = M - lib                                                     # what every film shares doesn't decide the map
+    pic /= np.maximum(np.linalg.norm(pic, axis=1, keepdims=True), 1e-9)
+    extra, w = req.get("extra") or {}, float(req.get("extra_w") or 0.5)
+    width = max((len(v) for v in extra.values()), default=0)
+    if width:
+        E = np.zeros((n, width))
+        for i, k in enumerate(keys):
+            v = np.asarray(extra.get(k) or [], dtype=float)[:width]
+            if len(v) and np.linalg.norm(v) > 0:
+                E[i, :len(v)] = v / np.linalg.norm(v)
+        X = np.hstack([pic, w * E])
+    else:
+        X = pic
+    X = X / np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-9)
+    seed = int(req.get("seed") or 1)
+    Y = tsne(X, perplexity=min(15.0, (n - 1) / 3.0), seed=seed)
+    Y = (Y - Y.min(0)) / np.maximum(Y.max(0) - Y.min(0), 1e-9)
+    k = max(2, min(8, int(round(np.sqrt(n / 2)))))
+    g = kmeans(X, k, seed=seed)
+    vocab = [(str(lbl), model().text(str(d))) for lbl, d in req.get("vocab") or []]
+    base = {lbl: float(lib @ v) for lbl, v in vocab}
+    groups, used = [], set()
+    for j in range(k):
+        members = np.where(g == j)[0]
+        if not len(members):
+            groups.append({"x": None, "y": None, "words": [], "n": 0})
+            continue
+        c = M[members].mean(0)
+        lean = sorted(((float(c @ v) - base[lbl], lbl) for lbl, v in vocab), reverse=True)
+        words = [lbl for d, lbl in lean if d > 0 and lbl not in used][:2]
+        used.update(words)
+        groups.append({"x": round(float(Y[members, 0].mean()), 4), "y": round(float(Y[members, 1].mean()), 4), "words": words, "n": int(len(members))})
+    S = X @ X.T
+    np.fill_diagonal(S, -9.0)
+    near = {keys[i]: [[keys[j], round(float(S[i, j]), 4)] for j in np.argsort(-S[i])[:8]] for i in range(n)}
+    films = [[keys[i], round(float(Y[i, 0]), 4), round(float(Y[i, 1]), 4), int(g[i])] for i in range(n)]
+    return {"ok": True, "films": films, "groups": groups, "near": near, "secs": round(time.time() - t0, 3)}
+
+
 def shelves(req):
     t0 = time.time()
     m = model()
@@ -430,7 +560,7 @@ def bench(req):
 
 def main():
     ops = {"hello": lambda r: {"ok": True, "model": model().name, "dim": int(model().text("hello").shape[0])},
-           "embed": embed, "half": half, "credits": credits, "arcs": arcs, "search": search, "like": like, "bench": bench, "shelves": shelves, "mood": mood}
+           "embed": embed, "half": half, "credits": credits, "arcs": arcs, "search": search, "like": like, "bench": bench, "shelves": shelves, "mood": mood, "taste": taste}
     while True:
         ready, _, _ = select.select([sys.stdin], [], [], IDLE_S)
         if not ready:

@@ -209,6 +209,8 @@ def make_handler(cat):
                     return self.send_json(cat.finder.status())
                 if p == "/api/shelves":
                     return self.send_json(cat.finder.shelves())
+                if p == "/api/taste":
+                    return self.send_json(cat.finder.taste())
                 if p == "/api/mood":
                     try:
                         return self.send_json(cat.finder.mood(q.get("q") or "", watched=q.get("watched") in ("1", "true", "yes")))
