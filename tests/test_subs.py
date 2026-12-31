@@ -27,8 +27,8 @@ open(out, "w").write("".join(f"{i}\\n00:00:01,000 --> 00:00:02,000\\nHi {i}\\n\\
 """
 
 
-def item(lang="en", sdh=False, trusted=False, downloads=0, fid=1, mt=False, files=1, foreign=False):
-    return {"attributes": {"language": lang, "hearing_impaired": sdh, "from_trusted": trusted, "download_count": downloads,
+def item(lang="en", sdh=False, trusted=False, downloads=0, fid=1, mt=False, files=1, foreign=False, feature=None):
+    return {"attributes": {"feature_details": feature or {}, "language": lang, "hearing_impaired": sdh, "from_trusted": trusted, "download_count": downloads,
                            "machine_translated": mt, "ai_translated": False, "foreign_parts_only": foreign, "release": f"rel{fid}",
                            "fps": 23.976, "files": [{"file_id": fid + k} for k in range(files)]}}
 
@@ -39,6 +39,14 @@ class Pick(unittest.TestCase):
         got = subs.pick([item(downloads=900, fid=10), item(sdh=True, downloads=5, fid=20), item(sdh=True, trusted=True, downloads=1, fid=30)])
         self.assertEqual((got["file_id"], got["sdh"]), (30, True))
         self.assertEqual(subs.pick([item(downloads=3, fid=1), item(downloads=9, fid=2)])["file_id"], 2)
+
+    def test_only_the_film_itself_and_never_a_refused_file(self):
+        ep = item(downloads=900, fid=10, feature={"feature_type": "Episode", "tmdb_id": 840})       # TMDB's TV numbers overlap
+        other = item(downloads=800, fid=20, feature={"feature_type": "Movie", "tmdb_id": 841})
+        film = item(downloads=1, fid=30, feature={"feature_type": "Movie", "tmdb_id": 840})
+        self.assertEqual(subs.pick([ep, other, film], 840)["file_id"], 30)
+        self.assertIsNone(subs.pick([ep, other, film], 840, refused={30}))
+        self.assertEqual(subs.pick([item(fid=5)], 840)["file_id"], 5)                               # no details: allowed
 
     def test_the_hours(self):
         self.assertTrue(subs.in_hours("1-9", 1) and subs.in_hours("1-9", 8))
@@ -101,7 +109,9 @@ class Collect(unittest.TestCase):
             self.titles[tid] = {"id": tid, "kind": "film", "title": tid.upper(), "releases": [{"id": "r" + tid, "path": p}]}
             self.plans[tid] = {"beside": [], "inside": [], "pictures": 0, "read": True}
         self.now = {"playing": False}
+        self.secs = {}                                   # tid -> the film's length up to the credits, as its arcs say
         sh = types.SimpleNamespace(subtitles=lambda t, r: self.plans[t["id"]],
+                                   arcs=lambda t: {"secs": self.secs[t["id"]]} if t["id"] in self.secs else None,
                                    films=lambda: [(t, t["releases"][0]) for t in self.titles.values()])
         self.asked = []
         prober = types.SimpleNamespace(want=lambda rels, front=False, subs=False: self.asked.extend(rels) if subs and not front else None)
@@ -196,11 +206,46 @@ class Collect(unittest.TestCase):
         self.assertEqual((e["src"], e["file_id"], e["sdh"]), ("opensubtitles", 9, True))
         search = next(c for c in fake.calls if "/subtitles?" in c[1])
         self.assertIn("tmdb_id=33", search[1])
+        self.assertIn("type=movie", search[1])
         self.assertEqual((search[2]["Api-key"], search[2]["User-agent"]), ("K", subs.UA))
         dl = next(c for c in fake.calls if c[1].endswith("/download"))
         self.assertEqual((dl[1], dl[2]["Authorization"], dl[3]["file_id"]), ("https://vip-api.example/api/v1/download", "Bearer T", 9))
         self.assertEqual(s.status()["opensubtitles"]["remaining"], 18)
         self.assertNotIn("K", json.dumps(s.status()).replace("Kept", ""))  # the key is never shown
+
+    def test_a_file_that_stops_short_of_the_film_is_refused_and_another_asked_for(self):
+        self.plans["c"]["pictures"] = 1
+        self.secs["c"] = 300                                                # the file's lines end at a minute: 20%
+        fake = FakeOS([item(sdh=True, fid=7), item(fid=9)])
+        s = self.new(opensubtitles_key="K", opensubtitles_user="u", opensubtitles_password="p")
+        s.os.urlopen = fake
+        self.assertEqual(self.one(s, "c"), "failed")
+        e = s.index["films"]["tmdb-movie-33"]
+        self.assertEqual((e["refused"], s.file("tmdb-movie-33")), ([7], None))
+        self.assertIn("reached only 20% of the film", e["error"])
+        e["tried"] = 0
+        self.secs["c"] = 62
+        self.assertEqual(self.one(s, "c"), "kept")
+        e = s.index["films"]["tmdb-movie-33"]
+        self.assertEqual((e["file_id"], e["refused"], e["cover"]), (9, [7], 0.966))
+
+    def test_a_kept_file_that_stops_short_is_dropped_when_rechecked(self):
+        self.plans["c"]["pictures"] = 1
+        fake = FakeOS([item(sdh=True, fid=7), item(fid=9)])
+        s = self.new(opensubtitles_key="K", opensubtitles_user="u", opensubtitles_password="p")
+        s.os.urlopen = fake
+        self.assertEqual(self.one(s, "c"), "kept")                         # its length wasn't known then
+        self.assertIsNone(s.index["films"]["tmdb-movie-33"]["cover"])
+        films = [(t, t["releases"][0]) for t in self.titles.values()]
+        self.assertEqual(s.recheck(films), 0)                               # still not known: left alone
+        self.secs["c"] = 300
+        self.assertEqual(s.recheck(films), 1)
+        e = s.index["films"]["tmdb-movie-33"]
+        self.assertEqual((e["refused"], e["tried"], s.file("tmdb-movie-33")), ([7], 0, None))
+        self.assertEqual(s.recheck(films), 0)
+        self.secs["c"] = 60
+        self.assertEqual(self.one(s, "c"), "kept")                          # asked again at once, for the other file
+        self.assertEqual(s.index["films"]["tmdb-movie-33"]["file_id"], 9)
 
     def test_no_downloads_left_stops_asking_until_the_reset(self):
         self.plans["c"]["pictures"] = 1

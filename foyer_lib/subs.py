@@ -39,6 +39,8 @@ RETRY_S = 24 * 3600                # a film that found nothing is tried again a 
 EXTRACT_MAX_S = 3 * 3600           # an ffmpeg copy that takes longer than this is given up (and tried again a day later)
 MIN_CUES = 50                      # fewer lines than this is not a film's dialogue (a forced track, a sign or two)
 CUES_V = 1                         # the cue parser's version: tallies from an older one are made again
+COVER_MIN = 0.8                    # a file from OpenSubtitles whose last line comes before this share of the film (up to the
+                                   # credits) is another film's or another cut's: on 31 Dec one for TMDB film 840 was a TV episode
 
 
 class OpenSubtitlesError(Exception):
@@ -58,16 +60,21 @@ def account_from(path):
     return g("api_key"), g("username"), g("password")
 
 
-def pick(found):
-    """The best of a /subtitles answer's files for a film's dialogue, or None: English, not machine- or AI-translated,
-    not only the foreign parts; then SDH first, then from a trusted uploader, then the most downloaded."""
+def pick(found, tmdb_id=None, refused=()):
+    """The best of a /subtitles answer's files for a film's dialogue, or None: of the film itself (not a TV episode or
+    another film that shares the number), English, not machine- or AI-translated, not only the foreign parts, not one
+    refused before; then SDH first, then from a trusted uploader, then the most downloaded."""
     best, key = None, None
     for item in found:
         a = item.get("attributes") or {}
+        fd = a.get("feature_details") or {}
+        if (fd.get("feature_type") and str(fd["feature_type"]).lower() != "movie") \
+                or (tmdb_id is not None and fd.get("tmdb_id") not in (None, "", tmdb_id, str(tmdb_id))):
+            continue
         if (a.get("language") or "").lower() not in ("en", "eng") or a.get("machine_translated") or a.get("ai_translated") \
                 or a.get("foreign_parts_only"):
             continue
-        files = [f for f in a.get("files") or [] if f.get("file_id")]
+        files = [f for f in a.get("files") or [] if f.get("file_id") and f["file_id"] not in refused]
         if len(files) != 1:                 # a film split over two CDs' files, or nothing to fetch
             continue
         k = (bool(a.get("hearing_impaired")), bool(a.get("from_trusted")), int(a.get("download_count") or 0))
@@ -114,7 +121,7 @@ class OpenSubtitles:
         return j.get("user") or {}
 
     def search(self, tmdb_id):
-        q = urllib.parse.urlencode({"tmdb_id": int(tmdb_id), "languages": "en", "order_by": "download_count"})
+        q = urllib.parse.urlencode({"tmdb_id": int(tmdb_id), "type": "movie", "languages": "en", "order_by": "download_count"})
         return self._call("/subtitles?" + q).get("data") or []
 
     def download(self, file_id):
@@ -248,6 +255,38 @@ class Subs:
         e.pop("file", None)
         self._save()
 
+    def cover(self, t, text):
+        """How much of the film (up to the credits) a subtitle file's lines reach, as a share; None if not known."""
+        a = self.cat.shapes.arcs(t) if hasattr(self.cat.shapes, "arcs") else None
+        lines = cuelib.read(text)
+        if not (a and a.get("secs") and lines):
+            return None
+        return round(max(b for _, b, _ in lines) / a["secs"], 3)
+
+    def recheck(self, films):
+        """Files kept from OpenSubtitles before their reach was checked: one that falls short of the film is dropped,
+        its file refused, and the film asked about again. Number dropped."""
+        n, changed = 0, False
+        for t, _ in films:
+            key = self.cat.score_key(t)
+            e = self.index["films"].get(key) or {}
+            p = self.file(key)
+            if not p or e.get("src") != "opensubtitles" or e.get("cover") is not None:
+                continue
+            with open(p, encoding="utf-8", errors="replace") as f:
+                c = self.cover(t, f.read())
+            if c is None:
+                continue
+            e["cover"], changed = c, True
+            if c < COVER_MIN:
+                self._failed(key, f"the file from OpenSubtitles ({e.get('what')}) reached only {round(c * 100)}% of the film",
+                             refused=list(e.get("refused") or []) + [e.get("file_id")])
+                e["tried"] = 0                          # ask again at once, for another file
+                n += 1
+        if changed:
+            self._save()
+        return n
+
     # ------------------------------------------------------------ the network is the film's
     def _busy(self):
         if self.cat.player.now.get("playing"):
@@ -361,7 +400,7 @@ class Subs:
             if q.get("remaining") == 0 and (q.get("reset") or 0) > time.time():
                 return "skipped"
             try:
-                best = pick(self.os.search(what))
+                best = pick(self.os.search(what), what, set(have.get("refused") or ()))
                 if not best:
                     self._failed(key, "OpenSubtitles has no English file for it", release=r["id"])
                     return "failed"
@@ -377,8 +416,14 @@ class Subs:
             if cues_in(text) < MIN_CUES:
                 self._failed(key, f"the file from OpenSubtitles has only {cues_in(text)} lines", release=r["id"])
                 return "failed"
+            c = self.cover(t, text)
+            refused = list(have.get("refused") or [])
+            if c is not None and c < COVER_MIN:
+                self._failed(key, f"the file from OpenSubtitles ({best['release']}) reached only {round(c * 100)}% of the film",
+                             release=r["id"], refused=refused + [best["file_id"]])
+                return "failed"
             self._keep(key, text, ".srt", src="opensubtitles", what=best["release"], file_id=best["file_id"], release=r["id"],
-                       sdh=best["sdh"], fps=best["fps"])
+                       sdh=best["sdh"], fps=best["fps"], cover=c, **({"refused": refused} if refused else {}))
             return "kept"
         return "skipped"
 
@@ -392,6 +437,7 @@ class Subs:
             prober.want([r for _, r in films], subs=True)
         with self.lock:
             self.retally()
+            self.recheck(films)
             # the cheap ones first: files beside the films, then OpenSubtitles, then the long copies out of the files
             order = {"beside": 0, "opensubtitles": 1, "inside": 2}
             todo = []
