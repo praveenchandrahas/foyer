@@ -343,9 +343,13 @@ Then, one PR each (merged when CI is green):
 
 Not wanted: using cues to find intros or the start of the end credits.
 
-## 13. Roomtone: theater-ctld's speaker layout (fixed in code 30 Dec; not yet on the rig)
+## 13. Roomtone: theater-ctld's speaker layout (fixed 30 Dec; installed 31 Dec; listening check waiting)
 
 The author's 5.1.2 preset in `layout.py` (Roomtone and linux-theater-dsp, kept identical) now has the ceiling pair
-where Omniphony measured it (−37° and +34°, not ±135°), with a test; SDHT's `docs/status.md` item 14 says so. The
-installed theater-ctld still serves the old positions until Roomtone is installed again on the rig: **ask the author
-before that**, since autocal reads the layout at the start of every run.
+where Omniphony measured it (−37° and +34°, not ±135°), with a test; SDHT's `docs/status.md` item 14 says so.
+Installed on the rig 31 Dec with the author's go-ahead: linux-theater-dsp's `scripts/install-autoroute.sh` (only
+`layout.py` had changed) and Roomtone's `gui/install-ctld.sh`, then theater-ctld restarted, since it had held the old
+layout in memory since 28 Dec. `/v1/layout` now serves RL −37°/55° and RR +34°/48°, which are Omniphony's TFL and TFR.
+Nothing was played and autocal was not run. **Still to do, with the author in the room:** a listening check (the next
+autocal run reads the new layout). The bed angles stay the preset's own (±30°, ±100°); Omniphony measured about ±26°
+and ±121°, but no one has asked for those to change.
