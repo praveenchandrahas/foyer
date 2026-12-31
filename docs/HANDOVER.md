@@ -149,6 +149,9 @@ the end, weakly. Seen in Chrome on the real library on 31 Dec: it draws; loudnes
    comparison of the two readers (needs Gemini). Ask the author whether the story shapes fit films they know (step 5).
    John Wick's OpenSubtitles file had its opening scenes timed at the end (not a duplicate: no simple check finds
    it); it was refused with `foyer shapes refuse-subs` on 31 Dec, so the film is read again once another file comes.
+   Spider-Man 2's and Kalki 2898-AD's files were for longer cuts (lines starting 475 s and 106 s after the copy ends);
+   from 31 Dec such files are refused (`PAST_END_S`). Read those two again when their new files come (`foyer shapes
+   packets`, then a reader each, in a folder of its own).
    - `foyer shapes packets` writes `shapes/to-read/<key>.json` for every film whose inputs are ready and changed since
      its last reading: the 100 slices, each with its subtitle lines (SDH cues kept) and its score-arc value, the
      Wikipedia plot, and the screenplay's scenes placed on the slices by dialogue matching. Beside them,
