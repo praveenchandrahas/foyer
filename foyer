@@ -242,6 +242,7 @@ def main(argv):
         print(f"Kept for reading: {sum(have.values())} (" + (", ".join(f"{n} {w}" for w, n in sorted(have.items())) or "none yet")
               + f"); {k.get('failed', 0)} tried without luck. "
               + ("Text tracks are not copied out (subs_hours is off)." if str(k.get("hours")).lower() in ("off", "never", "no", "none")
+                 else "Text tracks are copied out at any hour." if str(k.get("hours") or "").lower() in ("", "always", "any")
                  else f"Text tracks are copied out between {k.get('hours')} o'clock."))
         n = k.get("cues") or {}
         if n.get("films"):
