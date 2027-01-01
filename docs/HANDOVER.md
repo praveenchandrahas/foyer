@@ -34,14 +34,14 @@ From the plan ("Scene search by description: plan", in the author's claude.ai do
 Each has a line in the README's Status section saying what was and wasn't checked. Try each with the author present
 (they play sound and put things on the projector), and update its Status line with what happened.
 
-- **Guest tour** (Ask › Guest tour): do the cards and captions show on the projector? They are mpv OSD messages
+- **Guest tour** (Ask › Guest tour): do the cards and captions show on the projector? (1 Jan: Start did nothing; fixed in #90, not yet played.) They are mpv OSD messages
   (`--osd-playing-msg` and `show-text` over the IPC socket). If they don't show, check the author's mpv.conf, uosc and
   any script that hides the OSD. Captions on the laptop screen are useless: films play on the projector.
-- **Booth mode** against real CamillaDSP levels.
+- **Booth mode** against real CamillaDSP levels. 1 Jan: it follows a film (after the watcher fix, #89), but no levels yet: see the renderer's channels below.
 - **Where was that?** with Spatial-Lab and real sound (start Spatial-Lab from the room page first).
 - **Follow this actor** with the real face models on seekthumbs thumbnails: how often a face is found.
-- **The ticket wall** on the real play log.
-- **A recorded score:** no film has been recorded through CamillaDSP yet (the USB interface was unplugged last time).
+- ~~**The ticket wall** on the real play log.~~ Works (the author, 1 Jan).
+- **A recorded score:** no film has been recorded through CamillaDSP yet. 29 Dec: the USB interface was unplugged. 1 Jan: it was connected, but films through mpv-object-audio's renderer have unnamed channels (`mpv:output_AUX0..7`). The router left them to WirePlumber, which linked them by position: dialogue came from a ceiling speaker, LFE went to the other one, and nothing reached CamillaDSP. Fixed in linux-theater-dsp's router (place them by the renderer's speaker order); after it is installed, check `eq status` during a film (it names which AUX port feeds which speaker), listen for dialogue in the centre, then record a showing.
 
 ## 6. Small known issue (done, 30 Dec)
 
