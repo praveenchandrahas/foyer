@@ -38,7 +38,7 @@ Each has a line in the README's Status section saying what was and wasn't checke
   (`--osd-playing-msg` and `show-text` over the IPC socket). If they don't show, check the author's mpv.conf, uosc and
   any script that hides the OSD. Captions on the laptop screen are useless: films play on the projector.
 - **Booth mode** against real CamillaDSP levels. 1 Jan: it follows a film (after the watcher fix, #89); levels reach theater-ctld since the afternoon's fixes (below), and the author looked at the meters during a film on the evening of 1 Jan (what they showed wasn't written down). **Next sound** (the heads-up) works during a film (the author, 1 Jan evening). Still open: do the meters follow mpv's volume?
-- **The shape on the picture** (`k`): 1 Jan, nothing happened. The key was in `~/.config/mpv/input.conf`, but mpv-object-audio's player reads `~/.config/mpv-object-audio/input.conf` (`--config-dir`). The author added the line there on 1 Jan and has looked at the story shapes that evening; they'll report back later. Don't ask again until they do.
+- **The shape on the picture** (`k`): 1 Jan, nothing happened. The key was in `~/.config/mpv/input.conf`, but mpv-object-audio's player reads `~/.config/mpv-object-audio/input.conf` (`--config-dir`). The author added the line there on 1 Jan, but hasn't pressed `k` during a film yet. (They have looked at the story shapes elsewhere and will report on them later; don't ask again until they do.)
 - **Where was that?** with Spatial-Lab and real sound (start Spatial-Lab from the room page first).
 - **Follow this actor** with the real face models on seekthumbs thumbnails: how often a face is found.
 - ~~**The ticket wall** on the real play log.~~ Works (the author, 1 Jan).
