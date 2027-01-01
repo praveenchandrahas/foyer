@@ -2,10 +2,13 @@
 
 Where each film's comes from, English first, SDH preferred (they also say what is heard):
   1. a subtitle file beside the film (copied);
-  2. a text track inside it (copied out by ffmpeg, which reads the whole file: only in the hours of `subs_hours`, only
-     while nothing plays and nothing is rendered, and stopped the moment a film starts);
-  3. OpenSubtitles, by the film's TMDB id, for films whose subtitles are only pictures (or that have none), with the
-     author's own account: a free one may download 20 files a day, and Foyer stops when it is told none are left.
+  2. OpenSubtitles, by the film's TMDB id, with the author's own account: a free one may download 20 files a day, and
+     Foyer stops when it is told none are left. Asked first even when the film has a text track inside, since a file
+     from there is a small download and copying the track out reads the whole film over the network (the author's
+     choice, 1 Jan 2027);
+  3. a text track inside it, when OpenSubtitles has no file that fits this copy, or no account is set (copied out by
+     ffmpeg, which reads the whole file: only in the hours of `subs_hours`, only while nothing plays, and stopped the
+     moment a film starts).
 Subtitles drawn as pictures (PGS, DVD) are skipped. Nothing here leaves this computer except the OpenSubtitles requests
 (the film's TMDB id, the account's login), and these files are not part of the backup_to copy.
 
@@ -394,15 +397,23 @@ class Subs:
         eng = [f for f in sh["beside"] if shapes.english(None, os.path.basename(f))]
         if eng:
             return "beside", sorted(eng, key=lambda f: ("sdh" not in os.path.basename(f).lower(), f))[0]
-        inside = [s for s in sh["inside"] if shapes.english(s.get("lang"))]
-        if inside:
-            return "inside", sorted(inside, key=lambda s: (not s.get("sdh"), s["sid"]))[0]
+        track, tid = self._track(sh), self.tmdb_id(t)
+        if track:                                       # OpenSubtitles first, until it has nothing that fits this copy
+            os_none = (self.index["films"].get(self.cat.score_key(t)) or {}).get("os_none")
+            if self.os and tid is not None and os_none != r["id"]:
+                return "opensubtitles", tid
+            return "inside", track
         if not sh["read"]:
             return None, "its tracks haven't been read yet"
-        tid = self.tmdb_id(t)
         if tid is None:
             return None, "no TMDB id"
         return "opensubtitles", tid
+
+    @staticmethod
+    def _track(sh):
+        """The English text track to copy out of the film (SDH first), or None."""
+        inside = [s for s in sh["inside"] if shapes.english(s.get("lang"))]
+        return sorted(inside, key=lambda s: (not s.get("sdh"), s["sid"]))[0] if inside else None
 
     def tmdb_id(self, t):
         k = str(self.cat.score_key(t) or "")
@@ -459,11 +470,23 @@ class Subs:
             q = self.index["quota"]
             if q.get("remaining") == 0 and (q.get("reset") or 0) > time.time():
                 return "skipped"
+            fallback = self._track(self.cat.shapes.subtitles(t, r))
+
+            def fail(why, **more):
+                """A film with a text track of its own goes to that next round, without the day's wait; one without
+                tries OpenSubtitles again in a day (another file, when this one was refused)."""
+                if not fallback:
+                    self._failed(key, why, release=r["id"], **more)
+                    return "failed"
+                e = self.index["films"].setdefault(key, {})
+                e.update(more, release=r["id"], os_none=r["id"], error=f"{why}; its own track is copied out instead"[:200])
+                e.pop("file", None)
+                self._save()
+                return "failed"
             try:
                 best = pick(self.os.search(what), what, set(have.get("refused") or ()))
                 if not best:
-                    self._failed(key, "OpenSubtitles has no English file for it", release=r["id"])
-                    return "failed"
+                    return fail("OpenSubtitles has no English file for it")
                 text, left, reset = self.os.download(best["file_id"])
             except OpenSubtitlesError as e:
                 if "406" in str(e) or "quota" in str(e).lower() or "limit" in str(e).lower():
@@ -474,19 +497,16 @@ class Subs:
                 return "skipped"
             q.update(remaining=left, reset=reset)
             if cues_in(text) < MIN_CUES:
-                self._failed(key, f"the file from OpenSubtitles has only {cues_in(text)} lines", release=r["id"])
-                return "failed"
+                return fail(f"the file from OpenSubtitles has only {cues_in(text)} lines")
             c = self.cover(t, text)
             refused = list(have.get("refused") or [])
             if c is not None and c < COVER_MIN:
-                self._failed(key, f"the file from OpenSubtitles ({best['release']}) reached only {round(c * 100)}% of the film",
-                             release=r["id"], refused=refused + [best["file_id"]])
-                return "failed"
+                return fail(f"the file from OpenSubtitles ({best['release']}) reached only {round(c * 100)}% of the film",
+                            refused=refused + [best["file_id"]])
             past = self.past_end(r, text)
             if past is not None and past > PAST_END_S:
-                self._failed(key, f"the file from OpenSubtitles ({best['release']}) runs {past} s past the end of this copy: it is for a longer cut",
-                             release=r["id"], refused=refused + [best["file_id"]])
-                return "failed"
+                return fail(f"the file from OpenSubtitles ({best['release']}) runs {past} s past the end of this copy: it is for a longer cut",
+                            refused=refused + [best["file_id"]])
             self._keep(key, text, ".srt", src="opensubtitles", what=best["release"], file_id=best["file_id"], release=r["id"],
                        sdh=best["sdh"], fps=best["fps"], cover=c, **({"past": past} if past is not None else {}),
                        **({"refused": refused} if refused else {}))

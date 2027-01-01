@@ -213,6 +213,38 @@ class Collect(unittest.TestCase):
         self.assertEqual(s.status()["opensubtitles"]["remaining"], 18)
         self.assertNotIn("K", json.dumps(s.status()).replace("Kept", ""))  # the key is never shown
 
+    def test_opensubtitles_comes_before_copying_a_track_out_of_the_film(self):
+        self.plans["b"]["inside"] = [{"sid": 1, "lang": "eng", "title": ""}]
+        s = self.new(opensubtitles_key="K", opensubtitles_user="u", opensubtitles_password="p")
+        s.os.urlopen = FakeOS([item(sdh=True, fid=9)])
+        self.assertEqual(s.plan(self.titles["b"], self.titles["b"]["releases"][0])[0], "opensubtitles")
+        self.assertEqual(self.one(s, "b"), "kept")
+        self.assertFalse(os.path.exists(self.args))                        # the film was not read
+        self.assertEqual(s.index["films"]["tmdb-movie-22"]["src"], "opensubtitles")
+
+    def test_when_opensubtitles_has_nothing_the_films_own_track_is_copied_at_once(self):
+        self.plans["b"]["inside"] = [{"sid": 1, "lang": "eng", "title": ""}]
+        self.plans["c"]["pictures"] = 1
+        s = self.new(opensubtitles_key="K", opensubtitles_user="u", opensubtitles_password="p")
+        s.os.urlopen = FakeOS([])
+        self.assertEqual(self.one(s, "b"), "failed")
+        self.assertIn("copied out instead", s.index["films"]["tmdb-movie-22"]["error"])
+        self.assertEqual(self.one(s, "b"), "kept")                         # no day's wait: its track, straight away
+        e = s.index["films"]["tmdb-movie-22"]
+        self.assertEqual((e["src"], e["what"]), ("inside", "track 1"))
+        self.assertEqual(self.one(s, "c"), "failed")                       # no track of its own: OpenSubtitles again in a day
+        self.assertEqual(self.one(s, "c"), "skipped")
+
+    def test_a_longer_cut_from_opensubtitles_sends_a_film_with_a_track_to_its_track(self):
+        self.plans["b"]["inside"] = [{"sid": 1, "lang": "eng", "title": ""}]
+        self.titles["b"]["releases"][0]["dur"] = 20                         # the file's last line starts 39 s past the end
+        s = self.new(opensubtitles_key="K", opensubtitles_user="u", opensubtitles_password="p")
+        s.os.urlopen = FakeOS([item(fid=7)])
+        r = self.titles["b"]["releases"][0]
+        self.assertEqual(self.one(s, "b"), "failed")
+        self.assertEqual(s.index["films"]["tmdb-movie-22"]["refused"], [7])
+        self.assertEqual(s.plan(self.titles["b"], r)[0], "inside")
+
     def test_a_file_that_stops_short_of_the_film_is_refused_and_another_asked_for(self):
         self.plans["c"]["pictures"] = 1
         self.secs["c"] = 300                                                # the file's lines end at a minute: 20%
