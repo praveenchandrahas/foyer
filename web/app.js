@@ -1789,7 +1789,7 @@ async function settings() {
 
 // one listener for every click
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-evening],[data-programme],[data-faces-build],#np-faces,#np-mark,#reel-play,#reel-clear,[data-rig],[data-reel-move],[data-reel],[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a],.bt-ctl button[data-a]");
+  const t = e.target.closest("[data-evening],[data-programme],[data-faces-build],#np-faces,#np-mark,#reel-play,#reel-clear,#tour-play,[data-rig],[data-reel-move],[data-reel],[data-find],[data-scene-add],[data-scene-auto],[data-scene],[data-chapters],[data-chap-save],[data-play],[data-wl],[data-watched],[data-pin],[data-fix],[data-q],[data-size],[data-hero],[data-hero-step],[data-intro],[data-toggle],[data-ins],.card[data-id],.rail-btn,.np button[data-a],.bt-ctl button[data-a]");
   if (!t) return;
   if (t.matches(".np button[data-a], .bt-ctl button[data-a]")) { e.preventDefault(); await control(t.dataset.a, t.dataset.v); return; }
   if (t.dataset.rig) { rigAct(JSON.parse(t.dataset.rig)); return; }
