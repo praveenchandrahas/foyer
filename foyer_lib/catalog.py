@@ -652,7 +652,8 @@ class Catalog:
         return ask.credits_at(rows, float(pic.get("interval") or 20))
 
     def lookup_path(self, path):
-        return self.by_path.get(path) or self.online.by_path(path)
+        online = getattr(self, "online", None)          # the player may ask before it is set, when a film is already on at start
+        return self.by_path.get(path) or (online.by_path(path) if online else None)
 
     # ------------------------------------------------------------ what the browser gets
     def quality(self, t):
