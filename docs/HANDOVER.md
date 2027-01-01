@@ -34,11 +34,11 @@ From the plan ("Scene search by description: plan", in the author's claude.ai do
 Each has a line in the README's Status section saying what was and wasn't checked. Try each with the author present
 (they play sound and put things on the projector), and update its Status line with what happened.
 
-- **Guest tour** (Ask › Guest tour): do the cards and captions show on the projector? (1 Jan: Start did nothing; fixed in #90, not yet played.) They are mpv OSD messages
+- **Guest tour** (Ask › Guest tour): do the cards and captions show on the projector? (1 Jan: Start did nothing; fixed in #90. Reported again that evening; the fixed page's click works in headless Chrome against the running Foyer, so most likely the author's tab predated the fix. Ask them to reload the tab and try once more.) They are mpv OSD messages
   (`--osd-playing-msg` and `show-text` over the IPC socket). If they don't show, check the author's mpv.conf, uosc and
   any script that hides the OSD. Captions on the laptop screen are useless: films play on the projector.
-- **Booth mode** against real CamillaDSP levels. 1 Jan: it follows a film (after the watcher fix, #89); levels reach theater-ctld since the afternoon's fixes (below), but the meters haven't been looked at.
-- **The shape on the picture** (`k`): 1 Jan, nothing happened. The key was in `~/.config/mpv/input.conf`, but mpv-object-audio's player reads `~/.config/mpv-object-audio/input.conf` (`--config-dir`). The author adds the line there (don't edit it for them), then tries it during a film.
+- **Booth mode** against real CamillaDSP levels. 1 Jan: it follows a film (after the watcher fix, #89); levels reach theater-ctld since the afternoon's fixes (below), and the author looked at the meters during a film on the evening of 1 Jan (what they showed wasn't written down). **Next sound** (the heads-up) works during a film (the author, 1 Jan evening). Still open: do the meters follow mpv's volume?
+- **The shape on the picture** (`k`): 1 Jan, nothing happened. The key was in `~/.config/mpv/input.conf`, but mpv-object-audio's player reads `~/.config/mpv-object-audio/input.conf` (`--config-dir`). The author added the line there on 1 Jan and has looked at the story shapes that evening; they'll report back later. Don't ask again until they do.
 - **Where was that?** with Spatial-Lab and real sound (start Spatial-Lab from the room page first).
 - **Follow this actor** with the real face models on seekthumbs thumbnails: how often a face is found.
 - ~~**The ticket wall** on the real play log.~~ Works (the author, 1 Jan).
@@ -340,7 +340,7 @@ Then, one PR each (merged when CI is green):
    (`[helicopter approaching]` in 8 s). Cues only, never dialogue, so it doesn't give lines away.
    **Built 31 Dec** (`booth.heads_up`, "Next sound" on the Booth page): sounds and music only, not people's noises
    (grunts, sighs, "Cooper sighs", "speaking Russian"); a median of 114 cues a film. Drawn with a stand-in player on
-   the demo library; not yet watched on the rig during a film.
+   the demo library. **Works on the rig** during a film (the author, 1 Jan evening).
 
 Not wanted: using cues to find intros or the start of the end credits.
 
