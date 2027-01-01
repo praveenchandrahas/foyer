@@ -8,6 +8,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
 
@@ -427,6 +428,10 @@ class Player:
                     self._follow(s)
             except OSError:
                 pass
+            except Exception as e:          # anything else must not end the watch: Booth and the bar go blind until a restart
+                print(f"Foyer: following mpv: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+                time.sleep(3)
+                continue                    # the film is still on: follow it again rather than end it
             if self.cur:
                 c, aid = self.cur, (self.now.get("audio") or {}).get("id")
                 self._finish()
