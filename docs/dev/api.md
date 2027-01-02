@@ -49,6 +49,7 @@ curl -s -X POST -H 'X-Foyer: 1' -H 'Content-Type: application/json' \
 | `/api/blind`, `/api/lab`, `/api/where` | **Local only.** Blind tests, Spatial-Lab, the listening game. |
 | `/img/<size>/<name>`, `/thumb/<id>[-<n>].jpg` | Images from Foyer's cache only, under fixed names. |
 | `/dav/<id>/<name>`, `/stream/<id>/<name>` | **Local only.** A film relayed for the player from WebDAV or an addon's link. |
+| `/rd/<id>/<name>` | **Local only.** A film relayed for the renderer's ffmpeg from Real-Debrid's direct link. |
 
 ## Changing things (POST, with `X-Foyer: 1`)
 

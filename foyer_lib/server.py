@@ -342,6 +342,10 @@ def make_handler(cat):
                 if m:
                     path = cat.release_path(m.group(1))
                     return self.relay(cat.dav, path, os.path.basename(path or ""))
+                m = re.fullmatch(r"/rd/([0-9a-f]{12})/[^/]+", p)
+                if m:                                          # Real-Debrid's own link, for the renderer's ffmpeg
+                    path = cat.release_path(m.group(1))
+                    return self.relay(cat.rd, path, os.path.basename(path or ""))
                 m = re.fullmatch(r"/stream/([0-9a-f]{12})/[^/]+", p)
                 if m:
                     c = cat.online.get(m.group(1))

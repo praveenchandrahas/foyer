@@ -66,10 +66,12 @@ not `~/.config/mpv/`. See [keys](keys.md).
 
 ## Sound lanes and renders
 
-??? question "A render failed with a WebDAV error (503)"
-    Some debrid services refuse a file over WebDAV while their mount still reads it. Foyer then reads through the
-    mount (much slower: about an hour and a half a film). When neither works it tries the next copy. The film's
-    page names the first error.
+??? question "A render failed with a WebDAV error (503), or the mount failed halfway"
+    Real-Debrid's WebDAV can refuse a file, and the mount can fail partway through one, while Real-Debrid's own
+    direct link still reads it. Set `rd_token_from` (decypharr's `config.json` holds the token) and `foyer restart`:
+    renders then ask Real-Debrid's API for each file's link first, and fall back to WebDAV and the mount (much slower:
+    about an hour and a half a film). When nothing works it tries the next copy. The film's page names the first
+    error; "inside an archive" or "HTTP 451: infringing_file" means Real-Debrid itself can't give that file.
 
 ??? question "The sound lanes look louder than a showing"
     Rendered lanes are before the room EQ, bass management and volume. See

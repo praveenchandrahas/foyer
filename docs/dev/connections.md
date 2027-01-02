@@ -8,7 +8,8 @@ change, and how. Anything not listed here, Foyer doesn't touch.
 | Source | What Foyer reads | Used for |
 | --- | --- | --- |
 | The library mount (`library` in `foyer.ini`) | File names and sizes; each file's tracks once (`ffprobe`, a few MB); sampled stretches of audio for rendered lanes (Matroska Cues ranged reads) | Versions, best-copy choice, rendered sound lanes |
-| WebDAV (optional) | The same files, when the mount fails mid-film | Carrying on from another copy |
+| WebDAV (optional) | The same files, when the mount fails mid-film | Carrying on from another copy; rendered lanes |
+| Real-Debrid's API (internet, optional, your token) | The account's torrents and their files; a direct link for a file (`/unrestrict/link`), read with ranges | Rendered sound lanes only |
 | seekthumbs (`~/.cache/seekthumbs`) | `index.json` and `thumbs.pack` per film | Picture lanes, scene placement, Find a scene, Follow this actor |
 | mpv's IPC socket | Position, pause, volume, mute, tracks, the playing file | Now-playing bar, scores, receipts, Booth mode |
 | theater-ctld (`rig_url`, 127.0.0.1 only) | Status and the per-speaker level stream (20 a second) | Sound page, scores, receipts, Booth mode, blind tests |

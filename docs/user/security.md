@@ -13,8 +13,9 @@ Foyer is made for one person on one computer. Out of the box nothing on the netw
   another site can't overlay a hidden Play button and the page runs only its own script.
 - **Images** are served only from Foyer's own cache, under fixed names.
 - **Keys stay on the server**: the Gemini key goes only to Google's API, in a header, and is blanked out of errors;
-  theater-ctld's write token is read per action and never sent to the page; addon links and WebDAV logins never
-  reach the page or the player.
+  theater-ctld's write token is read per action and never sent to the page; the Real-Debrid token is read from its
+  file and sent only to Real-Debrid's API; addon links, WebDAV logins and Real-Debrid's signed links never reach the
+  page, the player or a command line.
 
 ## If you open it to your network
 
@@ -23,7 +24,7 @@ no password. Foyer then listens there and on 127.0.0.1, and its own commands and
 
 Some things stay with this computer even then, and answer a request from anywhere else with a refusal:
 
-- the bytes of a film relayed for the player (over WebDAV, or an addon's link);
+- the bytes of a film relayed for the player (over WebDAV, or an addon's link) or for the renderer (Real-Debrid's link);
 - the theatre's sound: the Sound page's status, levels and switches;
 - blind tests, which switch the rig and keep a test's order hidden;
 - Spatial-Lab's status, start and stop, and the listening game;

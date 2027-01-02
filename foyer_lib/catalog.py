@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import ask, autoscene, blind, booth, browse, cachelimit, faces, follow, gemreader, lab, lanes, names, offsite, picture, playlog, plots, probe, rank, render, rig, scan, scenesearch, score, scripts, seekpack, shapes, sources, story, subs, store, tickets, tmdb, webdav, where
+from . import ask, autoscene, blind, booth, browse, cachelimit, faces, follow, gemreader, lab, lanes, names, offsite, picture, playlog, plots, probe, rank, realdebrid, render, rig, scan, scenesearch, score, scripts, seekpack, shapes, sources, story, subs, store, tickets, tmdb, webdav, where
 from .playback import Playback
 from .store import is_moment
 from .player import Player, clock
@@ -106,6 +106,7 @@ class Catalog:
         self.player.on_shape = self.shape_in_player
         self.player.relayed = self.playback.relayed_path
         self.dav = webdav.from_config(cfg)
+        self.rd = realdebrid.from_config(cfg)            # Real-Debrid's own links, for the renderer (see realdebrid.py)
         if self.dav:
             self.prober.other_way = self.dav.available
         self.online = sources.Online(self)

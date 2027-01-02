@@ -344,7 +344,7 @@ class Pipe(unittest.TestCase):
         self.assertIn("-reconnect", ex)
 
     def test_a_copy_the_webdav_side_refuses_is_read_through_the_mount(self):
-        """2 Jan 2027: decypharr's WebDAV answered 503 for 16 films its own mount still read, so they never rendered."""
+        """2 Jan 2027: Real-Debrid's WebDAV answered 503 for 16 films the mount still read, so they never rendered."""
         from foyer_lib import webdav
 
         class Dav:
@@ -365,6 +365,44 @@ class Pipe(unittest.TestCase):
         self.assertTrue(self.ren.source(gone).startswith("http://127.0.0.1:8686/dav/"))
         with self.assertRaises(OSError):
             self.ren.reader(gone)
+
+    def test_real_debrids_own_link_comes_first_then_webdav_then_the_mount(self):
+        """2 Jan 2027: Real-Debrid's WebDAV refused most copies of nine films and the mount failed halfway through them;
+        the API's direct links read most of them whole."""
+        from foyer_lib import webdav
+        asked = []
+
+        class Way:
+            def __init__(self, name, gives):
+                self.name, self.gives = name, gives
+
+            def covers(self, path):
+                return True
+
+            def link(self, path, fresh=False):
+                asked.append(self.name)
+                if not self.gives:
+                    raise webdav.Unavailable("HTTP 451: infringing_file", final=True)
+                return "https://host.example/d/SIGNED/x.mkv", 10
+
+            def read(self, path, a, b):
+                yield b"0123456789"[a:b + 1]
+        base = "http://127.0.0.1:8686/"
+        self.cat.rd, self.cat.dav = Way("rd", True), Way("dav", True)
+        self.assertTrue(self.ren.source(self.rel).startswith(base + "rd/" + self.rel["id"] + "/"))
+        read, size = self.ren.reader(self.rel)
+        self.assertEqual((size, read(2, 5), self.ren.via), (10, b"234", "rd"))
+        self.assertNotIn("SIGNED", " ".join(self.ren.commands(self.ren.source(self.rel), 0, ("truehd", "dolby"), "/tmp/c.yaml")[0][1]))
+        self.cat.rd = Way("rd", False)
+        asked.clear()
+        self.assertTrue(self.ren.source(self.rel).startswith(base + "dav/"))
+        self.assertEqual((asked, self.ren.via), (["rd", "dav"], "dav"))
+        self.cat.dav = Way("dav", False)
+        with tempfile.NamedTemporaryFile(suffix=".mkv") as f:
+            self.assertEqual(self.ren.source(dict(self.rel, path=f.name)), f.name)
+            self.assertEqual(self.ren.via, "mount")
+        self.cat.dav = None
+        self.assertTrue(self.ren.source(dict(self.rel, path="/nowhere/gone.mkv")).startswith(base + "rd/"))  # says why, later
 
     def test_a_film_starting_stops_the_render_and_an_asked_one_stays_first(self):
         cat = self.cat

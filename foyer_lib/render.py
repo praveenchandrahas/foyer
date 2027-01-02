@@ -413,20 +413,33 @@ class Renderer:
 
     # -------------------------------------------------------- one film
     def source(self, r):
-        """Foyer's relay of the copy when there is a WebDAV side (the link with its login never reaches a command line),
-        else the file in the library; the file too when the WebDAV side refuses the copy and the mount can read it."""
-        if self.cat.dav and not self._mount_instead(r):
-            return f"http://127.0.0.1:{self.cfg['port']}/dav/{r['id']}/{urllib.parse.quote(os.path.basename(r['path']))}"
+        """Foyer's relay of the copy when Real-Debrid's API or the WebDAV side gives it (a signed link or a login never
+        reaches a command line), else the file in the library."""
+        way = self.way(r)
+        if way:
+            return f"http://127.0.0.1:{self.cfg['port']}/{way}/{r['id']}/{urllib.parse.quote(os.path.basename(r['path']))}"
         return r["path"]
 
-    def _mount_instead(self, r):
-        """Whether to read this copy through the library's mount rather than the WebDAV side: the WebDAV side refuses it
-        (on 2 Jan 2027 decypharr's WebDAV answered 503 for 16 films its own mount still read) and the file is there."""
-        try:
-            self.cat.dav.link(r["path"])
-            return False
-        except OSError:                                  # webdav.Unavailable is one
-            return os.path.exists(r["path"])
+    def way(self, r):
+        """How to read this copy: "rd" (Real-Debrid's own link, asked of its API), "dav" (the WebDAV side), or "" (the mount),
+        the first that gives it. On 2 Jan 2027 Real-Debrid's WebDAV answered 503 for most copies of nine films and the
+        mount failed halfway through them; the API's links read most of them. When nothing gives it, the last way
+        configured, unless the file is on the mount."""
+        last = ""
+        for name in ("rd", "dav"):
+            src = getattr(self.cat, name, None)
+            if not src or (name == "rd" and not src.covers(r["path"])):
+                continue
+            try:
+                src.link(r["path"])
+                self.via = name
+                return name
+            except OSError as e:                         # webdav.Unavailable is one
+                print(f"foyer: render: {name} doesn't give {os.path.basename(r['path'])}: {e}", flush=True)
+                last = name
+        way = "" if os.path.exists(r["path"]) else last
+        self.via = way or "mount"                        # kept in the record: which way this render read the film
+        return way
 
     def commands(self, src, index, k, cfg_path, start=0, fold=None):
         """The programs of one piece, as [(name, command, env)]: the reader, orender (an object mix only) and the measurer.
@@ -522,12 +535,13 @@ class Renderer:
                     raise ValueError(errors[0] + (f" (and none of its other {more} cop{'y' if more == 1 else 'ies'} could be read either)" if more else "")) from None
 
     def reader(self, r):
-        """(read(start, end) -> bytes, size) for a copy: from the WebDAV side in Foyer itself when there is one (no link on
-        any command line), else from the file (also when the WebDAV side refuses it and the mount can read it)."""
-        dav = self.cat.dav
-        if dav and dav.covers(r["path"]) and not self._mount_instead(r):
-            size = dav.link(r["path"])[1]
-            return (lambda a, b: b"".join(dav.read(r["path"], a, b - 1))), size
+        """(read(start, end) -> bytes, size) for a copy, the way way() picks: Real-Debrid's link or the WebDAV side, read in
+        Foyer itself (no link on any command line), else the file."""
+        way = self.way(r)
+        src = getattr(self.cat, way, None) if way else None
+        if src and src.covers(r["path"]):
+            size = src.link(r["path"])[1]
+            return (lambda a, b: b"".join(src.read(r["path"], a, b - 1))), size
 
         def read(a, b):
             with open(r["path"], "rb") as f:
@@ -604,7 +618,7 @@ class Renderer:
                "channels": names, "plan": plan, "rows": {str(s): row for s, row in sorted(rows.items())}, "release": r["id"],
                "name": r.get("name") or os.path.basename(r["path"]), "aid": tr.get("aid"), "track": tr.get("desc"),
                "engine": "ffmpeg" if k is CHANNELS else self.version(), "layout": self.layout_path(), "made": int(time.time()),
-               "took": round(time.time() - began, 1), "relayed": bool(self.cat.dav), **extra}
+               "took": round(time.time() - began, 1), "relayed": bool(self.cat.dav) or bool(getattr(self.cat, "rd", None)), "via": getattr(self, "via", "mount"), **extra}
         if k is CHANNELS:
             rec["decoded"] = {"fold": self.fold_text(where, names)}
         save(self.data_dir, rec["key"], rec)

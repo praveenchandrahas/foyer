@@ -33,6 +33,7 @@ counts are rough, as of 0.1.0.
 | `playback.py` | Pressing Play: `plan()` decides what plays and how; `options()` turns the plan into player options. |
 | `player.py` | Starts the player and follows it over IPC. See [Talking to mpv](mpv.md). |
 | `webdav.py` | A second way to read a file, relayed through Foyer so the player never sees a login. |
+| `realdebrid.py` | A third, for renders: Real-Debrid's own direct link for a library file, asked of its API (a `WebDav` with another way to find the address). |
 | `mkv.py` | Just enough Matroska to fetch a stretch of a film without reading the rest. |
 | `programme.py`, `tour.py` | An evening's programme with its interval; the guest tour. |
 | `scenefind.py`, `autoscene.py`, `fingerprint.py`, `seekpack.py` | Scenes: contact sheets, the scene book and Gemini, picture fingerprints, frames from seekthumbs. |

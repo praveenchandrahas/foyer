@@ -28,6 +28,8 @@ DEFAULTS = {
     # Optional backup for files the mount can't read: the WebDAV address of the library folder (https://user:password@host/folder/).
     "webdav_url": "",
     "webdav_from": "",                   # or a seekthumbs config holding it as [seekthumbs] read_url_base
+    # Optional, for rendered sound lanes: read the library's files with Real-Debrid's own links, asked of its API (see realdebrid.py)
+    "rd_token_from": "",                 # a file holding the API token: decypharr's config.json, or the token alone
     # Optional: play what you don't have from Stremio addons (see sources.py)
     "sources": "",                       # their addresses, separated by ;
     "sources_from": "",                  # or the Chrome profile Stremio's web app runs in: its installed addons are used
@@ -135,7 +137,7 @@ def load():
     s = dict(DEFAULTS)
     if cp.has_section("foyer"):
         s.update({k: v.strip() for k, v in cp.items("foyer")})
-    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library", "gemini_key_from", "scenebook", "webdav_from", "faces_python", "orender_dir", "render_bridges", "scenesearch_python", "opensubtitles_from"):
+    for k in ("library", "data_dir", "cache_dir", "shelf_history", "rules", "tmdb_key_from", "ffprobe", "seekthumbs_store", "seekthumbs_library", "gemini_key_from", "scenebook", "webdav_from", "rd_token_from", "faces_python", "orender_dir", "render_bridges", "scenesearch_python", "opensubtitles_from"):
         s[k] = os.path.expanduser(s[k])
     if s["ffprobe"]:
         from . import probe
