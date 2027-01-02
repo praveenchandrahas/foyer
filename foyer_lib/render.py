@@ -414,10 +414,19 @@ class Renderer:
     # -------------------------------------------------------- one film
     def source(self, r):
         """Foyer's relay of the copy when there is a WebDAV side (the link with its login never reaches a command line),
-        else the file in the library."""
-        if self.cat.dav:
+        else the file in the library; the file too when the WebDAV side refuses the copy and the mount can read it."""
+        if self.cat.dav and not self._mount_instead(r):
             return f"http://127.0.0.1:{self.cfg['port']}/dav/{r['id']}/{urllib.parse.quote(os.path.basename(r['path']))}"
         return r["path"]
+
+    def _mount_instead(self, r):
+        """Whether to read this copy through the library's mount rather than the WebDAV side: the WebDAV side refuses it
+        (on 2 Jan 2027 decypharr's WebDAV answered 503 for 16 films its own mount still read) and the file is there."""
+        try:
+            self.cat.dav.link(r["path"])
+            return False
+        except OSError:                                  # webdav.Unavailable is one
+            return os.path.exists(r["path"])
 
     def commands(self, src, index, k, cfg_path, start=0, fold=None):
         """The programs of one piece, as [(name, command, env)]: the reader, orender (an object mix only) and the measurer.
@@ -514,9 +523,9 @@ class Renderer:
 
     def reader(self, r):
         """(read(start, end) -> bytes, size) for a copy: from the WebDAV side in Foyer itself when there is one (no link on
-        any command line), else from the file."""
+        any command line), else from the file (also when the WebDAV side refuses it and the mount can read it)."""
         dav = self.cat.dav
-        if dav and dav.covers(r["path"]):
+        if dav and dav.covers(r["path"]) and not self._mount_instead(r):
             size = dav.link(r["path"])[1]
             return (lambda a, b: b"".join(dav.read(r["path"], a, b - 1))), size
 
