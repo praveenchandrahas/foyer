@@ -343,6 +343,29 @@ class Pipe(unittest.TestCase):
         self.assertNotIn("secret", " ".join(ex))
         self.assertIn("-reconnect", ex)
 
+    def test_a_copy_the_webdav_side_refuses_is_read_through_the_mount(self):
+        """2 Jan 2027: decypharr's WebDAV answered 503 for 16 films its own mount still read, so they never rendered."""
+        from foyer_lib import webdav
+
+        class Dav:
+            def covers(self, path):
+                return True
+
+            def link(self, path, fresh=False):
+                raise webdav.Unavailable("HTTP 503")
+        self.cat.dav = Dav()
+        with tempfile.NamedTemporaryFile(suffix=".mkv") as f:
+            f.write(b"0123456789")
+            f.flush()
+            rel = dict(self.rel, path=f.name)
+            self.assertEqual(self.ren.source(rel), f.name)                  # the whole-file render: the file, not the relay
+            read, size = self.ren.reader(rel)                               # the sampled one: the file's bytes
+            self.assertEqual((size, read(2, 5)), (10, b"234"))
+        gone = dict(self.rel, path="/nowhere/gone.mkv")                     # refused and not on the mount: refused as before
+        self.assertTrue(self.ren.source(gone).startswith("http://127.0.0.1:8686/dav/"))
+        with self.assertRaises(OSError):
+            self.ren.reader(gone)
+
     def test_a_film_starting_stops_the_render_and_an_asked_one_stays_first(self):
         cat = self.cat
 
