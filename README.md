@@ -3,6 +3,12 @@
 [![ci](https://github.com/praveenchandrahas/foyer/actions/workflows/ci.yml/badge.svg)](https://github.com/praveenchandrahas/foyer/actions/workflows/ci.yml)
 *The badge means: the unit tests pass on Python 3.10 and 3.12, and the catalogue scans, serves and saves on a made-up demo library on a clean Ubuntu. It does not cover a real library, TMDB or playback.*
 
+**Documentation: [praveenchandrahas.github.io/foyer](https://praveenchandrahas.github.io/foyer/)**: a guide for using it
+([install](https://praveenchandrahas.github.io/foyer/user/install/), [your first evening](https://praveenchandrahas.github.io/foyer/user/first-evening/),
+[every setting](https://praveenchandrahas.github.io/foyer/user/configuration/)) and one for working on it
+([how it is built](https://praveenchandrahas.github.io/foyer/dev/architecture/), [the API](https://praveenchandrahas.github.io/foyer/dev/api/)).
+This README stays the full manual, with the [Status](#status) of every feature.
+
 **The front of house for a software-defined home theatre.** Foyer runs the film library, puts on the show, and knows
 the room it plays in. It started as a catalogue and grew into the theatre's control centre, and into a library that
 understands its own films: what is in each scene, who is on screen, where the sound goes, and how each showing
@@ -36,7 +42,7 @@ the [software-defined home theatre](https://github.com/praveenchandrahas/Softwar
 [Roomtone](https://github.com/praveenchandrahas/Roomtone), [mpv-object-audio](https://github.com/praveenchandrahas/mpv-object-audio),
 [Spatial-Lab](https://github.com/praveenchandrahas/Spatial-Lab) and [seekthumbs](https://github.com/praveenchandrahas/seekthumbs).
 
-[How Foyer connects to the theatre](docs/architecture.md) lists everything it reads and everything it can
+[How Foyer connects to the theatre](https://praveenchandrahas.github.io/foyer/dev/connections/) lists everything it reads and everything it can
 change.
 
 Much of this is new, and much of it has so far been tested only with stand-ins for the rig and the models: the

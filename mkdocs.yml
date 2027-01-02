@@ -1,0 +1,70 @@
+site_name: Foyer
+site_description: The front of house for a software-defined home theatre. A local film library in the browser that picks the right copy, plays it in mpv, and knows the room it plays in.
+site_url: https://praveenchandrahas.github.io/foyer/
+repo_url: https://github.com/praveenchandrahas/foyer
+repo_name: praveenchandrahas/foyer
+edit_uri: edit/main/docs/
+docs_dir: docs
+validation:
+  links:
+    absolute_links: warn
+    unrecognized_links: warn
+    anchors: warn
+exclude_docs: |
+  HANDOVER.md
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: black
+      accent: amber
+      toggle: {icon: material/brightness-7, name: Switch to dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      accent: amber
+      toggle: {icon: material/brightness-4, name: Switch to light mode}
+  features: [navigation.instant, navigation.tabs, navigation.sections, navigation.top, navigation.footer, navigation.indexes, search.suggest, search.highlight, toc.follow, content.code.copy, content.action.edit]
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.tabbed: {alternate_style: true}
+  - pymdownx.keys
+  - tables
+  - toc:
+      permalink: true
+nav:
+  - Home: index.md
+  - Using Foyer:
+      - user/index.md
+      - Install: user/install.md
+      - Your first evening: user/first-evening.md
+      - Finding and playing films: user/playing.md
+      - Scenes, reels and shows: user/shows.md
+      - The room and its sound: user/sound.md
+      - Asking the library: user/ask.md
+      - Shapes, stories and insights: user/stories.md
+      - Keys in the player: user/keys.md
+      - Troubleshooting: user/troubleshooting.md
+      - Reference:
+          - Settings (foyer.ini): user/configuration.md
+          - Commands: user/commands.md
+          - Your data and what leaves the computer: user/data.md
+          - Security: user/security.md
+  - Developing Foyer:
+      - dev/index.md
+      - How it is built: dev/architecture.md
+      - What it reads and changes: dev/connections.md
+      - Code map: dev/code-map.md
+      - HTTP API: dev/api.md
+      - Talking to mpv: dev/mpv.md
+      - Background jobs and helpers: dev/jobs.md
+      - Testing: dev/testing.md
+      - Conventions: dev/conventions.md
+      - Packaging and releases: dev/releasing.md
+  - Status: https://github.com/praveenchandrahas/foyer#status
+  - Changelog: https://github.com/praveenchandrahas/foyer/blob/main/CHANGELOG.md
