@@ -24,6 +24,9 @@
 - Tests: `python3 -W error::ResourceWarning -m unittest discover -s tests -p 'test_*.py'` (or `bash tests/run.sh`).
   External programs (theater-ctld, mpv, the helpers, rclone) are stood in for; see `tests/fake_*`. `tests/smoke.sh`
   runs the catalogue on a made-up library. CI (GitHub Actions) runs both on Python 3.10 and 3.12, without numpy.
+- The documentation site (`docs/`, MkDocs, published from `main` by `.github/workflows/docs.yml`) has a user part and a
+  developer part, written from the code. Update the pages a change touches in the same PR; `mkdocs build --strict` must
+  pass. `docs/HANDOVER.md` is not published.
 - The README is the manual. Its **Status** section says plainly what was tested, with what stand-ins, and what has run
   on the rig; keep it honest and update it with each change.
 - Commits: a sentence as the title, a body saying why, and a `Co-Authored-By:` trailer naming the model.

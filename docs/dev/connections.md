@@ -42,4 +42,4 @@ None of them sends anything off the computer.
 
 Foyer listens on 127.0.0.1 by default. Anything that acts on this computer (the Sound page's switches, blind tests,
 the Spatial-Lab controls, Where was that?) answers this computer only, whatever `bind` is. Every request that
-changes something needs the `X-Foyer` header. Details are in the README's [Security](../README.md#security) section.
+changes something needs the `X-Foyer` header. Details are on the [Security](../user/security.md) page; everything sent off the computer is listed in [Your data](../user/data.md#what-leaves-this-computer).

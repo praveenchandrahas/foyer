@@ -21,10 +21,10 @@ DEFAULTS = {
     "skip": "__bad__, lost+found, .Trash-1000",
     # Optional: a sync-library.py whose MOVIE_RULES / TV_RULES give canonical titles, genre groups and franchises.
     "rules": "",
-    "data_dir": "~/.local/share/foyer",
-    "cache_dir": "~/.cache/foyer",
+    "data_dir": "~/.local/share/foyer",  # what Foyer keeps: state, play log, scores, lanes, the helpers (see README: Your data)
+    "cache_dir": "~/.cache/foyer",       # posters, frame grabs, the last scan, the player's log: all can be made again
     "cache_mb": "2000",                  # the posters, backdrops and frame grabs kept there; the least recently shown go first. 0 = no limit
-    "shelf_history": "~/.local/share/mpv-shelf/history.json",
+    "shelf_history": "~/.local/share/mpv-shelf/history.json",   # mpv-shelf's watch history, shared: the newest position wins
     # Optional backup for files the mount can't read: the WebDAV address of the library folder (https://user:password@host/folder/).
     "webdav_url": "",
     "webdav_from": "",                   # or a seekthumbs config holding it as [seekthumbs] read_url_base
@@ -32,18 +32,18 @@ DEFAULTS = {
     "sources": "",                       # their addresses, separated by ;
     "sources_from": "",                  # or the Chrome profile Stremio's web app runs in: its installed addons are used
     "sources_only": "",                  # of those, only the ones whose names start with these (separated by ;)
-    "tmdb_key": "",
+    "tmdb_key": "",                      # a TMDB API key, for posters, details and cast (or set TMDB_KEY)
     "tmdb_key_from": "",                 # or an ini file holding it as [shelf] tmdb_key (mpv-shelf / seekthumbs)
     "region": "US",                      # for age certificates; falls back to US
-    "bind": "127.0.0.1",
-    "port": "8686",
-    "player": "mpv-object-audio",
+    "bind": "127.0.0.1",                 # where the server listens; another address opens it to that network, with no password
+    "port": "8686",                      # the server's port (the page is http://127.0.0.1:<port>/)
+    "player": "mpv-object-audio",        # the player Foyer starts: any command that takes mpv's options and serves its IPC socket
     "buffer": "5",                       # seconds of film to have in hand before the picture moves (also after a stall); 0 = start at once
-    "reel_scene": "180",
-    "tour_s": "300",                     # the guest tour: about this many seconds in all                 # seconds a scene without an end of its own plays in a reel
+    "reel_scene": "180",                 # seconds a scene without an end of its own plays in a reel
+    "tour_s": "300",                     # the guest tour: about this many seconds in all
     # The theatre's sound: Roomtone's theater-ctld, which Foyer's Sound page shows and drives. Empty turns the page off.
     "rig_url": "http://127.0.0.1:8765",
-    "scores": "yes",
+    "scores": "yes",                     # write down what each speaker was sent while a film plays (needs rig_url)
     "faces": "yes",                      # who's on screen when a film is paused (research only; needs tools/faces/install.sh)
     "scenesearch": "yes",                # find a scene by description (needs tools/scenesearch/install.sh)
     "subs": "yes",                       # collect the films' subtitles for story shapes (files beside, text tracks, OpenSubtitles)
@@ -69,7 +69,7 @@ DEFAULTS = {
     "render_fetches": "8",               # stretches read at once while sampling, to keep the line full
     "orender_dir": "",                   # where install.sh put orender; empty = ~/.local/share/foyer/orender
     "render_bridges": "",                # the player's format bridges; empty = ~/.local/opt/mpv-object-audio/lib
-    "rig_token_from": "~/.local/state/theater/ctl-token",
+    "rig_token_from": "~/.local/state/theater/ctl-token",   # theater-ctld's write token, read for each switch; never sent to the page
     "ffprobe": "",                       # default: ffprobe on PATH; an MVC-capable build reads 3D discs better
     "backup_to": "",                     # an rclone remote folder ("gdrive:Foyer backup") that also gets the state and its daily copies
     "ipc_socket": "",                    # default: $XDG_RUNTIME_DIR/theater-mpv.sock, as the players use
@@ -91,7 +91,7 @@ DEFAULTS = {
     "auto_scenes": "no",
     "gemini_key": "",                    # or set GEMINI_API_KEY / GOOGLE_API_KEY
     "gemini_key_from": "",               # optional path to an ini ([gemini] api_key) or plain key file
-    "gemini_model": "gemini-flash-lite-latest",
+    "gemini_model": "gemini-flash-lite-latest",   # the model that places scenes (auto_scenes with a key)
     "shapes_gemini_tier": "off",         # the story reader by Gemini: off | free | paid (the key's project's tier, said, not guessed)
     "shapes_gemini_model": "",           # the model it reads with (empty: gemreader.DEFAULT_MODEL)
     "scenebook": "",                     # your scene-book JSON (the format: scenebook.example.json); none ships
