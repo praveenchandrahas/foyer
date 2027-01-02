@@ -290,7 +290,7 @@ def main(argv):
                                              headers={"Content-Type": "application/json", "X-Foyer": "1"}, method="POST")
                 with urllib.request.urlopen(req, timeout=15) as r:
                     b = json.load(r)
-                print("not installed (tools/scenesearch/install.sh)" if not b["installed"] else
+                print(f"not installed (bash {config.tool('scenesearch/install.sh')})" if not b["installed"] else
                       "A film is playing: the round starts when it stops." if b["playing"] else
                       "Started. Follow it with: foyer scenesearch")
             elif sub == "bench":
@@ -304,7 +304,7 @@ def main(argv):
             else:
                 with urllib.request.urlopen(url(cfg) + "api/scenesearch", timeout=15) as r:
                     s = json.load(r)
-                print(f"{'installed' if s['installed'] else 'not installed (tools/scenesearch/install.sh)'}, model {s['model']}: "
+                print(f"{'installed' if s['installed'] else 'not installed (bash ' + config.tool('scenesearch/install.sh') + ')'}, model {s['model']}: "
                       f"{s['films']} of {s['thumbs']} films with thumbnails searchable" + (f"; working on {s['busy']}" if s.get("busy") else "")
                       + (f"; last error: {s['error']}" if s.get("error") else ""))
                 c = s.get("copy")
