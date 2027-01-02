@@ -221,7 +221,8 @@ class GeminiAutoSceneTests(unittest.TestCase):
 
             def fake_urlopen(req, timeout=60):
                 seen_headers.append(req.get_header("X-goog-api-key"))
-                return _FakeResp(responses.pop(0))
+                return _FakeResp(dict(responses.pop(0), usageMetadata={"promptTokenCount": 100, "candidatesTokenCount": 10},
+                                      modelVersion="gemini-test-001"))
 
             with mock.patch("foyer_lib.autoscene.urllib.request.urlopen", side_effect=fake_urlopen):
                 res = autoscene.discover_for_title(cat, "film1", force=True)
@@ -237,6 +238,11 @@ class GeminiAutoSceneTests(unittest.TestCase):
             self.assertEqual(len(saved), 2)
             self.assertTrue(any(x["source"] == "Gemini Vision" and x["name"] == "Storm Breach" for x in saved))
             self.assertEqual(cat.store.s["scene_attempts"]["film1"]["status"], "ok")
+            self.assertEqual({k: res["usage"][k] for k in ("calls", "in", "out")}, {"calls": 6, "in": 600, "out": 60})
+            with open(os.path.join(cat.cfg["data_dir"], "gemini-scenes.jsonl")) as f:
+                line = json.loads(f.read().splitlines()[-1])
+            self.assertEqual((line["id"], line["title"], line["calls"], line["in"], line["model"]), ("film1", "Unlisted Film", 6, 600, "gemini-test-001"))
+            self.assertNotIn("secret-test-key", json.dumps(line))
 
     def test_auth_and_rate_limit_errors_redact_key(self):
         client = autoscene.GeminiClient("super-secret-xyz", "gemini-flash-lite-latest")

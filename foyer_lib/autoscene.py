@@ -304,6 +304,7 @@ class GeminiClient:
         self.api_key = (api_key or "").strip()
         self.model = (model or "gemini-flash-lite-latest").strip()
         self.timeout = timeout
+        self.usage = {"calls": 0, "in": 0, "out": 0, "thinking": 0, "model": None}    # what this client has asked, for the cost
 
     def _call(self, parts, temperature=0.2):
         if not self.api_key:
@@ -363,6 +364,12 @@ class GeminiClient:
                     continue
                 raise ApiError(f"Gemini request failed: {msg}")
 
+        u = body.get("usageMetadata") or {}
+        self.usage["calls"] += 1
+        self.usage["in"] += u.get("promptTokenCount") or 0
+        self.usage["out"] += u.get("candidatesTokenCount") or 0
+        self.usage["thinking"] += u.get("thoughtsTokenCount") or 0
+        self.usage["model"] = body.get("modelVersion") or self.usage["model"]
         candidates = body.get("candidates") or []
         if not candidates:
             raise ApiError("Gemini returned no candidates")
@@ -556,8 +563,32 @@ def locate_in_window(client, t_name, year, prop, dur, frames_for, n_pass_a=12, n
 def discover_for_title(cat, tid, force=False, client=None, allow_ffmpeg=True):
     """Discover and save reference scenes for one title.
 
-    Returns dict: `{"ok": bool, "added": [...], "method": "scenebook"|"gemini"|"none"|"skipped", "message": ...}`.
-    """
+    Returns dict: `{"ok": bool, "added": [...], "method": "scenebook"|"gemini"|"none"|"skipped", "message": ...}`, with
+    `usage` (Gemini's calls and tokens) when Gemini was asked. Each title's usage is also added to gemini-scenes.jsonl in
+    the data folder, so the cost of scene placement can be read back."""
+    if client is None and cat.cfg.get("gemini_key"):
+        client = GeminiClient(cat.cfg["gemini_key"], cat.cfg.get("gemini_model") or "gemini-flash-lite-latest")
+    try:
+        res = _discover(cat, tid, force, client, allow_ffmpeg)
+    finally:
+        if client is not None and getattr(client, "usage", {}).get("calls"):
+            _log_usage(cat, tid, client.usage)
+    if client is not None and getattr(client, "usage", {}).get("calls"):
+        res = dict(res, usage=dict(client.usage))
+    return res
+
+
+def _log_usage(cat, tid, usage):
+    t = cat.titles.get(tid) or {}
+    line = {"at": int(time.time()), "id": tid, "title": (t.get("meta") or {}).get("title") or t.get("title"), **usage}
+    try:
+        with open(os.path.join(cat.cfg["data_dir"], "gemini-scenes.jsonl"), "a") as f:
+            f.write(json.dumps(line) + "\n")
+    except OSError:
+        pass
+
+
+def _discover(cat, tid, force, client, allow_ffmpeg):
     t = cat.titles.get(tid)
     if not t:
         return {"ok": False, "added": [], "method": "none", "message": "Title not found"}
