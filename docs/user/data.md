@@ -18,6 +18,7 @@ Foyer **only reads your films; it never changes them.** It writes in two folders
 | Scores: what the room was sent, per film | `scores/` | yes (only watching can make them again) |
 | Blind tests | `blind.jsonl` | yes |
 | Listening games | `where.jsonl` | yes |
+| Gemini's calls and tokens for each film it placed scenes in (for the cost) | `gemini-scenes.jsonl` | yes |
 | Scene-search vectors | `scenesearch/` | yes, in their own `scenesearch` folder |
 | Picture lanes | `pictures/` | no, made again from thumbnails |
 | Rendered sound lanes (and orender itself) | `rendered/`, `orender/` | no, rendered again |
