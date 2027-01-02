@@ -34,7 +34,7 @@ import threading
 import time
 import urllib.parse
 
-from . import mkv, room, score
+from . import config, mkv, room, score
 
 FIRST_S = 300                       # after Foyer starts, before the first round
 EVERY_S = 3600
@@ -330,7 +330,7 @@ class Renderer:
         if k is CHANNELS:
             return None                             # decoded by ffmpeg alone
         if not self.exe():
-            return "orender isn't installed (bash tools/render/install.sh)"
+            return f"orender isn't installed (bash {config.tool('render/install.sh')})"
         if not self.bridges():
             return f"no format bridges in {self.bridge_dir}"
         return None

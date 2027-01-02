@@ -18,6 +18,7 @@ import threading
 import time
 import urllib.request
 
+from . import config
 from . import tmdb as tmdb_mod
 
 HELPER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "faces", "foyer_faces.py")
@@ -127,7 +128,7 @@ class Faces:
     def ask(self, req, timeout=30.0):
         """One request to the helper, started if it isn't running (or has left after being idle). Raises FaceError."""
         if not self.installed():
-            raise FaceError("the face helper isn't installed (tools/faces/install.sh)")
+            raise FaceError(f"the face helper isn't installed (bash {config.tool('faces/install.sh')})")
         os.makedirs(self.dir, exist_ok=True)
         with self.lock:
             self.used = time.time()
@@ -158,7 +159,7 @@ class Faces:
                     self.proc.wait()
                     raise FaceError("the face helper didn't answer in time")
                 self.proc.wait()                                # it had left (idle) just as we asked: once more, fresh
-            raise FaceError("the face helper couldn't be started; run tools/faces/install.sh again")
+            raise FaceError(f"the face helper couldn't be started; run bash {config.tool('faces/install.sh')} again")
 
     def stop(self):
         with self.lock:
@@ -348,7 +349,7 @@ class Faces:
         if not t or t["kind"] != "film" or not (t.get("meta") or {}).get("tmdb_id"):
             raise FaceError("only a film matched on TMDB has a cast to get ready")
         if not self.installed():
-            raise FaceError("the face helper isn't installed (tools/faces/install.sh)")
+            raise FaceError(f"the face helper isn't installed (bash {config.tool('faces/install.sh')})")
         key = self.cat.score_key(t)
         if self.ready(key):
             return "ready"

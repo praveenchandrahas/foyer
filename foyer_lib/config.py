@@ -3,6 +3,12 @@ import configparser
 import os
 
 CONFIG = os.path.expanduser(os.environ.get("FOYER_CONFIG", "~/.config/foyer/foyer.ini"))
+TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")   # the helpers' install scripts
+
+
+def tool(rel):
+    """A helper's script by its full path (tools/ in a checkout, /usr/lib/foyer/tools when installed), for messages that say what to run."""
+    return os.path.join(TOOLS, rel)
 
 DEFAULTS = {
     # Where films live. The first one is the main library: mpv-shelf's history (Continue Watching) is keyed to it.

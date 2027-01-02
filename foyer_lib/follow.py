@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 
+from . import config
 from . import faces as faces_mod
 from . import picture
 
@@ -152,7 +153,7 @@ class Follow:
     # ------------------------------------------------------------ the job
     def start(self, pid=None, name=None):
         if not self.cat.faces.installed():
-            raise ValueError("the face helper isn't installed (tools/faces/install.sh)")
+            raise ValueError(f"the face helper isn't installed (bash {config.tool('faces/install.sh')})")
         with self.lock:
             if self.job and self.job["state"] in ("finding", "scanning"):
                 raise ValueError(f"already following {self.job['name']}")

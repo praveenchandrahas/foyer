@@ -62,6 +62,10 @@ Much of this is new, and much of it has so far been tested only with stand-ins f
 
 ## Quick start
 
+**From the Debian package** (Ubuntu 24.04; a pre-release, so try it on a spare machine first): download `foyer_<version>_all.deb` from [Releases](https://github.com/praveenchandrahas/foyer/releases) and `sudo apt install ./foyer_<version>_all.deb`. It installs Foyer under `/usr/lib/foyer` and the `foyer` command, starts nothing and writes nothing into your home folder; the example settings are in `/usr/share/doc/foyer/examples/foyer.ini.example`. Then follow the steps below from step 1, with `foyer` in place of `./foyer`.
+
+**From a checkout:**
+
 1. Copy the example settings and tell Foyer where your films are:
    ```
    mkdir -p ~/.config/foyer

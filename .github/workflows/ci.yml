@@ -36,3 +36,11 @@ jobs:
           python -m pip install -q pillow
       - name: Smoke test on the demo library
         run: bash tests/smoke.sh
+
+  # The SDHT packaging kit (Software-Defined-Home-Theatre/packaging/kit, pinned to a commit): shellcheck, the tests again on the
+  # system Python, the .deb built, lintian, then a clean ubuntu:24.04 where it is installed, smoke-tested (scripts/ci-smoke.sh),
+  # removed and purged. Green means it installs and starts cleanly; it says nothing about a real library or rig.
+  package:
+    uses: praveenchandrahas/Software-Defined-Home-Theatre/.github/workflows/component-ci.yml@2a7d4b88efd59f6eb49ce8cafc52d2166d3b4959
+    with:
+      kit_ref: 2a7d4b88efd59f6eb49ce8cafc52d2166d3b4959
