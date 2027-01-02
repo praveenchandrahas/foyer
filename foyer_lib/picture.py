@@ -21,6 +21,7 @@ from . import seekpack
 W, H = 48, 27
 BAR_DARK = 0.06                     # a row this dark (mean luma) ...
 BAR_SHARE = 0.97                    # ... in this share of a film's thumbnails is a letterbox bar
+TALL_AR = 2.05                      # active width/height at or below this fills (nearly) a 16:9 screen (1.78, 1.85, 1.90, 2.00; excludes 2.20 and 2.39 scope)
 NEAR_BLACK = 0.07
 FIRST_S = 90
 EVERY_S = 3600
@@ -146,6 +147,38 @@ def analyse(ix, pack):
     return {"bars": [top, bottom], "rows": [measure(f, top, bottom) if f is not None else None for f in got]}
 
 
+def aspect_ratio(pic):
+    """Effective picture width/height from a picture lane (thumbnail shape with letterbox bars removed), or None."""
+    if not pic:
+        return None
+    w, h = pic.get("w") or 0, pic.get("h") or 0
+    if not (w > 0 and h > 0):
+        return None
+    b = pic.get("bars") or [0, 0]
+    top = b[0] if len(b) > 0 else 0
+    bot = b[1] if len(b) > 1 else 0
+    kept = H - top - bot
+    if kept <= 0:
+        return None
+    return round((w / h) * (H / kept), 2)
+
+
+def probe_aspect_ratio(video, is3d=False):
+    """Active width/height from a probed HD/4K video stream when already cropped (not a 16:9 container that may carry
+    baked-in letterbox bars), or None when unknown."""
+    if is3d or not video:
+        return None
+    w, h = video.get("w") or 0, video.get("h") or 0
+    if w < 1280 or h <= 0:                              # SD/DVD frames use non-square pixels
+        return None
+    ar = w / h
+    if abs(ar - 16 / 9) <= 0.04:                        # 16:9 container (e.g. 3840x2160 remux): could be full-frame or letterboxed scope
+        return None
+    if ar < 1.2 or ar > 3.5:                            # ignore malformed or half-width/half-height shapes
+        return None
+    return round(ar, 2)
+
+
 class Lane:
     def __init__(self, cfg, cat):
         self.cfg, self.cat = cfg, cat
@@ -233,6 +266,10 @@ class Lane:
                 self.state["pending"] -= 1
         self.state["busy"] = None
         self.state["done"] = len([f for f in os.listdir(self.dir) if f.endswith(".json")]) if os.path.isdir(self.dir) else 0
+        if n > 0:
+            dirty = getattr(self.cat, "dirty", None)
+            if callable(getattr(dirty, "set", None)):
+                dirty.set()
         return n
 
     def start(self):

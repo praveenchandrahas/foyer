@@ -19,6 +19,7 @@ EDITION = [
     (re.compile(r"unrated", re.I), "Unrated"),
     (re.compile(r"remastered", re.I), "Remastered"),
     (re.compile(r"final[ ._-]?cut", re.I), "Final Cut"),
+    (re.compile(r"open[ ._-]?matte", re.I), "Open Matte"),
     (re.compile(r"special[ ._-]?edition", re.I), "Special Edition"),
 ]
 DEMO_HINT = re.compile(r"thedigitaltheater|test[-_ ]?tones?|(^|[\s._-])demo([\s._-]|$)|trinnov|wavefront|atmos quick check|"

@@ -115,6 +115,7 @@ function badgesOf(s, max = 6) {
   if (q.res === "4K") out.push(`<span class="badge">4K</span>`);
   if (q.hdr === "DV") out.push(`<span class="badge dv">DOLBY VISION</span>`); else if (q.hdr) out.push(`<span class="badge">${esc(q.hdr)}</span>`);
   if (q.imax) out.push(`<span class="badge gold">IMAX</span>`);
+  else if (q.tall) out.push(`<span class="badge gold" title="Taller than scope — fills most or all of a 16:9 screen">EXPANDED</span>`);
   if (q.obj) out.push(`<span class="badge obj">${esc(q.obj.toUpperCase())}</span>`);
   if (q.a && !q.obj) out.push(`<span class="badge gold" title="Original audio">${esc(q.a)}</span>`);
   if (q.d3) out.push(`<span class="badge d3">3D</span>`);
@@ -234,7 +235,7 @@ function hay(s) {
   if (!h) {
     const q = s.q || {}, names = [s.t, s.ot, s.c, s.fm, ...(s.ca || []), ...(s.d || [])];
     h = matcher([...names, s.y, ...(s.g || []), ...(s.sh || []), ...(s.kw || []), s.br, s.fmt, s.tg,
-         q.res, q.hdr, q.a, q.obj, q.imax ? "imax" : "", q.d3 ? "3d" : "", LANGS[s.l], ...(S.scenesBy.get(s.id) || []).map((x) => x.name)].filter(Boolean).join(" "), names);
+         q.res, q.hdr, q.a, q.obj, q.imax ? "imax" : "", q.tall ? "expanded" : "", q.d3 ? "3d" : "", LANGS[s.l], ...(S.scenesBy.get(s.id) || []).map((x) => x.name)].filter(Boolean).join(" "), names);
     S.hay.set(s.id, h);
   }
   return h;
@@ -274,7 +275,7 @@ function kindMatch(s, v) {
 }
 const FLAGS = {
   "4k": (s) => s.q?.res === "4K", uhd: (s) => s.q?.res === "4K", dv: (s) => s.q?.hdr === "DV", "dolby-vision": (s) => s.q?.hdr === "DV",
-  hdr: (s) => !!s.q?.hdr, imax: (s) => !!s.q?.imax, atmos: (s) => s.q?.obj === "Atmos", "dts:x": (s) => s.q?.obj === "DTS:X", dtsx: (s) => s.q?.obj === "DTS:X",
+  hdr: (s) => !!s.q?.hdr, imax: (s) => !!s.q?.imax, expanded: (s) => !!s.q?.tall, fullframe: (s) => !!s.q?.tall, tall: (s) => !!s.q?.tall, atmos: (s) => s.q?.obj === "Atmos", "dts:x": (s) => s.q?.obj === "DTS:X", dtsx: (s) => s.q?.obj === "DTS:X",
   auro: (s) => s.q?.obj === "Auro-3D", "auro-3d": (s) => s.q?.obj === "Auro-3D", "3d": (s) => !!s.q?.d3, remux: (s) => !!s.q?.remux,
   "dts-hd": (s) => /DTS-HD/.test(s.q?.a || ""), truehd: (s) => /TrueHD/.test(s.q?.a || ""), unwatched: (s) => !s.w, watched: (s) => !!s.w,
   "in-progress": (s) => !!s.pr, mylist: (s) => !!s.wl, upmix: (s) => !!s.q?.up,
@@ -465,7 +466,7 @@ const FILM_SORTS = { added: ["Recently added", byAdded], rating: ["Rating", byRa
   year: ["Newest", (a, b) => (b.y || 0) - (a.y || 0)], old: ["Oldest", (a, b) => (a.y || 9999) - (b.y || 9999)],
   runtime: ["Shortest", (a, b) => (a.rt || 999) - (b.rt || 999)], random: ["Shuffle", () => Math.random() - 0.5] };
 const PICTURE = { "4k": ["4K", (s) => s.q?.res === "4K"], dv: ["Dolby Vision", (s) => s.q?.hdr === "DV"], hdr: ["HDR", (s) => !!s.q?.hdr],
-  imax: ["IMAX", (s) => !!s.q?.imax], "3d": ["3D", (s) => !!s.q?.d3], remux: ["Remux", (s) => !!s.q?.remux] };
+  imax: ["IMAX", (s) => !!s.q?.imax], tall: ["Expanded aspect", (s) => !!s.q?.tall], "3d": ["3D", (s) => !!s.q?.d3], remux: ["Remux", (s) => !!s.q?.remux] };
 const SOUND = { atmos: ["Native Atmos", (s) => s.q?.obj === "Atmos"], dtsx: ["Native DTS:X", (s) => s.q?.obj === "DTS:X"],
   dtshd: ["DTS-HD MA", (s) => /DTS-HD MA/.test(s.q?.a || "")], truehd: ["TrueHD", (s) => /TrueHD/.test(s.q?.a || "")],
   upmix: ["Has an added mix", (s) => !!s.q?.up] };
@@ -670,7 +671,7 @@ function vList() {
 }
 function vShelf(r) {
   const key = r.parts[1];
-  const defs = { native: ["Native Atmos & DTS:X", (s) => !!s.q?.obj], imax: ["IMAX expanded", (s) => !!s.q?.imax], dv: ["Dolby Vision", (s) => s.q?.hdr === "DV"] };
+  const defs = { native: ["Native Atmos & DTS:X", (s) => !!s.q?.obj], imax: ["IMAX expanded", (s) => !!s.q?.imax], expanded: ["Expanded aspect", (s) => !!s.q?.tall], dv: ["Dolby Vision", (s) => s.q?.hdr === "DV"] };
   const [title, fn] = defs[key] || ["", () => false];
   const base = films().filter(fn);
   const list = applyFilters(r, base, { sort: "rating" });
@@ -710,7 +711,7 @@ function vSearch(r) {
   const yours = [["Films", (s) => s.k === "film" || s.k === "concert", posterCard, ""], ["Series", (s) => s.k === "show", posterCard, ""]];
   const later = [["Intros", (s) => s.k === "intro", (s) => wideCard(s), " wide"], ["Showcase", (s) => ["demo", "test", "music"].includes(s.k), (s) => wideCard(s), " wide"]];
   const help = `<div class="search-help">Type words, or narrow with
-    ${["year:2010-2019", "rating:8", "dir:nolan", "actor:\"tom hardy\"", "genre:sci", "lang:te", "runtime:<100", "atmos", "dtsx", "dv", "imax", "4k", "3d", "unwatched", "is:scene", "in:\"Reference Scenes\""].map((x) => `<code data-ins="${esc(x)}">${esc(x)}</code>`).join(" ")}</div>`;
+    ${["year:2010-2019", "rating:8", "dir:nolan", "actor:\"tom hardy\"", "genre:sci", "lang:te", "runtime:<100", "atmos", "dtsx", "dv", "imax", "expanded", "4k", "3d", "unwatched", "is:scene", "in:\"Reference Scenes\""].map((x) => `<code data-ins="${esc(x)}">${esc(x)}</code>`).join(" ")}</div>`;
   view.innerHTML = `<div class="page"><div class="page-head"><h1>${q.trim() ? `Results for “${esc(q)}”` : "Search"}</h1>${q.trim() ? `<span class="count">${res.length}</span>` : ""}</div>${help}
     ${close ? `<p class="near">Nothing matches “${esc(q)}” exactly. These are spelled nearly like it.</p>` : ""}
     ${ppl.length ? `<div class="filters">${ppl.map(([p, n]) => `<a class="chip" href="#/p/${encodeURIComponent(p)}">${esc(p)}<span class="n">${n}</span></a>`).join("")}</div>` : ""}
