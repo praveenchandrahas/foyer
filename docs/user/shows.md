@@ -41,8 +41,8 @@ clip, music video, test clip or intro adds it to the end; **Showcase › Your re
   [linux-theater-dsp](https://praveenchandrahas.github.io/linux-theater-dsp/)), going from a 5.1 scene to an Atmos one
   switches profile with a short gap. Foyer counts these at the start; grouping scenes by format avoids them.
 
-Other places fill the reel too: Find a scene, Find a sound, Ask's answers, a place's shelf, and following an actor all
-have a **Make these a reel** button.
+Other pages fill the reel too: Find a scene, Ask's answers and a place's shelf have **Make these a reel**; each
+answer of Find a sound has **＋ Reel**; following an actor has **＋ Add to your reel**.
 
 ## A programme for the evening
 

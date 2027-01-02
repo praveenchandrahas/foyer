@@ -32,8 +32,9 @@ I script-message foyer-faces
 | ++f8++ | Goes on from another copy when a film stops arriving. | Nothing: Foyer binds it itself while a film is stuck, and the player says so. |
 | ++o++ | Omniphony's live sound-field overlay. | mpv-object-audio's own binding; not Foyer's. |
 
-The letters are suggestions: `k` is free in mpv's defaults, `M` and `I` are capitals so they don't clash with `m`
-(mute) and `i` (stats). Use any free key with the same `script-message`.
+The letters are suggestions. `k` and `M` are free in mpv's defaults; `I` replaces mpv's stats toggle (`i` still shows
+the stats), and while a film is stuck Foyer's ++f8++ stands in for mpv's *show the playlist*. Use any key you like with
+the same `script-message`.
 
 ## During a programme or a tour
 

@@ -37,7 +37,7 @@ curl -s -X POST -H 'X-Foyer: 1' -H 'Content-Type: application/json' \
 | `/api/tour` | The guest tour's stops. |
 | `/api/tickets?before=` | A page of the ticket wall and the records. |
 | `/api/insights` | What Insights draws beyond the index. |
-| `/api/scenesearch?q=` / `?like=` | Find a scene (by words or like a moment); without a query, the helper's status. |
+| `/api/scenesearch?q=`, `?like=<title id>&at=<s>`, `?saved=1` | Find a scene by words, or like the thumbnail at a moment; the kept themes; with none of these, the helper's status. 503 when the helper can't answer. |
 | `/api/findsound?q=` | Find a sound. |
 | `/api/shelves`, `/api/taste`, `/api/mood?q=` | Places, the taste map, a mood for tonight. |
 | `/api/shapes`, `/api/shapes/film/<id>`, `/api/shapes/average`, `/api/shapes/subtitles` | Shapes, a film's arcs, the average film, the story's inputs. |
@@ -63,7 +63,7 @@ curl -s -X POST -H 'X-Foyer: 1' -H 'Content-Type: application/json' \
 | `/api/render`, `/api/faces/build`, `/api/faces/now` | `id`, `full` | Render a film's sound lanes next; make a cast ready; ask who's on screen. |
 | `/api/scenesearch`, `/api/shelves`, `/api/shapes`, `/api/follow` | `action` | Keep or drop a theme, edit places, the story's commands (local only), follow an actor. |
 | `/api/blind`, `/api/lab`, `/api/where`, `/api/rig/action` | | **Local only.** Blind tests, Spatial-Lab, the listening game, a theater-ctld action. |
-| `/api/stream` | | Play or add a film from an addon. |
+| `/api/stream` | `key` (a link Foyer gave the page), `play` (false: only add it), `job` | Play or add a film from an addon. 502 when the addon's link fails. |
 | `/api/rescan`, `/api/settings` | | Scan now; save settings made on the page. |
 
 ## Adding an endpoint

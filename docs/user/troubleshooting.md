@@ -5,7 +5,7 @@ Start with `foyer status` (is it running, and what is it doing) and `foyer logs`
 
 ## Foyer itself
 
-??? question "`foyer open` says Foyer didn't come up"
+??? question "`foyer start` says Foyer didn't come up"
     Run `foyer logs`. The usual causes are a mistake in `foyer.ini` or the port (8686) already taken; change `port` if
     another program has it.
 
