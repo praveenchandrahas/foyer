@@ -34,11 +34,9 @@ From the plan ("Scene search by description: plan", in the author's claude.ai do
 Each has a line in the README's Status section saying what was and wasn't checked. Try each with the author present
 (they play sound and put things on the projector), and update its Status line with what happened.
 
-- **Guest tour** (Ask › Guest tour): do the cards and captions show on the projector? (1 Jan: Start did nothing; fixed in #90. Reported again that evening; the fixed page's click works in headless Chrome against the running Foyer, so most likely the author's tab predated the fix. Ask them to reload the tab and try once more.) They are mpv OSD messages
-  (`--osd-playing-msg` and `show-text` over the IPC socket). If they don't show, check the author's mpv.conf, uosc and
-  any script that hides the OSD. Captions on the laptop screen are useless: films play on the projector.
-- **Booth mode** against real CamillaDSP levels. 1 Jan: it follows a film (after the watcher fix, #89); levels reach theater-ctld since the afternoon's fixes (below), and the author looked at the meters during a film on the evening of 1 Jan (what they showed wasn't written down). **Next sound** (the heads-up) works during a film (the author, 1 Jan evening). Still open: do the meters follow mpv's volume?
-- ~~**The shape on the picture** (`k`).~~ Works on the projector (the author, 2 Jan, after #97: mpv drops a client's overlays when it disconnects, so the overlay's connection is now held while it shows). The author's verdict on the story shapes themselves is still to come.
+- ~~**Guest tour** (Ask › Guest tour).~~ Works (the author, 2 Jan). On 1 Jan Start did nothing: its button wasn't in the click handler (#90), and that evening most likely a tab opened before the fix.
+- ~~**Booth mode** against real CamillaDSP levels.~~ Done. 1 Jan: it follows a film (after the watcher fix, #89); levels reach theater-ctld since the afternoon's fixes (below), and the author looked at the meters during a film on the evening of 1 Jan (what they showed wasn't written down). **Next sound** (the heads-up) works during a film (the author, 1 Jan evening). Whether the meters follow mpv's volume: not needed, the author keeps the digital volume (KDE's and mpv's) at 100% and sets the level with the Logitech Z906's knob, which comes after CamillaDSP, so the meters see the signal before it (2 Jan 2027).
+- ~~**The shape on the picture** (`k`).~~ Works on the projector (the author, 2 Jan, after #97: mpv drops a client's overlays when it disconnects, so the overlay's connection is now held while it shows). The author won't judge the story shapes themselves (2 Jan); don't ask for a verdict.
 - **Where was that?** with Spatial-Lab and real sound (start Spatial-Lab from the room page first).
 - **Follow this actor** with the real face models on seekthumbs thumbnails: how often a face is found.
 - ~~**The ticket wall** on the real play log.~~ Works (the author, 1 Jan).
