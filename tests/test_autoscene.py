@@ -1,6 +1,7 @@
 """Unit tests for the Hybrid Auto-Scene engine (scenebook + seekthumbs + mocked Gemini Vision)."""
 import io
 import json
+import re
 import os
 import sys
 import tempfile
@@ -162,7 +163,7 @@ class ExtractFramesTests(unittest.TestCase):
 
 
 class GeminiAutoSceneTests(unittest.TestCase):
-    def _make_mock_store(self, tmp):
+    def _make_mock_store(self, tmp, interval=60, count=100):
         store_dir, lib_dir = tmp / "store", tmp / "lib"
         rel_path = "Demo.2025/Demo.2025.mkv"
         full = lib_dir / rel_path
@@ -171,10 +172,9 @@ class GeminiAutoSceneTests(unittest.TestCase):
         entry = store_dir / (rel_path + ".seekthumbs")
         entry.mkdir(parents=True)
         jpg = b"\xff\xd8testjpeg"
-        count = 100
         (entry / "thumbs.pack").write_bytes(jpg * count)
         (entry / "index.json").write_text(json.dumps({
-            "v": 1, "interval": 60, "count": count,
+            "v": 1, "interval": interval, "count": count,
             "offsets": [i * len(jpg) for i in range(count)],
             "lengths": [len(jpg)] * count, "made": "m1",
         }))
@@ -195,6 +195,7 @@ class GeminiAutoSceneTests(unittest.TestCase):
             }
             cat = _FakeCat(tmp, {"film1": trec}, durs={"r1": 6000}, gemini_key="secret-test-key",
                            store_dir=store_dir, store_lib=lib_dir)
+            cat.cfg["scene_search"] = "windows"
 
             # Pre-seed an existing scene near 1000s to test dedupe
             cat.store.add_scene("film1", "Existing", 1010.0, "r1", source="you", dur=6000)
@@ -243,6 +244,65 @@ class GeminiAutoSceneTests(unittest.TestCase):
                 line = json.loads(f.read().splitlines()[-1])
             self.assertEqual((line["id"], line["title"], line["calls"], line["in"], line["model"]), ("film1", "Unlisted Film", 6, 600, "gemini-test-001"))
             self.assertNotIn("secret-test-key", json.dumps(line))
+
+    def test_whole_film_search(self):
+        """Gemini sees the film 20 minutes a call at low resolution; a stretch it won't answer for is tried in halves;
+        the picks are checked, and anything the check doesn't see or that sits within 2 min of a saved scene is left out."""
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            store_dir, lib_dir, full = self._make_mock_store(tmp, interval=20, count=300)
+            rel = {"id": "r1", "path": full, "dur": 6000, "is3d": False, "disc": False, "chips": []}
+            trec = {"id": "film1", "kind": "film", "title": "Whole Film",
+                    "meta": {"tmdb_id": 999999998, "title": "Whole Film", "year": 2025}, "releases": [rel], "clips": []}
+            cat = _FakeCat(tmp, {"film1": trec}, durs={"r1": 6000}, gemini_key="k", store_dir=store_dir, store_lib=lib_dir)
+            cat.store.add_scene("film1", "Existing", 1010.0, "r1", source="you", dur=6000)
+            answer = lambda obj: {"candidates": [{"content": {"parts": [{"text": json.dumps(obj)}]}}]}
+            stretch_scenes = {"0:20": [("Opening Storm", "5:00"), ("Old Favourite", "16:40")],
+                              "20:20": [("Canyon Chase", "30:00")], "30:20": [("Bridge Fall", "35:00")],
+                              "40:20": [("Night Raid", "50:00")], "1:00:20": [("Tower Duel", "1:10:00")],
+                              "1:20:20": [("Finale", "1:30:00")]}
+            bodies = []
+
+            def fake_urlopen(req, timeout=60):
+                body = json.loads(req.data)
+                bodies.append(body)
+                text = body["contents"][0]["parts"][0]["text"]
+                u = {"usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 10}}
+                if text.startswith("Candidate scenes"):
+                    return _FakeResp(dict(answer({"picks": list(range(7))}), **u))
+                if "thought to start" in text:
+                    names = [p["text"].split(": ", 1)[1] for p in body["contents"][0]["parts"] if p.get("text", "").startswith("Scene ")]
+                    starts = {n: st for v in stretch_scenes.values() for n, st in v}
+                    starts["Opening Storm"] = "5:20"                      # the closer look moves it a frame on
+                    return _FakeResp(dict(answer({"checks": [{"n": i, "here": nm != "Night Raid", "start": starts[nm]}
+                                                             for i, nm in enumerate(names, 1)]}), **u))
+                start = re.search(r"from (\S+) to", text).group(1)
+                pictures = sum(1 for p in body["contents"][0]["parts"] if "inlineData" in p)
+                if start == "20:20" and pictures == 60:                  # Gemini won't answer for the whole stretch
+                    return _FakeResp(dict({"promptFeedback": {"blockReason": "PROHIBITED_CONTENT"}}, **u))
+                return _FakeResp(dict(answer({"scenes": [{"name": n, "start": st, "why": "big", "strength": 4}
+                                                         for n, st in stretch_scenes.get(start, [])]}), **u))
+
+            with mock.patch("foyer_lib.autoscene.urllib.request.urlopen", side_effect=fake_urlopen):
+                res = autoscene.discover_for_title(cat, "film1", force=True)
+
+            self.assertEqual(res["search"], "whole film")
+            stretches = [b for b in bodies if "frames from" in b["contents"][0]["parts"][0]["text"]]
+            self.assertTrue(all(b["generationConfig"]["mediaResolution"] == "MEDIA_RESOLUTION_LOW" for b in stretches))
+            self.assertEqual(len(stretches), 7, "five 20-minute stretches, the blocked one again in two halves")
+            self.assertEqual(sorted((a["name"], a["pos"]) for a in res["added"]),
+                             [("Bridge Fall", 2100.0), ("Canyon Chase", 1800.0), ("Finale", 5400.0),
+                              ("Opening Storm", 320.0), ("Tower Duel", 4200.0)])
+            why = {tr["name"]: tr["why"] for tr in res["tried"]}
+            self.assertEqual(why["Night Raid"], "the closer look didn't find it")
+            self.assertEqual(why["Old Favourite"], "within 120 s of a scene it already has")
+            self.assertEqual(res["usage"]["blocked"], 1)
+
+    def test_whole_film_search_leaves_out_shorts(self):
+        self.assertEqual(autoscene.whole_film_count(1200), 0)
+        self.assertEqual(autoscene.whole_film_count(7000), 10)
+        self.assertEqual(autoscene._parse_stamp("1:02:03"), 3723.0)
+        self.assertIsNone(autoscene._parse_stamp("soon"))
 
     def test_auth_and_rate_limit_errors_redact_key(self):
         client = autoscene.GeminiClient("super-secret-xyz", "gemini-flash-lite-latest")
@@ -295,7 +355,8 @@ class GeminiAutoSceneTests(unittest.TestCase):
                 existing_scenes=[{"name": "Helm's Deep", "pos": 10110}],
             )
         self.assertEqual(len(out), 8)
-        self.assertIn("6 to 8", seen_prompts[0])
+        self.assertIn("10 to 12", seen_prompts[0])
+        self.assertEqual([autoscene.scene_count(d) for d in (5400, 8400, 11100)], [(6, 8), (8, 10), (10, 12)])
         self.assertIn("Helm's Deep", seen_prompts[0])
         self.assertIn("DO NOT repeat", seen_prompts[0])
 

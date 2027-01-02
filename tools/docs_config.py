@@ -32,7 +32,7 @@ GROUPS = [
     ("Films you don't have", "Stremio addons, off until set (see [Finding and playing](playing.md#films-you-dont-have)).",
      ["sources", "sources_from", "sources_only"]),
     ("Scenes, reels and shows", "Scenes found for you, the reel, the guest tour, and your own films.",
-     ["auto_scenes", "scenebook", "gemini_key", "gemini_key_from", "gemini_model", "reel_scene", "tour_s",
+     ["auto_scenes", "scenebook", "gemini_key", "gemini_key_from", "gemini_model", "scene_search", "reel_scene", "tour_s",
       "intros", "intros_title", "intro_skip", "intro_tests"]),
     ("The theatre's sound", "theater-ctld, scores, the room view and Spatial-Lab.",
      ["rig_url", "rig_token_from", "scores", "room_layout", "room_ft", "seat_from_back_ft", "ear_ft", "lab_url", "lab_cmd"]),

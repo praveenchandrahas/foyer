@@ -109,6 +109,7 @@ seekthumbs_library =
 # gemini_key =
 # gemini_key_from =
 # gemini_model = gemini-flash-lite-latest
+# scene_search = whole               # whole: Gemini looks over the whole film from its seekthumbs frames; windows: the older guessed stretches
 # scenebook = ~/.config/foyer/scenebook.json     (the format: scenebook.example.json)
 # Play films and episodes you don't have, from Stremio addons. Foyer comes with none; use ones you're allowed to use where you live.
 # Either their manifest addresses, separated by ; or the Chrome profile Stremio's web app runs in, to use what is installed there.

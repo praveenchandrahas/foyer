@@ -23,9 +23,20 @@ place in the film unless you watch on for ten minutes.
    thumbnails around it), which places it in any cut: extended, IMAX, with an extra logo. Without a fingerprint
    match, the book's time is used as is within 30 s of your copy's running time, scaled within 8 %, else skipped.
    `tools/fingerprint_scenebook.py` adds fingerprints from a copy you have.
-2. **Gemini Vision** (off without a key). Gemini proposes showpiece scenes with a window, looks at 8 to 20 small frames
-   from your copy and picks the start. It is sent the title, year, running time, genres, synopsis, chapter names and
-   those frames. Scenes it placed are labelled *Gemini Vision*.
+2. **Gemini Vision** (off without a key). When seekthumbs has the film's frames, Gemini looks over the whole film:
+   its frames (one every 20 s, one every 20 s or a little more past 2 h 20 min) go to it 20 minutes at a time, at
+   Gemini's low picture resolution, and it names the scenes in each stretch worth jumping to and where they start. A
+   text-only call then picks the best of them (6 for a film under 80 min, 10 under 2 h 20 min, 12 under 3 h 05 min,
+   14 beyond; nothing for anything under 30 min), spread across the film. Each pick is then shown to it again with the
+   frames a minute either side; one it doesn't see there is left out, and so is one within 2 minutes of a scene the
+   film already has. When Gemini won't answer for a stretch (it sometimes refuses a stretch of a film as "prohibited
+   content"), the stretch is tried in two halves. No frames are read from the file for this. On 2 Jan 2027 a test run
+   cost about 3.5 US cents a film with `gemini-flash-lite-latest` and placed 7 of 12 scenes within 90 s of ones the
+   author had placed (one film, a dry run).
+   Without seekthumbs frames (or with `scene_search = windows`), Gemini instead proposes showpiece scenes with a
+   guessed 15-minute window, looks at 8 to 20 small frames from that window and picks the start; a second, closer look
+   that doesn't find it drops it. It is sent the title, year, running time, genres, synopsis, chapter names and those
+   frames. Scenes it placed are labelled *Gemini Vision*; why each suggestion was kept or left out goes to Foyer's log.
 
 To place one by eye, `python3 -m foyer_lib.scenefind sheet FILE START END STEP out.jpg` makes a labelled contact sheet.
 
