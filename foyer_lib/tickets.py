@@ -1,9 +1,11 @@
 """The ticket wall and the room's records, both read from the play log (playlog.py) and nothing else that isn't already kept.
 
-A ticket is one showing: a sitting of a film, a concert or an episode, of at least MIN_TICKET_S of playing. It carries what
-was written down at the time (when, for how long, from where to where, the receipt's loudest per speaker, stalls and
-dropped frames) and a barcode: the film's picture lane over the stretch that was watched, a stripe per few minutes. Scenes
-and reels get no ticket: they are samples, not showings.
+A ticket is one showing: a sitting of a film, a concert or an episode, of at least MIN_TICKET_S of playing, from the library
+or streamed from Discover (a film not in the library yet). It carries what was written down at the time (when, for how
+long, from where to where, the receipt's loudest per speaker, stalls and dropped frames) and a barcode: the film's picture
+lane over the stretch that was watched, a stripe per few minutes. A film played from one of its scenes gets a ticket too,
+from SCENE_MIN_S of playing, marked as a scene; it takes part in the records only once it is as long as a showing. Reels
+and demos get none.
 
 The records are worked out in the order the showings happened, so each ticket knows which records it broke at the time.
 A record held by the first showing that could have one isn't "broken": there was nothing to beat. Levels are what was sent
@@ -15,8 +17,9 @@ import time
 
 from . import lanes, playlog, score
 
-KINDS = ("film", "concert", "show")
+KINDS = ("film", "concert", "show", "stream")
 MIN_TICKET_S = 600                  # less playing than this isn't a showing
+SCENE_MIN_S = 60                    # a scene played for less than this was a glance
 STRIPES = 48                        # the barcode's stripes
 NIGHT_H = 5                         # a showing started before this hour belongs to the evening before
 DAY_MIN_S = 1800                    # "most in one evening" counts showings of at least this long
@@ -40,7 +43,14 @@ BY_ID = {r["id"]: r for r in RECORDS}
 
 
 def is_showing(rec):
-    return rec.get("kind") in KINDS and not rec.get("scene") and (rec.get("secs") or 0) >= MIN_TICKET_S and rec.get("id")
+    """A sitting long enough to count in the records."""
+    return gets_ticket(rec) and (rec.get("secs") or 0) >= MIN_TICKET_S
+
+
+def gets_ticket(rec):
+    if rec.get("kind") not in KINDS or not (rec.get("id") or rec.get("kind") == "stream"):
+        return False
+    return (rec.get("secs") or 0) >= (SCENE_MIN_S if rec.get("scene") else MIN_TICKET_S)
 
 
 def night_of(at):
@@ -203,28 +213,39 @@ class Wall:
         with self.lock:
             if self.made is not None and sig == self.seen:
                 return self.made
-            shows = []
+            shows, imdb = [], None
             for rec in playlog.read(self.cat.cfg["data_dir"]):
-                if not is_showing(rec):
+                if not gets_ticket(rec):
                     continue
-                t = self.cat.titles.get(rec["id"])
+                tid = rec.get("id")
+                if not tid and rec.get("imdb"):         # streamed: the film it became once it reached the library, if it has
+                    if imdb is None:
+                        imdb = {(x.get("meta") or {}).get("imdb_id"): i for i, x in self.cat.titles.items() if (x.get("meta") or {}).get("imdb_id")}
+                    tid = imdb.get(rec["imdb"])
+                t = self.cat.titles.get(tid) if tid else None
                 m = (t or {}).get("meta") or {}
                 frm, to = int(rec.get("from") or 0), int(rec.get("to") or 0)
                 frm, to = min(frm, to), max(frm, to)
                 room = (rec.get("receipt") or {}).get("room") or {}
-                sh = {"at": int(rec["at"]), "id": rec["id"], "title": rec.get("title") or m.get("title") or (t or {}).get("title") or rec.get("file"),
+                sh = {"at": int(rec["at"]), "id": tid, "title": rec.get("title") or m.get("title") or (t or {}).get("title") or rec.get("file"),
                       "year": m.get("year") or (t or {}).get("year"), "kind": rec.get("kind"), "s": rec.get("s"), "e": rec.get("e"),
                       "secs": int(rec["secs"]), "from": frm, "to": to, "dur": rec.get("dur"), "audio": rec.get("audio"),
                       "receipt": {k: v for k, v in (rec.get("receipt") or {}).items() if k != "room"}, "peaks": peaks(room),
-                      "night": night_of(rec["at"]), "busy": None, "gone": t is None}
-                if t is not None and rec.get("kind") in ("film", "concert"):
+                      "night": night_of(rec["at"]), "busy": None, "gone": t is None and rec.get("kind") != "stream",
+                      "scene": bool(rec.get("scene")), "streamed": rec.get("kind") == "stream", "poster": rec.get("poster"),
+                      "showing": is_showing(rec)}
+                if sh["streamed"] and t is not None:
+                    sh["kind"] = t.get("kind")
+                if t is not None and t.get("kind") in ("film", "concert"):
                     key = self.cat.score_key(t)
                     share, n = ceiling_share(self._score(key), frm, to)
                     if share is not None and n >= BUSY_MIN_S:
                         sh["busy"] = round(share, 3)
                     sh["stripes"] = stripes(self.cat.lane.get(key), frm, to)
                 shows.append(sh)
-            records, broke = work_out(shows)
+            counted = [i for i, sh in enumerate(shows) if sh["showing"]]       # a short scene takes part in no record
+            records, some = work_out([shows[i] for i in counted])
+            broke = {counted[j]: v for j, v in some.items()}
             for i, sh in enumerate(shows):
                 sh["no"] = i + 1
                 sh["records"] = broke.get(i, [])

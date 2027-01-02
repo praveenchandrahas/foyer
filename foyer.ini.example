@@ -31,6 +31,8 @@ port = 8686
 cache_mb = 2000
 # The command that plays a file; it must accept mpv options and expose mpv's IPC socket (below).
 player = mpv-object-audio
+# Open the player full screen (yes/no).
+fullscreen = yes
 # seconds of film to buffer before it starts, and again if it ever runs dry; 0 starts at once
 buffer = 5
 # mpv's IPC socket. Empty = $THEATER_MPV_SOCK, else $XDG_RUNTIME_DIR/theater-mpv.sock, as the players use.

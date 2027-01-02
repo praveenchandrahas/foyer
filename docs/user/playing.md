@@ -44,7 +44,8 @@ installed, **✦ Build in-scene** ([who's on screen](ask.md#whos-on-screen-resea
 
 A card at the bottom says what Foyer is doing: checking the file, switching to WebDAV or another copy, starting the
 player, loading at the scene's time, buffering. Films start once 5 seconds are in hand (`buffer`; `0` starts at once).
-The card says *Playing* only once the player reports it, and says why when it can't.
+The card says *Playing* only once the player reports it, and says why when it can't. The player opens full screen
+(`fullscreen = no` leaves it in a window).
 
 The **now-playing bar** follows whatever mpv plays, even a film started outside Foyer: pause, seek, chapters, volume,
 audio and subtitle tracks, stop, **Mark scene**, **Booth** and, with the face helper, **Who's on screen**.

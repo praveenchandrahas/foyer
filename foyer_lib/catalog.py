@@ -875,6 +875,8 @@ class Catalog:
         info = self.lookup_path(sitting["path"]) or {}
         rec = {k: v for k, v in sitting.items() if k != "path" and v not in (None, "", False)}
         rec.update(file=os.path.basename(sitting["path"]), id=info.get("id"), title=info.get("title"), kind=info.get("kind"))
+        if info.get("kind") == "stream":                # not in the library (yet): what its ticket needs to name and show it
+            rec.update(imdb=info.get("imdb"), poster=info.get("poster"))
         if info.get("season") is not None:
             rec.update(s=info["season"], e=info.get("episode"))
         try:

@@ -299,7 +299,8 @@ class Player:
                         pass
         exe = shutil.which(self.cfg["player"]) or self.cfg["player"]
         wait = self.cfg.get("buffer") or 0
-        cmd = [exe] + ([f"--cache-pause-wait={wait:g}", "--cache-pause-initial=yes"] if wait else []) + args
+        cmd = [exe] + (["--fs"] if self.cfg.get("fullscreen", True) else []) + \
+            ([f"--cache-pause-wait={wait:g}", "--cache-pause-initial=yes"] if wait else []) + args
         with self.lock:
             self.expect = {"path": path, "info": info, "at": time.time()}
         self.trouble = None
