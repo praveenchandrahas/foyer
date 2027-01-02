@@ -5,7 +5,7 @@
 | Page | What it holds |
 |---|---|
 | **Home** | A rotating hero, Continue Watching, Next Up for series, My List, Recently Added, and shelves (genre groups, directors, IMAX expanded, native Atmos and DTS:X, 3D, unwatched and highly rated, under 100 minutes, two [places](shows.md#shelves-by-place) a day). A box for [a mood for tonight](shows.md#a-mood-for-tonight). |
-| **Films**, **Series** | Grids with filters (shelf, decade, picture, sound, language, rating, watched), sorting and three poster sizes; seasons and episodes with stills. |
+| **Films**, **Series** | Grids with filters (shelf, decade, picture including **Expanded aspect**, sound, language, rating, watched), sorting and three poster sizes; seasons and episodes with stills. |
 | **Showcase** | Demo reels, movie scenes, reference picks, [your reel](shows.md#the-reel), places, themes, test signals, music and concerts. |
 | **3D**, **Intros**, **My List** | 3D versions and demos; your own short films; your watchlist. |
 | **Sound**, **Ask**, **Tickets**, **Insights** | [The rig](sound.md), [asking the library](ask.md), [every showing](sound.md#the-ticket-wall), and your library and watching drawn. |
@@ -26,7 +26,7 @@ collections and scene names. Narrow with:
 | Running time | `runtime:<100` |
 | Collection | `in:"Reference Scenes"` |
 | Only scenes | `is:scene` |
-| Flags | `atmos`, `dtsx`, `dv`, `imax`, `4k`, `3d`, `remux`, `unwatched` |
+| Flags | `atmos`, `dtsx`, `dv`, `imax`, `expanded`, `4k`, `3d`, `remux`, `unwatched` |
 
 Results come in order: your films and series, then ones you don't have (with addons set), then scenes, then intros
 and showcase clips.

@@ -199,5 +199,110 @@ class OnThePage(unittest.TestCase):
         self.assertEqual((L["sound"]["rms"]["screen"][30], L["sound"]["rms"]["sub"][30], L["sound"]["showings"]), (-12.0, -18.0, 1))
 
 
+class AspectRatio(unittest.TestCase):
+    def test_aspect_ratio_from_picture_lane(self):
+        self.assertEqual(picture.aspect_ratio({"w": 400, "h": 224, "bars": [0, 0]}), 1.79)
+        self.assertEqual(picture.aspect_ratio({"w": 240, "h": 136, "bars": [0, 0]}), 1.76)
+        self.assertEqual(picture.aspect_ratio({"w": 400, "h": 224, "bars": [1, 1]}), 1.93)
+        self.assertEqual(picture.aspect_ratio({"w": 240, "h": 126, "bars": [0, 0]}), 1.9)
+        self.assertEqual(picture.aspect_ratio({"w": 400, "h": 224, "bars": [2, 2]}), 2.1)
+        self.assertEqual(picture.aspect_ratio({"w": 400, "h": 224, "bars": [3, 3]}), 2.3)
+        self.assertEqual(picture.aspect_ratio({"w": 400, "h": 168, "bars": [0, 0]}), 2.38)
+        self.assertGreater(picture.aspect_ratio({"w": 400, "h": 224, "bars": [2, 2]}), picture.TALL_AR)
+        self.assertGreater(picture.aspect_ratio({"w": 400, "h": 224, "bars": [3, 3]}), picture.TALL_AR)
+        self.assertIsNone(picture.aspect_ratio(None))
+        self.assertIsNone(picture.aspect_ratio({"w": 0, "h": 224, "bars": [0, 0]}))
+        self.assertIsNone(picture.aspect_ratio({"w": 400, "h": 224, "bars": [14, 13]}))
+
+    def test_probe_aspect_ratio_uses_cropped_hd_only(self):
+        self.assertEqual(picture.probe_aspect_ratio({"w": 3840, "h": 2080}), 1.85)
+        self.assertEqual(picture.probe_aspect_ratio({"w": 3840, "h": 2020}), 1.9)
+        self.assertEqual(picture.probe_aspect_ratio({"w": 3840, "h": 1920}), 2.0)
+        self.assertEqual(picture.probe_aspect_ratio({"w": 1920, "h": 1036}), 1.85)
+        self.assertEqual(picture.probe_aspect_ratio({"w": 3840, "h": 1600}), 2.4)
+        self.assertIsNone(picture.probe_aspect_ratio({"w": 3840, "h": 2160}))
+        self.assertIsNone(picture.probe_aspect_ratio({"w": 1920, "h": 1080}))
+        self.assertIsNone(picture.probe_aspect_ratio({"w": 720, "h": 480}))
+        self.assertIsNone(picture.probe_aspect_ratio({"w": 1920, "h": 2160}, is3d=True))
+        self.assertIsNone(picture.probe_aspect_ratio(None))
+
+    def test_open_matte_edition(self):
+        from foyer_lib import scan
+        self.assertEqual(scan.edition_of("Jumper 2008 Open Matte 1080p"), "Open Matte")
+
+    def _quality(self, release, pic=None, kind="film"):
+        cat = object.__new__(catalog.Catalog)
+        cat.score_key = lambda t: "k"
+        if pic is None:
+            cat.lane = mock.Mock(get=lambda key: None)
+        else:
+            cat.lane = mock.Mock(get=lambda key: pic)
+        t = {"id": "f1", "kind": kind, "releases": [release]}
+        return cat.quality(t)
+
+    def test_catalog_quality_tall_and_ar(self):
+        # Full-frame non-IMAX film whose picture lane ran on rank #1 (Pacific Rim-like)
+        q = self._quality({"id": "r1", "chips": ["4K", "REMUX"], "video": {"w": 3840, "h": 2160}},
+                          {"release": "r1", "w": 400, "h": 224, "bars": [0, 0]})
+        self.assertTrue(q["tall"])
+        self.assertEqual(q["ar"], 1.79)
+
+        # Full-frame non-IMAX film whose picture lane ran on another release (Jurassic Park-like)
+        q = self._quality({"id": "r1", "chips": ["4K", "REMUX"], "video": {"w": 3840, "h": 2160}},
+                          {"release": "r3", "w": 240, "h": 136, "bars": [0, 0]})
+        self.assertTrue(q["tall"])
+        self.assertEqual(q["ar"], 1.76)
+
+        # Scope non-IMAX film
+        q = self._quality({"id": "r1", "chips": ["4K", "REMUX"], "video": {"w": 3840, "h": 2160}},
+                          {"release": "r1", "w": 400, "h": 224, "bars": [3, 3]})
+        self.assertFalse(q["tall"])
+        self.assertEqual(q["ar"], 2.3)
+
+        # IMAX film whose picture lane came from a scope copy, with cropped 1.90:1 rank #1
+        q = self._quality({"id": "r1", "imax": True, "chips": ["4K", "IMAX"], "video": {"w": 3840, "h": 2020}},
+                          {"release": "r4", "w": 400, "h": 224, "bars": [3, 3]})
+        self.assertTrue(q["tall"])
+        self.assertEqual(q["ar"], 1.9)
+
+        # IMAX film whose picture lane came from a scope copy, uncropped 16:9 rank #1
+        q = self._quality({"id": "r1", "imax": True, "chips": ["4K", "IMAX"], "video": {"w": 3840, "h": 2160}},
+                          {"release": "r4", "w": 400, "h": 224, "bars": [3, 3]})
+        self.assertTrue(q["tall"])
+        self.assertIsNone(q["ar"])
+
+        # Open Matte film without a picture lane
+        q = self._quality({"id": "r1", "edition": "Open Matte", "chips": ["1080p", "REMUX"], "video": {"w": 1920, "h": 1080}})
+        self.assertTrue(q["tall"])
+        self.assertIsNone(q["ar"])
+
+        # Un-thumbnailed 16:9 remux without IMAX or Open Matte
+        q = self._quality({"id": "r1", "chips": ["4K", "REMUX"], "video": {"w": 3840, "h": 2160}})
+        self.assertFalse(q["tall"])
+        self.assertIsNone(q["ar"])
+
+        # Cropped 1.85:1 and 2.39:1 films without a picture lane
+        q_tall = self._quality({"id": "r1", "chips": ["4K"], "video": {"w": 3840, "h": 2080}})
+        self.assertTrue(q_tall["tall"])
+        self.assertEqual(q_tall["ar"], 1.85)
+        q_scope = self._quality({"id": "r1", "chips": ["4K"], "video": {"w": 3840, "h": 1600}})
+        self.assertFalse(q_scope["tall"])
+        self.assertEqual(q_scope["ar"], 2.4)
+
+    def test_lane_run_marks_catalog_dirty_only_when_work_done(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cat = mock.Mock()
+        cat.dirty = mock.Mock()
+        lane = picture.Lane({"data_dir": os.path.join(tmp.name, "data"), "seekthumbs_store": "", "library": ""}, cat)
+        with mock.patch.object(lane, "todo", return_value=[]):
+            self.assertEqual(lane.run(), 0)
+        cat.dirty.set.assert_not_called()
+        with mock.patch.object(lane, "todo", return_value=[({"title": "A"}, {}, {}, "")]), \
+                mock.patch.object(lane, "run_one", return_value={}):
+            self.assertEqual(lane.run(), 1)
+        cat.dirty.set.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

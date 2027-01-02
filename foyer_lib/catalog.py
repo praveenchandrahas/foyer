@@ -20,6 +20,7 @@ from .player import Player, clock
 INDIAN = {"te", "hi", "ta", "ml", "kn", "bn", "mr", "pa", "gu"}
 SCAN_FORMAT = 2                 # raise it when scan.build() changes what it returns
 OBJECT_CHIPS = ("Atmos", "DTS:X", "Auro-3D")
+OPEN_MATTE = re.compile(r"open[ ._-]?matte", re.I)
 SHAPE_OSD = 61                  # the id of the film's shape on mpv's picture (osd-overlay)
 REEL_WHOLE = ("demo", "clip", "music", "test", "intro")        # what goes into a reel as it is; of a film, only scenes do
 
@@ -680,7 +681,22 @@ class Catalog:
         elif not orig and b.get("available") is None:
             native = next((c for c in chips if c in OBJECT_CHIPS), None)    # name only, until the tracks are read
         audio = orig or next((c for c in chips if c in ("Atmos", "DTS:X", "Auro-3D", "TrueHD", "DTS-HD MA", "DTS-HD", "DTS", "DD+", "DD")), None)
-        return {"res": res, "hdr": hdr, "imax": bool(b.get("imax")), "remux": "REMUX" in chips, "a": audio, "obj": native,
+        open_matte = b.get("edition") == "Open Matte" or bool(OPEN_MATTE.search(f"{b.get('name') or ''} {b.get('file') or ''}"))
+        probed_ar = picture.probe_aspect_ratio(v, is3d=bool(b.get("is3d")))
+        lane = getattr(self, "lane", None)
+        pic = lane.get(self.score_key(t)) if (lane and t.get("kind") in picture.KINDS) else None
+        lane_ar = picture.aspect_ratio(pic)
+        if pic and pic.get("release") == b.get("id") and lane_ar is not None:
+            ar = lane_ar
+        elif probed_ar is not None:
+            ar = probed_ar
+        elif lane_ar is not None and not (b.get("imax") or open_matte):
+            ar = lane_ar
+        else:
+            ar = None
+        tall = bool(b.get("imax") or open_matte or (ar is not None and ar <= picture.TALL_AR))
+        return {"res": res, "hdr": hdr, "imax": bool(b.get("imax")), "tall": tall, "ar": ar,
+                "remux": "REMUX" in chips, "a": audio, "obj": native,
                 "up": any(r.get("added") for r in t.get("releases") or []),
                 "d3": any(r.get("is3d") for r in t.get("releases") or []), "n": len(t.get("releases") or [])}
 
