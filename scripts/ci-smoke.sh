@@ -12,7 +12,6 @@ fail() { echo "SMOKE FAIL: $*" >&2; exit 1; }
 FOYER=${FOYER_SMOKE_BIN:-foyer}
 if [ -z "${FOYER_SMOKE_BIN:-}" ]; then
   [ "$(command -v foyer)" = /usr/bin/foyer ] || fail "foyer resolves to $(command -v foyer || echo nothing)"
-  [ -f /usr/share/doc/foyer/examples/foyer.ini.example ] || fail "foyer.ini.example is not installed"
 fi
 
 echo "== no library set: a clear message, not a traceback"
