@@ -27,8 +27,8 @@ GROUPS = [
      ["tmdb_key", "tmdb_key_from", "cache_mb"]),
     ("Folders and backup", "Where Foyer keeps what it writes, and the optional copy off this disk.",
      ["data_dir", "cache_dir", "shelf_history", "backup_to"]),
-    ("When the mount can't read a file", "A second way to read the same library folder.",
-     ["webdav_url", "webdav_from"]),
+    ("When the mount can't read a file", "Other ways to read the same library folder.",
+     ["webdav_url", "webdav_from", "rd_token_from"]),
     ("Films you don't have", "Stremio addons, off until set (see [Finding and playing](playing.md#films-you-dont-have)).",
      ["sources", "sources_from", "sources_only"]),
     ("Scenes, reels and shows", "Scenes found for you, the reel, the guest tour, and your own films.",
@@ -64,7 +64,7 @@ checkout, or `/usr/share/doc/foyer/examples/` from the package).
 
 !!! note "Keys and logins"
     Some settings hold keys or point at files that do (`tmdb_key`, `gemini_key`, `opensubtitles_from`,
-    `webdav_url`). Keep those files to yourself (`chmod 600`). With `backup_to` set, `foyer.ini` is copied there too,
+    `webdav_url`, `rd_token_from`). Keep those files to yourself (`chmod 600`). With `backup_to` set, `foyer.ini` is copied there too,
     so use a private folder.
 
 """

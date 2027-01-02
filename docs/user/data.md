@@ -43,7 +43,8 @@ files there soon after it starts, then every hour when something changed, and ne
 ## What leaves this computer
 
 Your films never do, and neither do frames for face matching or scene search (both run here), theater-ctld's token,
-or your logins for WebDAV and addons (the player gets an address on Foyer, never the link). What does:
+or your logins for WebDAV and addons (the player gets an address on Foyer, never the link). Your Real-Debrid token
+goes only to Real-Debrid's API, and its signed links never reach a command line or a log. What does:
 
 | To | What | When |
 |---|---|---|
@@ -51,6 +52,7 @@ or your logins for WebDAV and addons (the player gets an address on Foyer, never
 | **Wikidata, Wikipedia** | TMDB and IMDb ids; article names | **On by default** (`subs = yes`), for films with thumbnails |
 | **Script Slug, IMSDb, Daily Script** | Titles and years | **On by default** (`subs = yes`), for films with subtitles kept; `pdftotext = off` leaves Script Slug out |
 | **OpenSubtitles** | The film's TMDB id; your login | With `opensubtitles_from` set |
+| **Real-Debrid's API and download hosts** | Your API token (to the API only); asks for your account's torrent list and a direct link for the file being rendered, then ranged reads of it | With `rd_token_from` set, while a sound lane renders |
 | **Cinemeta**, **your Stremio addons** | Your search words (Cinemeta); IMDb ids, with season and episode (addons) | With `sources` / `sources_from` set |
 | **Google Gemini** | Scene placement: title, year, running time, genres, synopsis, chapter names and 8–20 small frames per scene. Story reading: title, year, subtitle lines, plot and screenplay text | With a Gemini key (and, for stories, `shapes_gemini_tier`) |
 | **Your rclone remote** | The backed-up files above | With `backup_to` set |

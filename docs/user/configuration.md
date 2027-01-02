@@ -16,7 +16,7 @@ checkout, or `/usr/share/doc/foyer/examples/` from the package).
 
 !!! note "Keys and logins"
     Some settings hold keys or point at files that do (`tmdb_key`, `gemini_key`, `opensubtitles_from`,
-    `webdav_url`). Keep those files to yourself (`chmod 600`). With `backup_to` set, `foyer.ini` is copied there too,
+    `webdav_url`, `rd_token_from`). Keep those files to yourself (`chmod 600`). With `backup_to` set, `foyer.ini` is copied there too,
     so use a private folder.
 
 ## The library
@@ -82,12 +82,13 @@ Where Foyer keeps what it writes, and the optional copy off this disk.
 
 ## When the mount can't read a file
 
-A second way to read the same library folder.
+Other ways to read the same library folder.
 
 | Setting | Default | What it does |
 |---|---|---|
 | `webdav_url` | *(empty)* | Optional backup for files the mount can't read: the WebDAV address of the library folder (https://user:password@host/folder/). |
 | `webdav_from` | *(empty)* | Or a seekthumbs config holding it as [seekthumbs] read_url_base |
+| `rd_token_from` | *(empty)* | A file holding the API token: decypharr's config.json, or the token alone |
 
 ## Films you don't have
 

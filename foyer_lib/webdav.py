@@ -23,7 +23,12 @@ RECONNECT = "--stream-lavf-o=reconnect=1,reconnect_on_network_error=1,reconnect_
 
 
 class Unavailable(OSError):
-    """The WebDAV side doesn't give this file. The message never holds the address (it may carry a login or a signed link)."""
+    """The WebDAV side doesn't give this file. The message never holds the address (it may carry a login or a signed link).
+    `final`: asking again won't change the answer (Real-Debrid refusing a file, say)."""
+
+    def __init__(self, message, final=False):
+        super().__init__(message)
+        self.final = final
 
 
 def base_from_ini(path):
@@ -37,6 +42,9 @@ def base_from_ini(path):
 
 
 class WebDav:
+    retry_waits = RETRY_WAITS
+    renew_after = 0                              # dropped connections in a row before the link is asked for again (0: never)
+
     def __init__(self, base, library, timeout=20):
         u = urllib.parse.urlsplit(base)
         if u.scheme not in ("http", "https") or not u.hostname:
@@ -84,7 +92,7 @@ class WebDav:
             except Unavailable as e:
                 if str(e) == "HTTP 503" and busy:
                     wait = busy.pop(0)
-                elif str(e).startswith("HTTP "):     # an answer, not a dropped connection: asking again brings the same
+                elif e.final or str(e).startswith("HTTP "):   # an answer, not a dropped connection: asking again brings the same
                     raise
                 time.sleep(wait)
         return self._resolve(path)
@@ -150,15 +158,19 @@ class WebDav:
                 finally:
                     c.close()
             except Unavailable as e:
+                if e.final:
+                    raise
                 why, fresh = str(e), True
             except (http.client.HTTPException, OSError) as e:
                 why = type(e).__name__
             if pos > end:
                 return
             idle = 0 if pos > before else idle + 1
-            if idle > len(RETRY_WAITS):
+            if self.renew_after and idle >= self.renew_after:
+                fresh = True                     # this link keeps bringing nothing: ask for another
+            if idle > len(self.retry_waits):
                 raise Unavailable(why)
-            time.sleep(RETRY_WAITS[max(0, idle - 1)])
+            time.sleep(self.retry_waits[max(0, idle - 1)])
 
 
 def from_config(cfg):

@@ -117,6 +117,9 @@ seekthumbs_library =
 # Backup for films the mount can't read: the WebDAV address of the same folder, or a seekthumbs config that holds it.
 # webdav_url = https://user:password@dav.example.com/folder/
 # webdav_from = ~/.config/seekthumbs/config.ini
+# For rendered sound lanes: read files with Real-Debrid's own direct links, asked of its API (as decypharr does). A file
+# holding the API token: decypharr's config.json, or a file with the token alone. The token goes only to Real-Debrid.
+# rd_token_from = /opt/decypharr/config/config.json
 # How the best version is chosen (yes/no): the disc's own mix in the film's language over added Atmos/DTS:X remixes;
 # IMAX expanded-aspect editions over plain ones; read each release's tracks once (ffprobe, a few MB per file).
 prefer_original_audio = yes

@@ -78,8 +78,8 @@ A stretch no showing reached stays empty rather than showing silence.
 A film needn't be watched to get sound lanes. Foyer can have **orender** (Omniphony's renderer, the one the player
 uses) work out the film's own mix for your speaker layout, without playing anything.
 
-1. ffmpeg copies the audio track out (through Foyer's relay when it reads over WebDAV, so your login never appears on
-   a command line).
+1. ffmpeg copies the audio track out (through Foyer's relay when it reads with a Real-Debrid link or over WebDAV, so
+   no signed link or login ever appears on a command line).
 2. orender renders it to one channel per speaker, into a pipe (never PipeWire), from a temporary copy of Omniphony's
    config.
 3. ffmpeg measures each channel's peak and RMS once a second.
@@ -102,8 +102,11 @@ on a film's page reads the whole file; `render_every = 0` does so for every film
 skipping films already recorded. Any film has **Render the sound lanes** on its Score. Rendering stops the moment a film
 starts and begins again later.
 
-**When a copy can't be read**: if the WebDAV side refuses a copy that the mount can see, it is read through the mount
-(slower). When neither can read it, the next best copy is tried. The film's page names the first error.
+**How the file is read**: with `rd_token_from` set, through Real-Debrid's own direct link for the file, asked of its
+API (as decypharr does); then over WebDAV, when that is set; then through the mount (slower). A link whose host keeps
+dropping the connection is asked for again. Real-Debrid can't give a link for a file it keeps inside an archive (one
+link for a whole pack) or one it refuses (HTTP 451); those go on to WebDAV and the mount. When nothing can read a copy,
+the next best copy is tried. The film's page names the first error.
 
 **Set up**: `bash tools/render/install.sh`, then `foyer restart`. It takes the engine version your player already uses,
 downloads that release of [Omniphony](https://github.com/mgth/Omniphony), checks its SHA-256 against GitHub's, and
