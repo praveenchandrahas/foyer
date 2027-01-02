@@ -325,18 +325,20 @@ class OnThePicture(unittest.TestCase):
         self.assertEqual(len(shapes.osd([0.0] * 100).split("\n")), 3)          # flat, no marks, no now: still drawn
 
     def test_asked_from_mpv(self):
-        sent = []
+        sent, held = [], []
         pl = types.SimpleNamespace(now={"playing": True, "id": "a", "pos": 500.0},
-                                   command=lambda c, timeout=2.0: sent.append(c) or {"error": "success"})
+                                   command=lambda c, timeout=2.0: sent.append(c) or {"error": "success"},
+                                   overlay=lambda c, secs: sent.append(c) or held.append(secs) or {"error": "success"})
         film = {"id": "a", "kind": "film"}
         story = {"arc": [i / 99 for i in range(100)], "main_character": "Cooper",
                  "turning_points": {k: {"slice": s} for k, s in zip(("opportunity", "change_of_plans", "point_of_no_return", "major_setback", "climax"), (10, 30, 50, 70, 90))}}
         sh = types.SimpleNamespace(arcs=lambda t: {"secs": 1000}, story=lambda t: story,
                                    feeling=lambda t, a=None: (story["arc"], {"name": "Rags to riches"}, "story"))
-        cat = types.SimpleNamespace(player=pl, titles={"a": film}, shapes=sh, _shape_shown=0)
+        cat = types.SimpleNamespace(player=pl, titles={"a": film}, shapes=sh)
         self.assertTrue(catalog.Catalog.shape_in_player(cat))
         o = sent[0]
         self.assertEqual((o["name"], o["id"], o["format"], o["res_x"], o["res_y"]), ("osd-overlay", catalog.SHAPE_OSD, "ass-events", 1280, 720))
+        self.assertEqual(held, [shapes.OSD_S])                                 # on a connection held while it shows
         self.assertIn("Cooper's story · Rags to riches", o["data"])
         self.assertIn("\\pos(640,", o["data"].split("\n")[-1])                  # 500 of 1000 s
         sh.feeling = lambda t, a=None: None
