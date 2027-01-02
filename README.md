@@ -360,7 +360,7 @@ The game needs Spatial-Lab running (start it on the room page) and the player cl
 
 The method has its own package, [CastSpot](https://github.com/praveenchandrahas/CastSpot) (Apache-2.0; the models keep their own licence), for use outside Foyer: from the command line, from Python, or as a JSON-lines service. Foyer still runs its own copy of it (`tools/faces/`).
 
-Pause a film and Foyer names the cast members in the frame: in the player, on the picture for a few seconds, and on the page, in a panel above the now-playing bar with each actor's portrait, name and part (a card leads to the actor's page; the panel goes when the film goes on). **Who's on screen** in the bar asks at any moment, and so does a key in mpv: add `I script-message foyer-faces` to the player's `input.conf`.
+Pause a film and Foyer names the cast members in the frame: in the player, on the picture for a few seconds, and on the page, in a panel above the now-playing bar with each actor's portrait, name and part (a card leads to the actor's page; the panel goes when the film goes on). **Who's on screen** in the bar asks at any moment. No key in the player is needed: mpv's own `i`/`I` keep showing its information about the file.
 
 It doesn't recognise people in general. The library says which film is on and TMDB says who is in it, so a face only has to be told apart from that film's billed cast, about fifteen people:
 

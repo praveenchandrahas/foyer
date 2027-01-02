@@ -92,8 +92,8 @@ Whatever Foyer changed in the lab is put back at the end. Games go to `where.jso
     the feature isn't there.
 
 Pause a film and Foyer names the cast members in the frame, on the picture for a few seconds and in a panel on the page
-(portrait, name, part). **Who's on screen** in the bar, or ++i++ in mpv (`I script-message foyer-faces`), asks at any
-moment.
+(portrait, name, part). **Who's on screen** in Foyer's now-playing bar asks at any moment. No key in the player is
+needed, and none is suggested: mpv's ++i++ keeps showing its own information.
 
 It doesn't recognise people in general: the library knows the film, TMDB knows its billed cast, so each face only has
 to be told apart from about fifteen people. Portraits come from TMDB; faces are matched on this computer (about 0.17 s
