@@ -550,8 +550,9 @@ class GeminiClient:
         prompt = (f"These are frames from {title} ({year or ''}), about one every {int(round(step))} seconds, from "
                   f"{_fmt_stamp(frames[0][0])} to {_fmt_stamp(frames[-1][0])}; each frame is preceded by its time in the film.\n"
                   "Using the frames and what you know of the film, list the scenes in this stretch worth jumping to in a home "
-                  "theatre: spectacle, action, big sound or music, famous moments. Give 2 to 4, or fewer if the stretch has "
-                  "nothing worth it. For each, give the time label of the frame where it starts."
+                  "theatre: spectacle, action, big sound or music, famous or emotional moments. Give the 3 best in this "
+                  "stretch, even if they are quieter ones (a later step picks across the whole film), and rate each. For "
+                  "each, give the time label of the frame where it starts."
                   + ex + "\nNever give opening logos or end credits.\n"
                   'Return ONLY JSON: {"scenes": [{"name": "Short evocative title", "start": "H:MM:SS", '
                   '"why": "a few words", "strength": 1-5}]}')
@@ -672,9 +673,12 @@ def whole_film_scenes(client, t_name, year, dur, frames_for, existing, n, stretc
     if len(frames) < 10:
         return []
     per = max(1, int(stretch_s // step))
+    pieces = [frames[i:i + per] for i in range(0, len(frames), per)]
+    if len(pieces) > 1 and len(pieces[-1]) < per // 3:      # a few minutes left over: part of the stretch before
+        pieces[-2:] = [pieces[-2] + pieces[-1]]
     cands = []
-    for i in range(0, len(frames), per):
-        cands += _blocked_halves(lambda fr: client.stretch_scenes(t_name, year, fr, existing), frames[i:i + per], 6, log)
+    for piece in pieces:
+        cands += _blocked_halves(lambda fr: client.stretch_scenes(t_name, year, fr, existing), piece, 6, log)
     if not cands:
         return []
     cands.sort(key=lambda c: c["pos_s"])
