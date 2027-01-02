@@ -43,6 +43,7 @@ def base_from_ini(path):
 
 class WebDav:
     retry_waits = RETRY_WAITS
+    link_waits = LINK_WAITS
     renew_after = 0                              # dropped connections in a row before the link is asked for again (0: never)
 
     def __init__(self, base, library, timeout=20):
@@ -86,7 +87,7 @@ class WebDav:
         if not self.covers(path):
             raise Unavailable("not under the library")
         busy = list(BUSY_WAITS)
-        for wait in LINK_WAITS:
+        for wait in self.link_waits:
             try:
                 return self._resolve(path)
             except Unavailable as e:
@@ -166,8 +167,8 @@ class WebDav:
             if pos > end:
                 return
             idle = 0 if pos > before else idle + 1
-            if self.renew_after and idle >= self.renew_after:
-                fresh = True                     # this link keeps bringing nothing: ask for another
+            if self.renew_after and idle == self.renew_after:
+                fresh = True                     # this link keeps bringing nothing: ask for another, once a stall
             if idle > len(self.retry_waits):
                 raise Unavailable(why)
             time.sleep(self.retry_waits[max(0, idle - 1)])
