@@ -133,7 +133,9 @@ class Links(webdav.WebDav):
     """webdav.WebDav's reading, with the direct address asked of the API. A "path" is the file's path under the library."""
 
     retry_waits = (0.3, 1, 2, 4, 8, 15, 30, 30)  # the hosts reset in bursts that can last a minute
-    renew_after = 2                              # dropped connections in a row before a new link is asked for
+    link_waits = (1, 2, 4, 8, 15)                # a reset at the first byte is common: wait before giving up on a film
+    renew_after = 2                              # empty tries in a row before a new link is asked for
+    renew_gap = 20                               # seconds a new link is kept before another may replace it
 
     def __init__(self, client, library, timeout=30):
         self.client, self.library, self.timeout = client, library.rstrip("/"), timeout
@@ -141,6 +143,15 @@ class Links(webdav.WebDav):
         self.links, self.lock = {}, threading.Lock()
         self.listed, self.torrents, self.infos = 0.0, [], {}
         self.find_lock = threading.Lock()
+        self.direct, self.renew = {}, set()      # restricted link -> (direct link, when); paths whose link is to be renewed
+
+    def link(self, path, fresh=False):
+        """As WebDav.link, but a fresh link is asked of the API once, however many times the check is retried and however
+        many reads stall at once (the API's 250 calls a minute are shared with decypharr)."""
+        if fresh:
+            with self.lock:
+                self.renew.add(path)
+        return super().link(path, fresh)
 
     def _list(self, again=False):
         if again or time.time() - self.listed > LIST_TTL:
@@ -181,7 +192,14 @@ class Links(webdav.WebDav):
 
     def _address(self, path):
         try:
-            url = self.client.unrestrict(self.find(path))
+            restricted = self.find(path)
+            with self.lock:
+                had = self.direct.get(restricted)
+                renew = path in self.renew
+                self.renew.discard(path)
+            if had and time.time() - had[1] < (self.renew_gap if renew else LINK_TTL):
+                return had[0]
+            url = self.client.unrestrict(restricted)
         except RdAuthError as e:
             raise webdav.Unavailable(f"Real-Debrid refused the token ({e})", final=True) from None
         except RdRefused as e:
@@ -190,7 +208,15 @@ class Links(webdav.WebDav):
             raise webdav.Unavailable(str(e)) from None
         if urllib.parse.urlsplit(url).scheme not in ("https", "http"):
             raise webdav.Unavailable("Real-Debrid gave no link", final=True)
+        with self.lock:
+            self.direct[restricted] = (url, time.time())
+        if had:                                  # which download host: the resets come from some more than others
+            print(f"foyer: Real-Debrid link for {os.path.basename(path)} renewed: {_host(had[0])} -> {_host(url)}", flush=True)
         return url
+
+
+def _host(url):
+    return (urllib.parse.urlsplit(url).hostname or "?").split(".")[0]
 
 
 def token_from(path):

@@ -127,7 +127,7 @@ class Links(unittest.TestCase):
                 f.truncate(size)
         self.acc = Account(self)
         self.rd = realdebrid.Links(realdebrid.Client(TOKEN, base=self.acc.api, interval=0, sleep=lambda s: None), self.lib)
-        self.rd.retry_waits = (0, 0, 0, 0)
+        self.rd.retry_waits, self.rd.link_waits, self.rd.renew_gap = (0, 0, 0, 0), (0, 0), 0
 
     def path(self, rel):
         return os.path.join(self.lib, rel)
@@ -158,6 +158,15 @@ class Links(unittest.TestCase):
     def test_a_link_that_keeps_dropping_is_asked_for_again(self):
         self.acc.drops["/d/A11/f.mkv"] = 99
         self.assertEqual(self.read("Good Film/Good Film.mkv"), DATA)
+        self.assertEqual(len(self.acc.unrestricted), 2)
+
+    def test_a_host_that_keeps_dropping_costs_one_new_link_a_stall_not_one_a_try(self):
+        self.acc.drops = type("All", (dict,), {"get": lambda s, k: 1, "__getitem__": lambda s, k: 1, "__setitem__": lambda s, k, v: None})()
+        with self.assertRaises(webdav.Unavailable):
+            self.read("Good Film/Good Film.mkv")
+        self.assertEqual(len(self.acc.unrestricted), 2)                       # the first link, and one renewal
+        self.rd.renew_gap = 60
+        self.rd.link(self.path("Good Film/Good Film.mkv"), fresh=True)       # a renewal soon after another: kept
         self.assertEqual(len(self.acc.unrestricted), 2)
 
     def test_an_expired_link_is_asked_for_again(self):
