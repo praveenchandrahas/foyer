@@ -64,7 +64,7 @@ priority), keeps it while it is useful (the face helper is pinged while a ready 
 0.17 s), and the helper exits by itself after its idle time (5 minutes). If it left just as Foyer asked, Foyer starts
 it once more. Without the helper installed, the feature says how to install it and nothing else changes.
 
-**To add a helper**: copy the shape of `tools/scenesearch/` (an `install.sh` that makes a venv and fetches models
-with checksums, a `foyer_<name>.py` that answers JSON lines and exits when idle), add a stand-in with the same
+**To add a helper**: copy the shape of `tools/scenesearch/` (an `install.sh` that makes a venv and fetches its
+packages and model, a `foyer_<name>.py` that answers JSON lines and exits when idle), add a stand-in with the same
 protocol in `tests/fake_<name>_helper.py`, and a module in `foyer_lib/` that starts it, asks it, and reports
 `installed()` and `status()`.

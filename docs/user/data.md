@@ -42,18 +42,18 @@ files there soon after it starts, then every hour when something changed, and ne
 
 ## What leaves this computer
 
-Nothing is sent anywhere unless the feature that needs it is set up.
+Your films never do, and neither do frames for face matching or scene search (both run here), theater-ctld's token,
+or your logins for WebDAV and addons (the player gets an address on Foyer, never the link). What does:
 
 | To | What | When |
 |---|---|---|
 | **TMDB** | Titles and years to match; requests for details, images and cast portraits | With a TMDB key |
-| **Cinemeta**, **your Stremio addons** | Your search words (Cinemeta); IMDb ids, with season and episode (addons) | With `sources` / `sources_from` set |
+| **Wikidata, Wikipedia** | TMDB and IMDb ids; article names | **On by default** (`subs = yes`), for films with thumbnails |
+| **Script Slug, IMSDb, Daily Script** | Titles and years | **On by default** (`subs = yes`), for films with subtitles kept; `pdftotext = off` leaves Script Slug out |
 | **OpenSubtitles** | The film's TMDB id; your login | With `opensubtitles_from` set |
-| **Wikidata, Wikipedia** | TMDB and IMDb ids; article names | With subtitles being collected |
-| **Script Slug, IMSDb, Daily Script** | Titles and years | With subtitles kept |
+| **Cinemeta**, **your Stremio addons** | Your search words (Cinemeta); IMDb ids, with season and episode (addons) | With `sources` / `sources_from` set |
 | **Google Gemini** | Scene placement: title, year, running time, genres, synopsis, chapter names and 8–20 small frames per scene. Story reading: title, year, subtitle lines, plot and screenplay text | With a Gemini key (and, for stories, `shapes_gemini_tier`) |
-| **GitHub** | Downloading orender's release | When you run `tools/render/install.sh` |
 | **Your rclone remote** | The backed-up files above | With `backup_to` set |
+| **GitHub, PyPI, PyTorch, Hugging Face** | Downloads of orender, the helpers' packages and their models | Only when you run a helper's `install.sh` |
 
-What never leaves: your films, frames for face matching and scene search (both run here), theater-ctld's token, and
-your logins for WebDAV and addons (the player gets an address on Foyer, never the link).
+`subs = no` turns off the story's inputs: subtitles, plots and screenplays.

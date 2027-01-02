@@ -15,7 +15,11 @@ change, and how. Anything not listed here, Foyer doesn't touch.
 | Omniphony's layout (`~/.config/omniphony/config.yaml`) | Speaker positions | The room in 3D, Where was that? |
 | mpv-shelf's history | Watched and resume positions | Continue Watching, shared with the player |
 | TMDB (internet) | Details, posters, cast, crew | The catalogue, Who's on screen |
-| Gemini (internet, optional, your key) | Scene suggestions and frame choices | Automatic scenes |
+| Gemini (internet, optional, your key) | Scene suggestions and frame choices; story readings | Automatic scenes, story shapes |
+| OpenSubtitles (internet, optional, your account) | Subtitle files by TMDB id | Story shapes, Find a sound, Booth's next sound |
+| Wikidata and Wikipedia (internet, on with `subs`) | Each film's article and its plot section | Story shapes |
+| Script Slug, IMSDb, Daily Script (internet, on with `subs`) | Screenplays, kept only when they match the subtitles | Story shapes |
+| Cinemeta (internet, with addons set) | Search results for titles not in the library | Films you don't have |
 | Stremio addons (optional, your list) | Links for films you don't have | Films you don't have |
 
 ## What it can change, and how

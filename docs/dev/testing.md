@@ -8,7 +8,7 @@ node --check web/app.js && node tests/match.test.js
 
 ## What is tested, and how
 
-- **Unit tests** (`tests/test_*.py`, `unittest`, about 460 of them) run without network, without a library and
+- **Unit tests** (`tests/test_*.py`, `unittest`) run without network, without a library and
   without numpy. They are run with `-W error::ResourceWarning`, so a socket or file left open fails the test.
 - **External programs are stood in for**, never called: theater-ctld and mpv by small socket and HTTP servers inside
   the tests, the helpers by `tests/fake_faces_helper.py` and `tests/fake_scenesearch_helper.py` (same protocol, no
