@@ -47,7 +47,7 @@ A key bound in the player's `input.conf` to `script-message foyer-…` arrives o
 | Message | Callback | Does |
 |---|---|---|
 | `foyer-mark` | `on_mark(path, pos, info)` | Saves a scene. |
-| `foyer-faces` | `on_faces()` | Who's on screen. |
+| `foyer-faces` | `on_faces()` | Who's on screen. Understood, but no key is suggested for it: the author keeps mpv's `i`/`I`, and the names come up on pause anyway. |
 | `foyer-shape` | `on_shape()` | The film's shape on the picture. |
 | `foyer-go-on` | `on_go_on` | Go on from another copy (bound by Foyer itself while a film is stuck). |
 

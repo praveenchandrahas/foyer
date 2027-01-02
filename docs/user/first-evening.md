@@ -49,7 +49,6 @@ A few things are done from the player itself. Add these lines to the player's `i
 ```
 M script-message foyer-mark
 k script-message foyer-shape
-I script-message foyer-faces
 ```
 
 !!! warning "Which input.conf?"
