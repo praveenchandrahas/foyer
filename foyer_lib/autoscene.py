@@ -21,6 +21,10 @@ from concurrent.futures import ThreadPoolExecutor
 from . import fingerprint, scenefind, seekpack
 
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+LOW_RES = "MEDIA_RESOLUTION_LOW"      # the whole-film search's pictures: a quarter of the tokens, enough for 400 px frames
+STRETCH_S = 1200                      # the whole-film search shows Gemini 20 minutes of the film a call
+MAX_FRAMES = 420                      # at most this many frames of one film (every 20 s up to 2 h 20 min, sparser beyond)
+NEAR_S = 120.0                        # a scene this close to one already saved is taken to be the same scene
 
 
 class AuthError(Exception):
@@ -33,6 +37,11 @@ class RateLimitError(Exception):
 
 class ApiError(Exception):
     """Other HTTP or response parsing error from Gemini API."""
+
+
+class Blocked(ApiError):
+    """Gemini gave no answer for this request (promptFeedback.blockReason, e.g. PROHIBITED_CONTENT on a stretch of
+    frames). The request is still billed; a smaller piece of it usually goes through."""
 
 
 class ModelError(ApiError):
@@ -275,6 +284,17 @@ def extract_frames(path, times, seekthumbs_store="", seekthumbs_lib="", sib_path
     return sorted(found.items(), key=lambda kv: kv[0])
 
 
+def scene_count(dur):
+    """(fewest, most) scenes to ask Gemini for, by runtime. Not every suggestion is placed (about one in three was on
+    2 Jan 2027), so it is asked for more than a film should end up with: 2-3 left most films with one or two."""
+    dur = float(dur or 0)
+    if dur >= 11100:                             # 3 h 05 min and more
+        return 10, 12
+    if dur >= 8400:                              # 2 h 20 min and more
+        return 8, 10
+    return 6, 8
+
+
 def _extract_json(text):
     """Parse JSON from a Gemini text response (stripping accidental code fences)."""
     s = (text or "").strip()
@@ -306,7 +326,7 @@ class GeminiClient:
         self.timeout = timeout
         self.usage = {"calls": 0, "in": 0, "out": 0, "thinking": 0, "model": None}    # what this client has asked, for the cost
 
-    def _call(self, parts, temperature=0.2):
+    def _call(self, parts, temperature=0.2, media_resolution=None):
         if not self.api_key:
             raise AuthError("Gemini API key is not configured")
         url = f"{GEMINI_BASE}/{self.model}:generateContent"
@@ -317,6 +337,8 @@ class GeminiClient:
                 "responseMimeType": "application/json",
             },
         }
+        if media_resolution:                      # MEDIA_RESOLUTION_LOW: 264 tokens a picture instead of about 1,100
+            payload["generationConfig"]["mediaResolution"] = media_resolution
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
@@ -371,6 +393,11 @@ class GeminiClient:
         self.usage["thinking"] += u.get("thoughtsTokenCount") or 0
         self.usage["model"] = body.get("modelVersion") or self.usage["model"]
         candidates = body.get("candidates") or []
+        block = (body.get("promptFeedback") or {}).get("blockReason")
+        if block or (candidates and not candidates[0].get("content") and candidates[0].get("finishReason") in
+                     ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "IMAGE_SAFETY", "OTHER")):
+            self.usage["blocked"] = self.usage.get("blocked", 0) + 1
+            raise Blocked(f"Gemini gave no answer ({block or candidates[0].get('finishReason')})")
         if not candidates:
             raise ApiError("Gemini returned no candidates")
         c_parts = (candidates[0].get("content") or {}).get("parts") or []
@@ -385,18 +412,10 @@ class GeminiClient:
     def propose_scenes(self, title, year, dur, overview="", genres=(), chapters=(), clip_names=(), existing_scenes=()):
         """Stage 1: ask Gemini for iconic home-theater reference scenes and search windows.
 
-        Scales the number of scenes by runtime so epics get rich coverage:
-          - < 2h20m (< 8400s): 2–3 scenes
-          - 2h20m–3h05m (8400–11099s): 4–5 scenes
-          - 3h05m+ (>= 11100s): 6–8 scenes
+        How many depends on the runtime (scene_count).
         """
         dur = float(dur or 0)
-        if dur >= 11100:
-            min_n, max_n = 6, 8
-        elif dur >= 8400:
-            min_n, max_n = 4, 5
-        else:
-            min_n, max_n = 2, 3
+        min_n, max_n = scene_count(dur)
         chap_lines = []
         for c in (chapters or [])[:40]:
             pos = int(round(float(c.get("pos") or 0)))
@@ -510,6 +529,184 @@ class GeminiClient:
             "reason": str(data.get("reason") or "")[:200],
         }
 
+    # ---------------- whole-film search: Gemini sees the film as a strip of frames and picks what is there
+
+    def _frame_parts(self, frames):
+        parts = []
+        for t, jpg in frames:
+            parts.append({"text": _fmt_stamp(t)})
+            parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(jpg).decode("ascii")}})
+        return parts
+
+    def stretch_scenes(self, title, year, frames, existing=()):
+        """Scenes that start inside one stretch of the film, from its frames: [{"name", "pos_s", "why", "strength"}]."""
+        if not frames:
+            return []
+        step = frames[1][0] - frames[0][0] if len(frames) > 1 else 20
+        ex = ""
+        if existing:
+            ex = ("\nThe viewer already has these scenes; don't give them again:\n" +
+                  "\n".join(f"  - {sc.get('name', 'Scene')} @ {_fmt_stamp(sc.get('pos', 0))}" for sc in existing[:30]))
+        prompt = (f"These are frames from {title} ({year or ''}), about one every {int(round(step))} seconds, from "
+                  f"{_fmt_stamp(frames[0][0])} to {_fmt_stamp(frames[-1][0])}; each frame is preceded by its time in the film.\n"
+                  "Using the frames and what you know of the film, list the scenes in this stretch worth jumping to in a home "
+                  "theatre: spectacle, action, big sound or music, famous moments. Give 2 to 4, or fewer if the stretch has "
+                  "nothing worth it. For each, give the time label of the frame where it starts."
+                  + ex + "\nNever give opening logos or end credits.\n"
+                  'Return ONLY JSON: {"scenes": [{"name": "Short evocative title", "start": "H:MM:SS", '
+                  '"why": "a few words", "strength": 1-5}]}')
+        data = self._call([{"text": prompt}] + self._frame_parts(frames), temperature=0.2, media_resolution=LOW_RES)
+        out = []
+        for item in (data.get("scenes") if isinstance(data, dict) else None) or []:
+            if not isinstance(item, dict) or not str(item.get("name") or "").strip():
+                continue
+            pos = _parse_stamp(item.get("start"))
+            if pos is None or pos < frames[0][0] - step or pos > frames[-1][0] + step:
+                continue
+            try:
+                strength = int(item.get("strength") or 3)
+            except (TypeError, ValueError):
+                strength = 3
+            out.append({"name": str(item["name"]).strip()[:80], "pos_s": float(pos),
+                        "why": str(item.get("why") or "")[:120], "strength": max(1, min(5, strength))})
+        return out
+
+    def pick_scenes(self, title, year, dur, candidates, existing, n):
+        """Text only: the best `n` of the candidates, spread across the film. Returns indexes into `candidates`."""
+        lines = [f"  {i}: {c['name']} @ {_fmt_stamp(c['pos_s'])} (strength {c['strength']}; {c['why']})" for i, c in enumerate(candidates)]
+        ex = ""
+        if existing:
+            ex = "\nThe viewer already has:\n" + "\n".join(f"  - {sc.get('name', 'Scene')} @ {_fmt_stamp(sc.get('pos', 0))}" for sc in existing[:30])
+        prompt = (f"Candidate scenes found in {title} ({year or ''}), runtime {_fmt_stamp(dur)}:\n" + "\n".join(lines) + ex +
+                  f"\nChoose the best {n} for a home theatre: the most memorable, spread across the film, no two the same "
+                  "scene, none repeating what the viewer already has. Fewer is fine if the rest are weak.\n"
+                  'Return ONLY JSON: {"picks": [0, 3, 5]}')
+        data = self._call([{"text": prompt}], temperature=0.1)
+        out = []
+        for i in (data.get("picks") if isinstance(data, dict) else None) or []:
+            try:
+                i = int(i)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= i < len(candidates) and i not in out:
+                out.append(i)
+        return out[:n]
+
+    def check_scenes(self, title, year, groups):
+        """A closer look: `groups` is [(name, frames around the picked time)]. For each, whether the scene is in its frames
+        and where it starts: [{"here": bool, "pos_s": float or None}] in the same order."""
+        parts = [{"text": (f"Below are {len(groups)} scenes of {title} ({year or ''}). For each, frames around where it was "
+                           "thought to start, each preceded by its time. Say whether the scene is really in its frames and, "
+                           "if so, the time label of the frame where it starts.\n"
+                           'Return ONLY JSON: {"checks": [{"n": 1, "here": true, "start": "H:MM:SS"}]}')}]
+        for i, (name, frames) in enumerate(groups, 1):
+            parts.append({"text": f"Scene {i}: {name}"})
+            parts += self._frame_parts(frames)
+        data = self._call(parts, temperature=0.1, media_resolution=LOW_RES)
+        got = {}
+        for c in (data.get("checks") if isinstance(data, dict) else None) or []:
+            try:
+                got[int(c.get("n"))] = c
+            except (TypeError, ValueError, AttributeError):
+                continue
+        out = []
+        for i, (name, frames) in enumerate(groups, 1):
+            c = got.get(i) or {}
+            pos = _parse_stamp(c.get("start")) if c.get("here") else None
+            if pos is not None and frames and not (frames[0][0] - 30 <= pos <= frames[-1][0] + 30):
+                pos = None
+            out.append({"here": bool(c.get("here")) and pos is not None, "pos_s": pos})
+        return out
+
+
+def _parse_stamp(text):
+    """'1:02:03' or '2:03' as seconds, or None."""
+    try:
+        bits = [int(float(x)) for x in str(text or "").strip().split(":")]
+    except ValueError:
+        return None
+    if not bits or len(bits) > 3 or any(b < 0 for b in bits):
+        return None
+    sec = 0
+    for b in bits:
+        sec = sec * 60 + b
+    return float(sec)
+
+
+def whole_film_count(dur):
+    """How many new scenes the whole-film search aims for, by runtime."""
+    dur = float(dur or 0)
+    if dur < 1800:
+        return 0                                  # demo clips and shorts: nothing to search
+    if dur < 4800:
+        return 6
+    if dur < 8400:
+        return 10
+    if dur < 11100:
+        return 12
+    return 14
+
+
+def _blocked_halves(fn, items, min_len, log):
+    """fn(items) -> list; when Gemini won't answer for a piece, try its halves, down to min_len items."""
+    try:
+        return fn(items)
+    except Blocked as e:
+        if len(items) < 2 * min_len:
+            log(f"{e}; left out")
+            return []
+        mid = len(items) // 2
+        log(f"{e}; trying it in two halves")
+        return _blocked_halves(fn, items[:mid], min_len, log) + _blocked_halves(fn, items[mid:], min_len, log)
+
+
+def whole_film_scenes(client, t_name, year, dur, frames_for, existing, n, stretch_s=STRETCH_S, max_frames=MAX_FRAMES,
+                      trace=None, log=lambda m: None):
+    """Gemini looks at the whole film as frames (a stretch of `stretch_s` a call, low picture resolution), lists what it
+    sees worth jumping to, picks the best `n`, then checks each pick on the frames around it. Returns the placed scenes
+    [{"name", "pos"}]; `trace` (a list) gets every candidate and what became of it."""
+    trace = [] if trace is None else trace
+    step = max(20.0, float(dur) / max_frames)
+    times = [round(step * k, 1) for k in range(1, int((float(dur) - 30) // step) + 1)]
+    frames = frames_for(times)
+    if len(frames) < 10:
+        return []
+    per = max(1, int(stretch_s // step))
+    cands = []
+    for i in range(0, len(frames), per):
+        cands += _blocked_halves(lambda fr: client.stretch_scenes(t_name, year, fr, existing), frames[i:i + per], 6, log)
+    if not cands:
+        return []
+    cands.sort(key=lambda c: c["pos_s"])
+    picked = client.pick_scenes(t_name, year, dur, cands, existing, n) if len(cands) > n else list(range(len(cands)))
+    for i, c in enumerate(cands):
+        trace.append(dict(c, why=None if i in picked else "not picked"))
+    picks = [cands[i] for i in sorted(picked, key=lambda i: cands[i]["pos_s"])]
+    # a closer look: the frames a minute either side of each pick, shown on their own, as a second opinion
+    groups = []
+    for c in picks:
+        near = [x for x in frames if abs(x[0] - c["pos_s"]) <= max(60.0, 3 * step)]
+        groups.append((c["name"], near))
+    pairs = list(zip(picks, groups))
+    checked = _blocked_halves(lambda ps: list(zip(ps, client.check_scenes(t_name, year, [g for _, g in ps]))), pairs, 1, log)
+    out = []
+    for (c, _), res in checked:
+        tr = next(x for x in trace if x["name"] == c["name"] and x["pos_s"] == c["pos_s"])
+        if not res["here"]:
+            tr["why"] = "the closer look didn't find it"
+            continue
+        pos = res["pos_s"]
+        if any(abs(pos - o["pos"]) < NEAR_S for o in out):
+            tr["why"] = "the same scene as another pick"
+            continue
+        tr["why"], tr["pos"] = "placed", pos
+        out.append({"name": c["name"], "pos": pos, "trace": tr})
+    for (c, _) in pairs:
+        tr = next(x for x in trace if x["name"] == c["name"] and x["pos_s"] == c["pos_s"])
+        if tr["why"] is None:
+            tr["why"] = "Gemini gave no answer for its frames"
+    return out
+
 
 def _refine_scene(client, title_rec, rel, sib_paths, cfg, scene_name, cue, approx_pos, dur, window=90.0, allow_ffmpeg=True, bd3d_path=""):
     m = title_rec.get("meta") or {}
@@ -537,16 +734,23 @@ def _refine_scene(client, title_rec, rel, sib_paths, cfg, scene_name, cue, appro
     return None
 
 
-def locate_in_window(client, t_name, year, prop, dur, frames_for, n_pass_a=12, n_pass_b=8):
+def locate_in_window(client, t_name, year, prop, dur, frames_for, n_pass_a=12, n_pass_b=8, trace=None):
     """Gemini's two-pass placement of one proposed scene inside its search window: frames across the window, then frames
-    around the first pick. The start time, or None when Gemini isn't at least moderately sure."""
+    around the first pick. The start time, or None when Gemini isn't at least moderately sure. `trace` (a dict), when
+    given, gets what each pass answered, so a dropped suggestion says why."""
+    trace = {} if trace is None else trace
     s, e = prop["start_s"], prop["end_s"]
     step_a = (e - s) / max(1, n_pass_a - 1) if e > s else 0.0
+    trace.update(window=[round(s), round(e)], step_s=round(step_a))
     frames_a = frames_for(_sample_times(s, e, n_pass_a))
+    trace["frames_a"] = len(frames_a or [])
     if not frames_a:
+        trace["why"] = "no frames"
         return None
     res_a = client.locate_scene(t_name, year, prop["name"], prop["visual_cue"], frames_a)
+    trace["a"] = {k: res_a.get(k) for k in ("found", "pos_s", "confidence", "reason")}
     if not res_a["found"] or res_a["confidence"] not in ("high", "medium"):
+        trace["why"] = "not found" if not res_a["found"] else f"{res_a['confidence']} confidence"
         return None
     pos = res_a["pos_s"]
     if step_a > 25.0:
@@ -555,7 +759,11 @@ def locate_in_window(client, t_name, year, prop, dur, frames_for, n_pass_a=12, n
         frames_b = frames_for(_sample_times(rb_start, rb_end, n_pass_b))
         if frames_b:
             res_b = client.locate_scene(t_name, year, prop["name"], prop["visual_cue"], frames_b)
-            if res_b["found"] and res_b["confidence"] in ("high", "medium"):
+            trace["b"] = {k: res_b.get(k) for k in ("found", "pos_s", "confidence", "reason")}
+            if not res_b["found"]:                 # the closer look didn't see it: pass A's answer isn't kept
+                trace["why"] = "the closer look didn't find it"
+                return None
+            if res_b["confidence"] in ("high", "medium"):
                 pos = res_b["pos_s"]
     return pos
 
@@ -680,6 +888,36 @@ def _discover(cat, tid, force, client, allow_ffmpeg):
     m = t.get("meta") or {}
     t_name = m.get("title") or t.get("title") or ""
     year = m.get("year") or t.get("year")
+    hdr = "HDR" in (rel.get("chips") or []) or "DV" in (rel.get("chips") or []) or bool((rel.get("video") or {}).get("hdr"))
+
+    # ---------------- the whole-film search, when seekthumbs has the film's frames (no stream reads at all)
+    if has_st and (cfg.get("scene_search") or "whole") == "whole":
+        n = whole_film_count(dur)
+        if not n:
+            return {"ok": True, "added": [], "method": "none", "message": "Too short for a scene search"}
+
+        def pack_frames(times):
+            return extract_frames(rel["path"], times, store_dir, store_lib, sib_paths=sib_paths, allow_ffmpeg=False)
+
+        trace = []
+        placed = whole_film_scenes(client, t_name, year, dur, pack_frames, existing, n, trace=trace,
+                                   log=lambda msg: print(f"foyer: scenes in {t_name}: {msg}", flush=True))
+        added = []
+        for sc in placed:
+            if cat.store.has_scene_near(tid, sc["pos"], tol=NEAR_S):
+                sc["trace"]["why"] = f"within {int(NEAR_S)} s of a scene it already has"
+                continue
+            sid = cat.store.add_scene(tid, sc["name"], sc["pos"], rel["id"], source="Gemini Vision", dur=dur)
+            added.append({"sid": sid, "name": sc["name"], "pos": sc["pos"]})
+        for tr in trace:
+            print(f"foyer: scenes in {t_name}: {tr['name']!r} @ {_fmt_stamp(tr['pos_s'])}: {tr.get('why')}", flush=True)
+        cat.store.record_scene_attempt(tid, "ok" if added else "empty", method="gemini", count=len(added))
+        if added:
+            cat.assemble()
+        return {"ok": True, "added": added, "method": "gemini", "search": "whole film", "tried": trace,
+                "message": (f"Added {len(added)} scene{'s' if len(added) != 1 else ''} with Gemini Vision" if added
+                            else "No scenes found")}
+
     if allow_ffmpeg:
         chapters = cat.chapters(rel["id"]) if hasattr(cat, "chapters") else []
     else:
@@ -693,30 +931,37 @@ def _discover(cat, tid, force, client, allow_ffmpeg):
         clip_names=clip_names,
         existing_scenes=existing,
     )
-    hdr = "HDR" in (rel.get("chips") or []) or "DV" in (rel.get("chips") or []) or bool((rel.get("video") or {}).get("hdr"))
     n_pass_a = 12 if has_st else 8
     n_pass_b = 8 if has_st else 5
     ff_workers = 6 if not has_st else 4
     ff_timeout = 45 if not has_st else 60
-    max_n = 8 if dur >= 11100 else (5 if dur >= 8400 else 3)
+    max_n = scene_count(dur)[1]
 
     def frames_for(times):
         return extract_frames(rel["path"], times, store_dir, store_lib, sib_paths=sib_paths, hdr=hdr, workers=ff_workers,
                               allow_ffmpeg=allow_ffmpeg, ffmpeg_timeout=ff_timeout, ffmpeg_tries=1, bd3d_path=bd3d_path)
 
-    added = []
+    added, tried = [], []
     for prop in proposals[:max_n]:
-        pos = locate_in_window(client, t_name, year, prop, dur, frames_for, n_pass_a, n_pass_b)
+        tr = {"name": prop["name"], "cue": prop.get("visual_cue")}
+        tried.append(tr)
+        pos = locate_in_window(client, t_name, year, prop, dur, frames_for, n_pass_a, n_pass_b, trace=tr)
         if pos is None:
             continue
-        if cat.store.has_scene_near(tid, pos, tol=45.0):
+        tr["pos"] = round(pos, 1)
+        if cat.store.has_scene_near(tid, pos, tol=NEAR_S):
+            tr["why"] = f"within {int(NEAR_S)} s of a scene it already has"
             continue
         sid = cat.store.add_scene(tid, prop["name"], pos, rel["id"], source="Gemini Vision", dur=dur)
         added.append({"sid": sid, "name": prop["name"], "pos": pos})
+        tr["why"] = "added"
+    for tr in tried:
+        print(f"foyer: scenes in {t_name}: {tr['name']!r}: {tr.get('why')} (window {tr.get('window')}, "
+              f"pass A {tr.get('a')}, pass B {tr.get('b')})", flush=True)
 
     cat.store.record_scene_attempt(tid, "ok" if added else "empty", method="gemini", count=len(added))
     if added:
         cat.assemble()
-        return {"ok": True, "added": added, "method": "gemini",
+        return {"ok": True, "added": added, "method": "gemini", "tried": tried,
                 "message": f"Added {len(added)} scene{'s' if len(added) != 1 else ''} with Gemini Vision"}
-    return {"ok": True, "added": [], "method": "gemini", "message": "No high-confidence scenes found"}
+    return {"ok": True, "added": [], "method": "gemini", "tried": tried, "message": "No high-confidence scenes found"}

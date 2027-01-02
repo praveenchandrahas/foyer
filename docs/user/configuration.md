@@ -112,6 +112,7 @@ Scenes found for you, the reel, the guest tour, and your own films.
 | `gemini_key` | *(empty)* | Or set GEMINI_API_KEY / GOOGLE_API_KEY |
 | `gemini_key_from` | *(empty)* | Optional path to an ini ([gemini] api_key) or plain key file |
 | `gemini_model` | `gemini-flash-lite-latest` | The model that places scenes (auto_scenes with a key) |
+| `scene_search` | `whole` | Whole: Gemini looks over the whole film (needs seekthumbs frames); windows: guessed stretches |
 | `reel_scene` | `180` | Seconds a scene without an end of its own plays in a reel |
 | `tour_s` | `300` | The guest tour: about this many seconds in all |
 | `intros` | *(empty)* | Your own films: folders whose videos form the Intros section (grouped by the [intros] section, else by their title tag). |

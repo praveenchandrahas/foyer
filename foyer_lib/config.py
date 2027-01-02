@@ -95,6 +95,7 @@ DEFAULTS = {
     "gemini_key": "",                    # or set GEMINI_API_KEY / GOOGLE_API_KEY
     "gemini_key_from": "",               # optional path to an ini ([gemini] api_key) or plain key file
     "gemini_model": "gemini-flash-lite-latest",   # the model that places scenes (auto_scenes with a key)
+    "scene_search": "whole",             # whole: Gemini looks over the whole film (needs seekthumbs frames); windows: guessed stretches
     "shapes_gemini_tier": "off",         # the story reader by Gemini: off | free | paid (the key's project's tier, said, not guessed)
     "shapes_gemini_model": "",           # the model it reads with (empty: gemreader.DEFAULT_MODEL)
     "scenebook": "",                     # your scene-book JSON (the format: scenebook.example.json); none ships
