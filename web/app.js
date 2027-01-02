@@ -2708,7 +2708,7 @@ const monthOf = (at) => new Date(at * 1000).toLocaleDateString(undefined, { mont
 function recordTile(r) {
   if (r.value == null) return `<div class="rec-tile none"><div class="k">${esc(r.label)}</div><div class="v">—</div><div class="s">nothing read yet</div></div>`;
   const when = new Date(r.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-  return `<a class="rec-tile" href="#/t/${esc(r.tid)}" ${tipAttrs(r.label, r.how)}><div class="k">${esc(r.label)}</div><div class="v">${esc(r.text)}</div>
+  return `<a class="rec-tile" href="${r.tid ? `#/t/${esc(r.tid)}` : "#/tickets"}" ${tipAttrs(r.label, r.how)}><div class="k">${esc(r.label)}</div><div class="v">${esc(r.text)}</div>
     <div class="s">${esc(r.title || "")} · ${esc(when)}</div><div class="s">${r.was != null ? `beat ${esc(r.was_text)}` : "the first, so far unbeaten"}</div></a>`;
 }
 function ticketHtml(x, labels) {
@@ -2724,11 +2724,13 @@ function ticketHtml(x, labels) {
   const line2 = [`${fmtLong(x.secs)} played`, x.to ? `${fmtTime(x.from)} to ${fmtTime(x.to)}` : "", pk.length ? `peaks ${pk.join(" · ")} dBFS` : "",
     typeof rc.stalls === "number" ? (rc.stalls ? `${rc.stalls} stall${rc.stalls === 1 ? "" : "s"}` : "no stalls") : ""].filter(Boolean).join(" · ");
   const recs = x.records.map((id) => `<span class="rec-badge">${esc(labels[id] || id)}</span>`).join("");
-  const art = s ? (img(s.p, "w185") || thumb(s)) : null;
+  const how = [x.scene ? "From a scene" : "", x.streamed ? "Streamed" : ""].filter(Boolean)
+    .map((w) => `<span class="tk-how">${esc(w)}</span>`).join("");
+  const art = s ? (img(s.p, "w185") || thumb(s)) : img(x.poster, "w185");
   return `<a class="ticket${x.records.length ? " rec" : ""}" href="${s ? `#/t/${esc(x.id)}` : "#/tickets"}">
     <div class="tk-stub"><span>Admit one</span><b>No. ${String(x.no).padStart(4, "0")}</b></div>
     <div class="tk-main"><div class="tk-art">${s ? ph(s, s.t) : ""}${imgTag(art, x.title)}</div>
-      <div class="tk-body"><div class="tk-when">${esc(date)} · ${esc(clock)}</div><div class="tk-t">${esc(name)}${x.year ? ` <span>(${esc(x.year)})</span>` : ""}</div>
+      <div class="tk-body"><div class="tk-when">${esc(date)} · ${esc(clock)}</div><div class="tk-t">${esc(name)}${x.year ? ` <span>(${esc(x.year)})</span>` : ""}${how}</div>
         ${bar}<div class="tk-s">${esc(line2)}</div>${recs ? `<div class="tk-recs">${recs}</div>` : ""}</div></div></a>`;
 }
 async function vTickets() {

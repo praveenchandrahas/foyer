@@ -295,7 +295,7 @@ class Online:
 
     @staticmethod
     def info(c):
-        return {"title": c["title"], "poster": c.get("poster"), "backdrop": c.get("backdrop"), "kind": "stream"}
+        return {"title": c["title"], "poster": c.get("poster"), "backdrop": c.get("backdrop"), "kind": "stream", "imdb": c.get("vid")}
 
     def by_path(self, path):
         return next((self.info(c) for c in list(self.played.values()) if self.path(c) == path), None)

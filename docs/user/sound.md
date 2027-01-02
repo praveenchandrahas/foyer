@@ -129,9 +129,11 @@ say which you preferred: room correction on/off, or two flavours of an upmix.
 
 ## The ticket wall
 
-**Tickets** in the top bar has a stub for each showing (a film, concert or episode played 10 minutes or more): when,
-how long, from where to where, the loudest sub and ceiling peaks, any stalls. The barcode is the film's picture lane
-over the stretch you watched.
+**Tickets** in the top bar has a stub for each showing (a film, concert or episode played 10 minutes or more, also one
+streamed from Discover before it is in your library): when, how long, from where to where, the loudest sub and ceiling
+peaks, any stalls. The barcode is the film's picture lane over the stretch you watched. A film played from one of its
+scenes gets a stub marked **From a scene** after a minute; it counts towards the records only from 10 minutes. A streamed
+film's stub says **Streamed** and shows TMDB's poster until the film reaches the library.
 
 Above the wall are the **room's records**: longest sitting, hardest sub hit, loudest ceiling, busiest ceiling, most
 showings in an evening, latest start, longest clean showing. Each ticket shows the records it broke at the time.

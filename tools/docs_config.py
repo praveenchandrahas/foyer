@@ -22,7 +22,7 @@ GROUPS = [
     ("Which copy plays", "How the best version of a film is chosen (see [Finding and playing](playing.md#which-copy-plays)).",
      ["prefer_original_audio", "prefer_imax", "display"]),
     ("The server and the player", "Where Foyer listens, and the player it starts.",
-     ["bind", "port", "player", "ipc_socket", "buffer", "region"]),
+     ["bind", "port", "player", "fullscreen", "ipc_socket", "buffer", "region"]),
     ("Details and artwork", "TMDB, for posters, details and cast.",
      ["tmdb_key", "tmdb_key_from", "cache_mb"]),
     ("Folders and backup", "Where Foyer keeps what it writes, and the optional copy off this disk.",

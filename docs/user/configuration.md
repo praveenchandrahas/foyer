@@ -55,6 +55,7 @@ Where Foyer listens, and the player it starts.
 | `bind` | `127.0.0.1` | Where the server listens; another address opens it to that network, with no password |
 | `port` | `8686` | The server's port (the page is http://127.0.0.1:<port>/) |
 | `player` | `mpv-object-audio` | The player Foyer starts: any command that takes mpv's options and serves its IPC socket |
+| `fullscreen` | `yes` | The player opens full screen (mpv's --fs) |
 | `ipc_socket` | *(empty)* | Default: $XDG_RUNTIME_DIR/theater-mpv.sock, as the players use |
 | `buffer` | `5` | Seconds of film to have in hand before the picture moves (also after a stall); 0 = start at once |
 | `region` | `US` | For age certificates; falls back to US |

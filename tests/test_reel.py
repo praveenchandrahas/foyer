@@ -180,6 +180,11 @@ class Watching(unittest.TestCase):
         self.assertEqual(pl.reel, [])
         self.assertFalse(st.sampling("/lib/a.mkv") or st.sampling("/lib/b.mkv"))
 
+    def test_the_player_opens_full_screen_unless_told_not_to(self):
+        self.assertEqual(self.pl.launch(["/lib/c.mkv"], "/lib/c.mkv", {})[1], "--fs")
+        self.pl.cfg["fullscreen"] = False
+        self.assertNotIn("--fs", self.pl.launch(["/lib/c.mkv"], "/lib/c.mkv", {}))
+
     def test_a_reel_file_ending_early_is_no_broken_film(self):
         pl = self.pl
         pl.proc, pl.log_from, pl._log_since = types.SimpleNamespace(wait=lambda s: 0), 0, lambda start: "Exiting... (End of file)"

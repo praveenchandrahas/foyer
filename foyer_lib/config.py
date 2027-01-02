@@ -40,6 +40,7 @@ DEFAULTS = {
     "bind": "127.0.0.1",                 # where the server listens; another address opens it to that network, with no password
     "port": "8686",                      # the server's port (the page is http://127.0.0.1:<port>/)
     "player": "mpv-object-audio",        # the player Foyer starts: any command that takes mpv's options and serves its IPC socket
+    "fullscreen": "yes",                 # the player opens full screen (mpv's --fs)
     "buffer": "5",                       # seconds of film to have in hand before the picture moves (also after a stall); 0 = start at once
     "reel_scene": "180",                 # seconds a scene without an end of its own plays in a reel
     "tour_s": "300",                     # the guest tour: about this many seconds in all
@@ -178,7 +179,7 @@ def load():
         s["reel_scene"] = max(5.0, float(s["reel_scene"] or 180))
     except ValueError:
         s["reel_scene"] = 180.0
-    for k in ("prefer_original_audio", "prefer_imax", "probe", "auto_scenes", "scores", "faces", "faces_on_pause", "render", "scenesearch", "subs"):
+    for k in ("prefer_original_audio", "prefer_imax", "probe", "auto_scenes", "scores", "faces", "faces_on_pause", "render", "scenesearch", "subs", "fullscreen"):
         s[k] = str(s[k]).lower() in ("yes", "true", "1", "on")
     if not s["tmdb_key"]:
         s["tmdb_key"] = os.environ.get("TMDB_KEY") or _key_from_ini(s["tmdb_key_from"])

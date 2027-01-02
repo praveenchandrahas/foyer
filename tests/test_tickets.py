@@ -54,7 +54,7 @@ class Wall(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = tmp.name
-        self.titles = {i: {"id": i, "kind": k, "title": n, "meta": {"title": n, "year": y}} for i, k, n, y in (
+        self.titles = {i: {"id": i, "kind": k, "title": n, "meta": {"title": n, "year": y, "imdb_id": f"tt{i}"}} for i, k, n, y in (
             ("a", "film", "Glasswing", 2019), ("b", "film", "Tidewater", 2021), ("c", "film", "Saltwind", 2016),
             ("d", "show", "Lantern Coast", 2022), ("s", "demo", "Atmos demo", 2020))}
         self.cat = Cat(self.dir, self.titles)
@@ -80,7 +80,7 @@ class Wall(unittest.TestCase):
     def test_only_showings_get_a_ticket(self):
         self.log(at=at(1, 20), id="a")
         self.log(at=at(1, 23), id="a", secs=400)                # a glance
-        self.log(at=at(2, 20), id="a", scene=True)              # a scene or a reel
+        self.log(at=at(2, 20), id="a", scene=True, secs=40)     # a scene glanced at
         self.log(at=at(2, 21), id="s")                          # a demo
         self.log(at=at(3, 21), id="d", secs=3300, s=1, e=2)     # an episode is a showing
         w = self.wall.page()
@@ -180,6 +180,33 @@ class Wall(unittest.TestCase):
         self.assertEqual([(r["id"], r["label"], r["text"]) for r in got], [("longest", "Longest sitting", "1 h 56 min")])
         self.assertEqual(self.wall.broken_by(at(1, 20), "a"), [])
         self.assertEqual(self.wall.broken_by(at(5, 20), "a"), [])
+
+    def test_a_film_played_from_a_scene_gets_a_ticket_but_a_short_one_breaks_no_record(self):
+        self.log(at=at(1, 20), id="a", secs=700)
+        self.log(at=at(2, 20), id="b", scene=True, secs=90, **{"from": 3000, "to": 3090})
+        self.log(at=at(3, 20), id="c", scene=True, secs=5000, **{"from": 2000, "to": 7000})   # on from the scene to the end
+        w = self.wall.page()
+        by = {t["id"]: t for t in w["tickets"]}
+        self.assertEqual([t["id"] for t in w["tickets"]], ["c", "b", "a"])
+        self.assertTrue(by["b"]["scene"] and by["c"]["scene"] and not by["a"]["scene"])
+        self.assertEqual((by["b"]["records"], by["b"]["showing"]), ([], False))
+        self.assertEqual(by["c"]["records"], ["longest"])
+        rec = {r["id"]: r for r in w["records"]}
+        self.assertEqual((rec["late"]["tid"], rec["longest"]["tid"]), ("a", "c"))   # the 90 s scene holds no record
+
+    def test_a_film_streamed_from_discover_gets_a_ticket_and_its_film_once_it_is_here(self):
+        self.log(at=at(1, 20), id=None, kind="stream", title="Far Harbour", imdb="tt999", poster="/p.jpg", secs=1500)
+        self.log(at=at(2, 20), id=None, kind="stream", title="Saltwind", imdb="ttc", poster="/q.jpg", secs=1500)
+        self.log(at=at(3, 20), id=None, kind="stream", title="Brief", imdb="tt998", secs=180)   # a glance
+        self.cat.lanes["k-c"] = {"interval": 20, "rows": [[10, 20, 30, 40]] * 400}
+        w = self.wall.page()
+        t = {x["title"]: x for x in w["tickets"]}
+        self.assertEqual(sorted(t), ["Far Harbour", "Saltwind"])
+        self.assertEqual((t["Far Harbour"]["id"], t["Far Harbour"]["streamed"], t["Far Harbour"]["poster"], t["Far Harbour"]["gone"]),
+                         (None, True, "/p.jpg", False))
+        self.assertEqual((t["Saltwind"]["id"], t["Saltwind"]["kind"], t["Saltwind"]["year"]), ("c", "film", 2016))   # now in the library
+        self.assertTrue(t["Saltwind"]["stripes"])
+        self.assertEqual({r["id"]: r["tid"] for r in w["records"]}["longest"], None)    # the first holder, not in the library
 
     def test_a_title_no_longer_in_the_library_keeps_its_ticket(self):
         self.log(at=at(1, 20), id="zz", kind="film", title="Gone Film")
