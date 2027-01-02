@@ -104,7 +104,6 @@ class Catalog:
         self.recorder.hold = self.blind.holds
         self.player.on_faces = self._faces_from_player
         self.player.on_shape = self.shape_in_player
-        self._shape_shown = 0
         self.player.relayed = self.playback.relayed_path
         self.dav = webdav.from_config(cfg)
         if self.dav:
@@ -912,14 +911,9 @@ class Catalog:
         pos = now.get("pos")
         ass = shapes.osd(arc, pos / a["secs"] if isinstance(pos, (int, float)) else None, turns, label)
         w, h = shapes.OSD_RES
-        r = pl.command({"name": "osd-overlay", "id": SHAPE_OSD, "format": "ass-events", "data": ass, "res_x": w, "res_y": h, "z": 5})
-        self._shape_shown = mark = time.monotonic()
-
-        def clear():
-            time.sleep(shapes.OSD_S)
-            if self._shape_shown == mark:                       # not shown again since
-                pl.command({"name": "osd-overlay", "id": SHAPE_OSD, "format": "none", "data": ""})
-        threading.Thread(target=clear, daemon=True).start()
+        # held on its own connection for OSD_S seconds: mpv takes a client's overlays away when it disconnects
+        r = pl.overlay({"name": "osd-overlay", "id": SHAPE_OSD, "format": "ass-events", "data": ass, "res_x": w, "res_y": h, "z": 5},
+                       shapes.OSD_S)
         return bool(r and r.get("error") == "success")
 
     def _go_on_from_player(self):

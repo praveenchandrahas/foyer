@@ -140,6 +140,7 @@ class Player:
         self.on_played = None               # on_played(sitting): a file was left after at least MIN_S of it had played
         self.log_from = 0
         self.failed = None                  # {"at", "msg", "path"}: the last start that ended without playing anything
+        self._held, self._held_lock = None, threading.Lock()    # the connection an overlay on the picture lives on (overlay())
         threading.Thread(target=self._watch, daemon=True).start()
 
     # ------------------------------------------------------------ talking to mpv
@@ -167,6 +168,51 @@ class Player:
         except OSError:
             return None
         return None
+
+    def overlay(self, cmd, secs, timeout=2.0):
+        """An osd-overlay command that shows for `secs` seconds; its reply, or None when nothing is playing. mpv removes
+        a client's overlays when that client disconnects, so an overlay sent with command() vanished at once: the
+        connection it is made on is held open instead, and closing it after `secs` takes the overlay away. A newer
+        overlay ends the older one's hold first."""
+        with self._held_lock:
+            old, self._held = self._held, None
+        if old:
+            old.close()
+        s = socket.socket(socket.AF_UNIX)
+        try:
+            s.settimeout(timeout)
+            s.connect(self.sock_path)
+            self._send(s, cmd, 98)
+            buf, end, reply = b"", time.time() + timeout, None
+            while reply is None and time.time() < end:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                *lines, buf = buf.split(b"\n")
+                for line in lines:
+                    try:
+                        j = json.loads(line)
+                    except ValueError:
+                        continue
+                    if j.get("request_id") == 98:
+                        reply = j
+        except OSError:
+            s.close()
+            return None
+        with self._held_lock:
+            self._held = s
+
+        def release():
+            time.sleep(secs)
+            with self._held_lock:
+                mine = self._held is s
+                if mine:
+                    self._held = None
+            if mine:
+                s.close()
+        threading.Thread(target=release, daemon=True).start()
+        return reply
 
     def running(self):
         return self.command(["get_property", "pid"], timeout=0.5) is not None
